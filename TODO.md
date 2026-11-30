@@ -129,11 +129,11 @@ Added by the refill run. Same rules as above. Re-check each line against the cod
 
 Added by the refill run, from the "Known gap" in `docs/safety.md`. Same rules as above.
 
-- [~] **J1 Nothing left running** (PR pending). In the posted program, whole, the spindle is stopped and the coolant off
+- [~] **J1 Nothing left running** (PR #114). In the posted program, whole, the spindle is stopped and the coolant off
       at every tool change, table turn and program stop and at the end; nothing after M2 or M30 counts. A difference
       is a **problem**. Done: tests where a post leaves out the final M5, or writes it after M30, each failing
       without the code; shipped posts still verify clean; `docs/safety.md` updated; `cargo xtask ci` exits 0.
-- [~] **J2 Read-back compares where moves end** (PR pending). A rapid to a different but harmless place is a
+- [~] **J2 Read-back compares where moves end** (PR #114). A rapid to a different but harmless place is a
       **problem**. Done: a test where a post adds such a rapid, failing without the code; shipped posts still verify
       clean over the test block; `docs/safety.md` updated; `cargo xtask ci` exits 0.
 
