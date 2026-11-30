@@ -75,6 +75,7 @@ impl Api {
         if let Some(planned) = planned
             && let Some(problem) = crate::motion_check::compare(planned, &back)
                 .or_else(|| crate::motion_check::compare_state(planned, &back))
+                .or_else(|| crate::motion_check::compare_ends(planned, &back))
         {
             return Ok(Some(problem));
         }
@@ -156,7 +157,20 @@ impl Api {
                         review.push(format!("Note: {note}"));
                     }
                 }
-                value["gcode"].as_str().map_or(0, |g| g.lines().count())
+                let gcode = value["gcode"].as_str().unwrap_or_default();
+                // The whole program, so the handovers between setups are
+                // checked too.
+                match cndt_post::read_back(gcode) {
+                    Ok(back) => {
+                        problems.extend(crate::motion_check::check_stopped(&back));
+                    }
+                    // One setup alone is reported below, with the setup.
+                    Err(e) if ids.len() > 1 => review.push(format!(
+                        "The whole program was not read back to check it: {e}"
+                    )),
+                    Err(_) => {}
+                }
+                gcode.lines().count()
             }
             Err(error) => {
                 problems.push(format!("No G-code: {}", error.message));

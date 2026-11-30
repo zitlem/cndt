@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Comparing the kind and feed rate of the moves in two toolpaths (decision
-//! 0016, docs/safety.md "Known gap"): the planned one and the posted G-code
-//! read back. Material removed is compared by the simulation; this catches
-//! what removes no material, a wrong `F` or a cutting move posted as a rapid.
+//! Comparing two toolpaths (decision 0016, docs/safety.md "Known gap"): the
+//! planned one and the posted G-code read back. Material removed is compared
+//! by the simulation; this catches what removes no material: a wrong `F`, a
+//! cutting move posted as a rapid, a move that ends elsewhere, or a spindle
+//! or coolant left running.
 
 use cndt_cam_core::{Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step};
+use cndt_geom::Point3;
 
 /// The posts write feed rates with at most whole mm/min, so a difference up
 /// to half of that is rounding, not an error.
@@ -127,6 +129,126 @@ pub(crate) fn compare(planned: &Program, back: &Program) -> Option<String> {
     }
 }
 
+/// How far apart, in millimetres, two move ends may be and still be the
+/// same place: the posts round to 0.001 mm.
+const END_TOLERANCE: f64 = 0.01;
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= END_TOLERANCE
+}
+
+/// The places the moves of a program end, in order. Left out: a place just
+/// visited, a height the reader could not know (after homing, before Z is
+/// set), and anywhere on the axis of one of `holes`, where posts position
+/// differently around a cycle.
+fn ends(program: &Program, holes: &[Point3]) -> Vec<Point3> {
+    let mut out: Vec<Point3> = Vec::new();
+    for step in program.operations.iter().flat_map(|o| &o.steps) {
+        let Step::Move(Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. }) = step
+        else {
+            continue;
+        };
+        let unknown = to.z >= cndt_post::UNKNOWN_HEIGHT - 1.0;
+        let over_hole = holes.iter().any(|h| near(h.x, to.x) && near(h.y, to.y));
+        let repeated = out
+            .last()
+            .is_some_and(|l| near(l.x, to.x) && near(l.y, to.y) && near(l.z, to.z));
+        if !(unknown || over_hole || repeated) {
+            out.push(*to);
+        }
+    }
+    out
+}
+
+/// `None` when the posted program's moves end, in order, where the planned
+/// ones end; otherwise what differs first. This catches a move that removes
+/// no material going to the wrong place.
+#[must_use]
+pub(crate) fn compare_ends(planned: &Program, back: &Program) -> Option<String> {
+    let holes: Vec<Point3> = planned
+        .operations
+        .iter()
+        .flat_map(|o| &o.steps)
+        .filter_map(|s| match s {
+            Step::Move(Move::Cycle(c)) => Some(c.holes.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let (a, b) = (ends(planned, &holes), ends(back, &holes));
+    let at = |p: Option<&Point3>| {
+        p.map_or(String::from("nowhere"), |p| {
+            format!("X{:.3} Y{:.3} Z{:.3}", p.x, p.y, p.z)
+        })
+    };
+    (0..a.len().max(b.len())).find_map(|i| {
+        let (p, q) = (a.get(i), b.get(i));
+        let same = matches!((p, q), (Some(p), Some(q))
+            if near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z));
+        (!same).then(|| {
+            format!(
+                "the posted G-code goes somewhere else than the plan: move end {} should be \
+                 {} but is {}. The post may be wrong; do not run it.",
+                i + 1,
+                at(p),
+                at(q)
+            )
+        })
+    })
+}
+
+/// `None` when the posted program has the spindle stopped and the coolant
+/// off at every tool change, table turn and program stop, and at its end;
+/// otherwise the first place it does not. The plan is not consulted: nothing
+/// may be left running there, whatever was planned.
+#[must_use]
+pub(crate) fn check_stopped(back: &Program) -> Option<String> {
+    let (mut spindle, mut coolant) = (false, false);
+    let running = |spindle: bool, coolant: bool, place: &str| {
+        let what = match (spindle, coolant) {
+            (true, true) => "the spindle and the coolant",
+            (true, false) => "the spindle",
+            (false, true) => "the coolant",
+            (false, false) => return None,
+        };
+        Some(format!(
+            "the posted G-code leaves {what} running {place}. The post may be wrong; do not run it."
+        ))
+    };
+    for step in back.operations.iter().flat_map(|o| &o.steps) {
+        let found = match step {
+            Step::Event(Event::SpindleOn { .. }) => {
+                spindle = true;
+                None
+            }
+            Step::Event(Event::SpindleOff) => {
+                spindle = false;
+                None
+            }
+            Step::Event(Event::Coolant { mode }) => {
+                coolant = *mode != Coolant::Off;
+                None
+            }
+            Step::Event(Event::ToolChange { number, .. }) => {
+                running(spindle, coolant, &format!("at the change to T{number}"))
+            }
+            Step::Event(Event::Index { axis, angle }) => running(
+                spindle,
+                coolant,
+                &format!("at the table turn to {axis}{angle}"),
+            ),
+            Step::Event(Event::ProgramStop { .. }) => {
+                running(spindle, coolant, "at a program stop")
+            }
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    running(spindle, coolant, "at the end of the program")
+}
+
 /// The machine state a cutting move runs in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct State {
@@ -227,7 +349,6 @@ pub(crate) fn compare_state(planned: &Program, back: &Program) -> Option<String>
 mod tests {
     use super::*;
     use cndt_cam_core::Operation;
-    use cndt_geom::Point3;
 
     fn program(moves: Vec<Move>) -> Program {
         Program {
@@ -356,6 +477,92 @@ mod tests {
         assert!(compare_state(&a, &b).is_some());
         b.operations[0].steps[1] = Step::Event(Event::SpindleOff);
         assert!(compare_state(&a, &b).is_some());
+    }
+
+    #[test]
+    fn a_rapid_that_ends_elsewhere_is_found() {
+        let a = program(vec![rapid(0.0), cut(1.0, 500.0), rapid(3.0)]);
+        let b = program(vec![rapid(0.0), cut(1.0, 500.0), rapid(30.0)]);
+        let found = compare_ends(&a, &b).expect("differs");
+        assert!(
+            found.contains("X3.000") && found.contains("X30.000"),
+            "{found}"
+        );
+        // An extra place visited, or one left out, is found too.
+        let c = program(vec![rapid(0.0), cut(1.0, 500.0), rapid(9.0), rapid(3.0)]);
+        assert!(compare_ends(&a, &c).is_some());
+        assert!(compare_ends(&c, &a).is_some());
+    }
+
+    #[test]
+    fn rounding_repeats_and_an_unknown_height_do_not_count() {
+        let a = program(vec![rapid(0.0), cut(1.0, 500.0)]);
+        let high = Move::Rapid {
+            to: Point3::new(0.0, 0.0, cndt_post::UNKNOWN_HEIGHT),
+        };
+        let b = program(vec![high, rapid(0.0), rapid(0.0), cut(1.0005, 500.0)]);
+        assert_eq!(compare_ends(&a, &b), None);
+    }
+
+    fn events(events: Vec<Event>) -> Program {
+        let mut p = program(Vec::new());
+        p.operations[0].steps = events.into_iter().map(Step::Event).collect();
+        p
+    }
+
+    #[test]
+    fn a_spindle_or_coolant_left_running_is_found() {
+        let on = Event::SpindleOn {
+            rpm: 8000.0,
+            direction: SpindleDirection::Clockwise,
+        };
+        let flood = Event::Coolant {
+            mode: Coolant::Flood,
+        };
+        let off = Event::Coolant { mode: Coolant::Off };
+        let clean = events(vec![
+            on.clone(),
+            flood.clone(),
+            off.clone(),
+            Event::SpindleOff,
+        ]);
+        assert_eq!(check_stopped(&clean), None);
+
+        let end = check_stopped(&events(vec![on.clone()])).expect("running");
+        assert!(end.contains("the spindle running at the end"), "{end}");
+        let end = check_stopped(&events(vec![flood.clone()])).expect("running");
+        assert!(end.contains("the coolant running at the end"), "{end}");
+        for (place, words) in [
+            (
+                Event::ToolChange {
+                    number: 2,
+                    description: String::new(),
+                },
+                "change to T2",
+            ),
+            (
+                Event::Index {
+                    axis: String::from("B"),
+                    angle: 90.0,
+                },
+                "turn to B90",
+            ),
+            (Event::ProgramStop { optional: false }, "program stop"),
+        ] {
+            // Stopped afterwards, so only the place itself is at fault.
+            let p = events(vec![
+                on.clone(),
+                flood.clone(),
+                place,
+                off.clone(),
+                Event::SpindleOff,
+            ]);
+            let found = check_stopped(&p).expect("running");
+            assert!(
+                found.contains("spindle and the coolant") && found.contains(words),
+                "{found}"
+            );
+        }
     }
 
     #[test]

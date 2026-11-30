@@ -1005,6 +1005,14 @@ fn the_cndt_test_block() {
     assert!(text.contains("VERDICT: NEEDS REVIEW"), "{text}");
     assert!(text.contains("UNVERIFIED"), "{text}");
     let _ = std::fs::remove_file(report_path);
+    // Every shipped post that can be read back, over the whole program:
+    // every move ends where planned and nothing is left running.
+    for post in ["fanuc-mill", "haas-mill", "linuxcnc-mill", "mazak-smoothg"] {
+        let reply = s.call(json!({"method": "verify", "post": post, "setups": [0, 1]}));
+        assert_eq!(reply["result"]["problems"], json!([]), "{post}: {reply}");
+        let review = reply["result"]["review"].to_string();
+        assert!(!review.contains("not read back"), "{post}: {review}");
+    }
     // Measured tools: a 10 mm end mill with only 8 mm of flute cannot take
     // the contour's 10 mm steps: its shank rubs the top 2 mm. Held 15 mm
     // out, its holder also hits the part on the second step.

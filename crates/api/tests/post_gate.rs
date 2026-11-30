@@ -173,6 +173,65 @@ fn a_custom_post_is_named_in_the_header() {
     );
 }
 
+/// Posting with an edited Mazak post: refused as a verification problem
+/// that says `words`.
+fn refused(s: &mut Session, definition: &str, words: &str) {
+    let reply = s.call(json!({
+        "method": "post", "definition": definition, "machine": "mazak-hcn-5000", "setup": 0
+    }));
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"]["kind"], "verification", "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains(words), "{message}");
+}
+
+#[test]
+fn a_spindle_left_running_at_the_end_refuses_the_post() {
+    let mut s = block();
+    let shipped = s.shipped("mazak-smoothg");
+    let edited = shipped.replacen("    \"M5\",\n    # Spindle back", "    # Spindle back", 1);
+    assert_ne!(edited, shipped, "the post's end has no M5");
+    refused(&mut s, &edited, "spindle running at the end");
+}
+
+#[test]
+fn a_spindle_stopped_only_after_the_program_end_refuses_the_post() {
+    let mut s = block();
+    let shipped = s.shipped("mazak-smoothg");
+    let edited = shipped
+        .replacen("    \"M5\",\n    # Spindle back", "    # Spindle back", 1)
+        .replacen("    \"M30\",\n", "    \"M30\",\n    \"M5\",\n", 1);
+    refused(&mut s, &edited, "spindle running at the end");
+}
+
+#[test]
+fn a_rapid_posted_to_the_wrong_place_refuses_the_post() {
+    // An extra rapid to a harmless place: it cuts nothing differently.
+    let mut s = block();
+    let shipped = s.shipped("mazak-smoothg");
+    let edited = shipped.replacen(
+        "end = [\n    \"M9\",",
+        "end = [\n    \"G0 X0. Y0. Z200.\",\n    \"M9\",",
+        1,
+    );
+    assert_ne!(edited, shipped, "the post's end does not start with M9");
+    refused(&mut s, &edited, "goes somewhere else");
+}
+
+#[test]
+fn every_shipped_post_leaves_nothing_running_and_goes_where_planned() {
+    for post in ["fanuc-mill", "haas-mill", "linuxcnc-mill", "mazak-smoothg"] {
+        let mut s = block();
+        s.exec("cam.add_setup", json!({"side": "bottom", "work_offset": 2}));
+        s.exec("cam.add_operation", json!({"setup": 1, "type": "face"}));
+        let verify = s.call(json!({"method": "verify", "post": post, "setups": [0, 1]}));
+        assert_eq!(verify["ok"], true, "{post}: {verify}");
+        assert_ne!(verify["result"]["verdict"], "problems", "{post}: {verify}");
+        let review = verify["result"]["review"].to_string();
+        assert!(!review.contains("not read back"), "{post}: {review}");
+    }
+}
+
 /// A 800 × 40 × 20 block: wider than the HCN-5000's 730 mm of X travel.
 fn too_wide() -> Session {
     let mut s = Session { api: Api::new() };
