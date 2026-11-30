@@ -65,5 +65,13 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
+      # Reuses compiled dependencies between runs (LGPL-3.0, pinned to the
+      # v2.9.3 commit). Workspace crates are always rebuilt. Only runs on
+      # main save a cache; pull requests restore it.
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Frontend build, format, lints, tests, layers, headers, licenses
         run: cargo xtask ci
