@@ -17,7 +17,7 @@
 //! - Output is deterministic: the same program and post give the same bytes.
 
 mod readback;
-pub use readback::{ReadError, UNKNOWN_HEIGHT, read_back};
+pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
 
 use std::fmt;
 

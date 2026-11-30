@@ -129,13 +129,23 @@ Added by the refill run. Same rules as above. Re-check each line against the cod
 
 Added by the refill run, from the "Known gap" in `docs/safety.md`. Same rules as above.
 
-- [~] **J1 Nothing left running** (PR #114). In the posted program, whole, the spindle is stopped and the coolant off
+- [x] **J1 Nothing left running** (PR #114, merged). In the posted program, whole, the spindle is stopped and the coolant off
       at every tool change, table turn and program stop and at the end; nothing after M2 or M30 counts. A difference
       is a **problem**. Done: tests where a post leaves out the final M5, or writes it after M30, each failing
       without the code; shipped posts still verify clean; `docs/safety.md` updated; `cargo xtask ci` exits 0.
-- [~] **J2 Read-back compares where moves end** (PR #114). A rapid to a different but harmless place is a
+- [x] **J2 Read-back compares where moves end** (PR #114, merged). A rapid to a different but harmless place is a
       **problem**. Done: a test where a post adds such a rapid, failing without the code; shipped posts still verify
       clean over the test block; `docs/safety.md` updated; `cargo xtask ci` exits 0.
+
+## K. Refill of 2026-11-30 (second)
+
+From the "Known gap" in `docs/safety.md`. Same rules as above.
+
+- [~] **K1 The way home is checked** (PR #115). In the posted program, G28 and G30 are incremental and to zero,
+      G53 absolute and to zero, Z goes home before X or Y, and Z is home at every tool change and table turn.
+      A difference is a **problem**. Done: tests for each rule with the line; an edited post returning home in
+      absolute mode and one turning the table without going home each fail without the code; every golden program
+      passes; `docs/safety.md` updated; `cargo xtask ci` exits 0.
 
 ## F. Never by the loop (need the machine or the owner)
 

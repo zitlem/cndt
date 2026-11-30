@@ -103,6 +103,83 @@ pub fn read_back(gcode: &str) -> Result<Program, ReadError> {
     })
 }
 
+/// `None` when the program's own way home keeps the tool clear of the
+/// part; otherwise the first line that does not. Checked, on the words
+/// alone and up to `M2` or `M30`:
+///
+/// - `G28` and `G30` are incremental (`G91`) and to zero: in absolute mode
+///   they first go to the point given, in program coordinates.
+/// - `G53` is absolute (`G90`) and to machine zero.
+/// - Z goes home before X or Y do, and not in the same block.
+/// - Z has gone home since the last programmed move at every tool change
+///   and table turn.
+///
+/// A line that cannot be split into words is left to [`read_back`] to
+/// report.
+#[must_use]
+pub fn check_clear(gcode: &str) -> Option<String> {
+    let mut incremental = false;
+    // Whether Z has gone home and nothing has moved it since.
+    let mut clear = false;
+    for (number, raw) in gcode.lines().enumerate() {
+        let Ok(words) = words(raw) else { continue };
+        let g = |code: &str| words.iter().any(|(l, v)| *l == 'G' && trim_code(v) == code);
+        let m = |code: f64| words.iter().any(|(l, v)| *l == 'M' && number_is(v, code));
+        let has = |letters: &[char]| words.iter().any(|(l, _)| letters.contains(l));
+        let wrong = |what: &str| {
+            Some(format!(
+                "line {} of the posted G-code {what}. The post may be wrong; do not run it.",
+                number + 1
+            ))
+        };
+        if g("90") {
+            incremental = false;
+        }
+        if g("91") {
+            incremental = true;
+        }
+        let returns = g("28") || g("30");
+        if returns || g("53") {
+            if returns && !incremental {
+                return wrong(
+                    "returns home with G28 or G30 in absolute mode, which first moves to \
+                     that point on the part",
+                );
+            }
+            if !returns && incremental {
+                return wrong("uses G53 in incremental mode");
+            }
+            if words
+                .iter()
+                .any(|(l, v)| matches!(l, 'X' | 'Y' | 'Z') && !number_is(v, 0.0))
+            {
+                return wrong("moves in machine coordinates to somewhere other than zero");
+            }
+            if has(&['X', 'Y']) && !clear {
+                return wrong("sends X or Y home before Z has gone home by itself");
+            }
+            clear = clear || has(&['Z']);
+        } else if has(&['X', 'Y', 'Z']) {
+            clear = false;
+        }
+        if m(6.0) && !clear {
+            return wrong("changes the tool before Z has gone home");
+        }
+        if has(&['A', 'B', 'C']) && !clear {
+            return wrong("turns the table before Z has gone home");
+        }
+        if m(2.0) || m(30.0) {
+            break;
+        }
+    }
+    None
+}
+
+/// Whether a word's value is the number given.
+fn number_is(value: &str, expected: f64) -> bool {
+    number(value).is_ok_and(|v| (v - expected).abs() < 1e-9)
+}
+
 /// The words of a line, comments, line numbers and blocks such as `%`
 /// left out.
 fn words(raw: &str) -> Result<Vec<(char, String)>, String> {

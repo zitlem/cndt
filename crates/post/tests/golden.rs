@@ -16,7 +16,7 @@ use cndt_cam_core::{
     Step,
 };
 use cndt_geom::Point3;
-use cndt_post::{Post, PostError, UNKNOWN_HEIGHT, read_back};
+use cndt_post::{Post, PostError, UNKNOWN_HEIGHT, check_clear, read_back};
 
 /// A fixed version, so golden files do not change with every release.
 const APP_VERSION: &str = "0.0.0-golden";
@@ -617,6 +617,50 @@ fn what_cannot_be_read_back_is_refused_with_the_line() {
         let error = read_back(gcode).unwrap_err();
         assert!(error.to_string().contains(reason), "{gcode}: {error}");
         assert_eq!(error.line, gcode.lines().count(), "{gcode}");
+    }
+}
+
+#[test]
+fn every_golden_program_goes_home_clear_of_the_part() {
+    let mut checked = 0;
+    for entry in std::fs::read_dir(root().join("crates/post/tests/golden")).unwrap() {
+        let path = entry.unwrap().path();
+        let gcode = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(check_clear(&gcode), None, "{}", path.display());
+        checked += 1;
+    }
+    assert!(checked > 10, "only {checked} golden files");
+}
+
+#[test]
+fn a_way_home_through_the_part_is_found_with_the_line() {
+    for (gcode, reason) in [
+        ("G28 Z0.\n", "absolute mode"),
+        ("G91 G28 Z0.\nG90\nG30 Y0.\n", "absolute mode"),
+        ("G91\nG53 Z0.\n", "incremental mode"),
+        ("G53 Z-300.\n", "other than zero"),
+        ("G91 G28 Z-5.\n", "other than zero"),
+        ("G0 X1 Y1 Z5\nG53 Y0.\n", "before Z has gone home"),
+        ("G91 G28 X0 Y0 Z0\n", "before Z has gone home"),
+        ("T1 M6\n", "changes the tool"),
+        ("G53 Z0.\nG0 Z5\nT1 M6\n", "changes the tool"),
+        ("G53 Z0.\nG0 X5\nG0 B90\n", "turns the table"),
+    ] {
+        let found = check_clear(gcode).unwrap_or_else(|| panic!("passed: {gcode}"));
+        assert!(found.contains(reason), "{gcode}: {found}");
+        let line = format!("line {} ", gcode.lines().count());
+        assert!(found.starts_with(&line), "{gcode}: {found}");
+    }
+}
+
+#[test]
+fn comments_and_what_follows_the_program_end_are_not_checked() {
+    for gcode in [
+        "(G28 Z0.)\n",
+        "M30\nG28 Z0.\n",
+        "G91 G28 Z0.\nG90\nG53 Y0.\nT1 M6\nG0 B90.\n",
+    ] {
+        assert_eq!(check_clear(gcode), None, "{gcode}");
     }
 }
 

@@ -160,6 +160,7 @@ impl Api {
                 let gcode = value["gcode"].as_str().unwrap_or_default();
                 // The whole program, so the handovers between setups are
                 // checked too.
+                problems.extend(cndt_post::check_clear(gcode));
                 match cndt_post::read_back(gcode) {
                     Ok(back) => {
                         problems.extend(crate::motion_check::check_stopped(&back));

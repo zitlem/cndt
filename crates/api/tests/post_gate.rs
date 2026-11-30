@@ -219,6 +219,38 @@ fn a_rapid_posted_to_the_wrong_place_refuses_the_post() {
 }
 
 #[test]
+fn a_return_home_in_absolute_mode_refuses_the_post() {
+    // Without G91, "G30 Z0." first goes to the part's Z0.
+    let mut s = block();
+    let shipped = s.shipped("mazak-smoothg");
+    let edited = shipped.replace("\"G91 G30 Z0.\",", "\"G30 Z0.\",");
+    assert_ne!(edited, shipped, "the post has no G91 G30 Z0.");
+    refused(&mut s, &edited, "absolute mode");
+}
+
+#[test]
+fn a_table_turned_without_going_home_refuses_the_post() {
+    let mut s = block();
+    s.exec("cam.add_setup", json!({"side": "right", "index": 90}));
+    s.exec("cam.add_operation", json!({"setup": 1, "type": "face"}));
+    let shipped = s.shipped("mazak-smoothg");
+    // The table also turns back to the part's height first.
+    let edited = shipped.replacen(
+        "index = \"G0 {axis}{angle}\"",
+        "index = \"G0 Z5.\\nG0 {axis}{angle}\"",
+        1,
+    );
+    assert_ne!(edited, shipped, "the post has no index line");
+    let reply = s.call(json!({
+        "method": "verify", "definition": edited, "machine": "mazak-hcn-5000",
+        "setups": [0, 1]
+    }));
+    assert_eq!(reply["result"]["verdict"], "problems", "{reply}");
+    let problems = reply["result"]["problems"].to_string();
+    assert!(problems.contains("turns the table"), "{problems}");
+}
+
+#[test]
 fn every_shipped_post_leaves_nothing_running_and_goes_where_planned() {
     for post in ["fanuc-mill", "haas-mill", "linuxcnc-mill", "mazak-smoothg"] {
         let mut s = block();
