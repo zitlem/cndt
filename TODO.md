@@ -141,7 +141,7 @@ Added by the refill run, from the "Known gap" in `docs/safety.md`. Same rules as
 
 From the "Known gap" in `docs/safety.md`. Same rules as above.
 
-- [~] **K1 The way home is checked** (PR pending). In the posted program, G28 and G30 are incremental and to zero,
+- [~] **K1 The way home is checked** (PR #115). In the posted program, G28 and G30 are incremental and to zero,
       G53 absolute and to zero, Z goes home before X or Y, and Z is home at every tool change and table turn.
       A difference is a **problem**. Done: tests for each rule with the line; an edited post returning home in
       absolute mode and one turning the table without going home each fail without the code; every golden program
