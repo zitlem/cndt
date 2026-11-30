@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cndt_api::Api;
 use serde_json::{Value, json};
 
+/// How many runs a cancel may miss before the test fails.
+const ATTEMPTS: usize = 1000;
+
 fn call(api: &mut Api, request: &Value) -> Value {
     serde_json::from_str(&api.handle_json(&request.to_string())).unwrap()
 }
@@ -65,9 +68,11 @@ fn pocketed_block() -> Api {
     api
 }
 
-/// Cancels in a loop until told to stop: a cancel that arrives while the
-/// request runs, whatever the timing.
-fn cancel_repeatedly(api: &Api) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+/// Runs `request` while another thread cancels in a loop, until one run is
+/// cancelled, and returns that reply. A new request clears the cancel flag,
+/// so a short run can finish before the other thread is scheduled again:
+/// such a run must give exactly `before`, and is tried again.
+fn cancelled_reply(api: &mut Api, request: &Value, before: &Value) -> Value {
     let control = api.job_control();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
@@ -77,7 +82,17 @@ fn cancel_repeatedly(api: &Api) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>
             std::thread::yield_now();
         }
     });
-    (stop, thread)
+    let mut reply = call(api, request);
+    for _ in 1..ATTEMPTS {
+        if reply["ok"] != true {
+            break;
+        }
+        assert_eq!(&reply, before, "a run that was not cancelled differs");
+        reply = call(api, request);
+    }
+    stop.store(true, Ordering::Relaxed);
+    thread.join().unwrap();
+    reply
 }
 
 #[test]
@@ -89,10 +104,7 @@ fn a_cancelled_simulation_fails_as_cancelled_and_changes_nothing() {
     let (done, total) = api.job_control().progress();
     assert!(total > 0 && done == total, "{done} of {total}");
 
-    let (stop, thread) = cancel_repeatedly(&api);
-    let cancelled = call(&mut api, &request);
-    stop.store(true, Ordering::Relaxed);
-    thread.join().unwrap();
+    let cancelled = cancelled_reply(&mut api, &request, &before);
     assert_eq!(cancelled["ok"], false, "{cancelled}");
     assert_eq!(cancelled["error"]["kind"], "cancelled", "{cancelled}");
 
@@ -108,10 +120,7 @@ fn a_cancelled_verification_gives_no_report() {
     let before = call(&mut api, &request);
     assert_eq!(before["ok"], true, "{before}");
 
-    let (stop, thread) = cancel_repeatedly(&api);
-    let cancelled = call(&mut api, &request);
-    stop.store(true, Ordering::Relaxed);
-    thread.join().unwrap();
+    let cancelled = cancelled_reply(&mut api, &request, &before);
     assert_eq!(cancelled["ok"], false, "{cancelled}");
     assert_eq!(cancelled["error"]["kind"], "cancelled", "{cancelled}");
 
@@ -133,10 +142,7 @@ fn a_cancelled_post_fails_as_cancelled_and_the_next_one_is_unchanged() {
     let before = call(&mut api, &request);
     assert_eq!(before["ok"], true, "{before}");
 
-    let (stop, thread) = cancel_repeatedly(&api);
-    let cancelled = call(&mut api, &request);
-    stop.store(true, Ordering::Relaxed);
-    thread.join().unwrap();
+    let cancelled = cancelled_reply(&mut api, &request, &before);
     assert_eq!(cancelled["ok"], false, "{cancelled}");
     assert_eq!(cancelled["error"]["kind"], "cancelled", "{cancelled}");
 
