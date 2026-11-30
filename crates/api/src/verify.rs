@@ -45,6 +45,32 @@ fn at(p: cndt_geom::Point3) -> String {
     format!("X{:.2} Y{:.2} Z{:.2}", p.x, p.y, p.z)
 }
 
+/// Every collision the simulation found is a problem, which blocks posting
+/// without the override (docs/safety.md, gate 4).
+fn collision_problems(name: &str, hits: &[cndt_sim::Finding], problems: &mut Vec<String>) {
+    for hit in hits {
+        let what = match hit.what {
+            cndt_sim::Hit::Shank => {
+                "the shank above the flutes rubs the stock (the cut is deeper than the flutes are long)"
+            }
+            cndt_sim::Hit::Holder => {
+                "the holder hits the stock (the tool does not stick out far enough)"
+            }
+            cndt_sim::Hit::Fixture => {
+                "the tool hits the vise (a jaw, a parallel under the stock's clamped edge, or its floor)"
+            }
+            cndt_sim::Hit::Rapid | cndt_sim::Hit::Gouge => "a rapid move runs into the stock",
+        };
+        problems.push(format!(
+            "{name}: {what}, {} deep, in {}, step {}, at {}.",
+            mm(hit.depth),
+            hit.operation,
+            hit.step,
+            at(hit.at)
+        ));
+    }
+}
+
 /// How far the stock the posted G-code leaves may differ from what the
 /// toolpath leaves before it is a problem, in millimetres: the posts round
 /// to 0.001 mm.
@@ -269,29 +295,7 @@ impl Api {
                 Ok(sim) => {
                     let report = &sim.report;
                     minutes += report.cut_minutes;
-                    for hit in &report.collisions {
-                        let what = match hit.what {
-                            cndt_sim::Hit::Shank => {
-                                "the shank above the flutes rubs the stock (the cut is deeper than the flutes are long)"
-                            }
-                            cndt_sim::Hit::Holder => {
-                                "the holder hits the stock (the tool does not stick out far enough)"
-                            }
-                            cndt_sim::Hit::Fixture => {
-                                "the tool hits the vise (a jaw, a parallel under the stock's clamped edge, or its floor)"
-                            }
-                            cndt_sim::Hit::Rapid | cndt_sim::Hit::Gouge => {
-                                "a rapid move runs into the stock"
-                            }
-                        };
-                        problems.push(format!(
-                            "{name}: {what}, {} deep, in {}, step {}, at {}.",
-                            mm(hit.depth),
-                            hit.operation,
-                            hit.step,
-                            at(hit.at)
-                        ));
-                    }
+                    collision_problems(name, &report.collisions, &mut problems);
                     for gouge in &report.gouges {
                         review.push(format!(
                             "{name}: {} cuts {} below the model at {}.",
@@ -404,5 +408,33 @@ impl Api {
             review,
             text,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No planned program has a rapid through stock (the planner keeps
+    /// rapids above it), so the gate cannot be reached through `post`: this
+    /// checks that such a finding is a problem, and `post_gate.rs` that a
+    /// problem refuses the post.
+    #[test]
+    fn a_rapid_through_material_is_a_problem() {
+        let hit = cndt_sim::Finding {
+            what: cndt_sim::Hit::Rapid,
+            operation: String::from("Face"),
+            step: 7,
+            at: cndt_geom::Point3::new(1.0, 2.0, -3.0),
+            depth: 3.0,
+        };
+        let mut problems = Vec::new();
+        collision_problems("Top", &[hit], &mut problems);
+        assert_eq!(
+            problems,
+            [
+                "Top: a rapid move runs into the stock, 3.00 mm deep, in Face, step 7, at X1.00 Y2.00 Z-3.00."
+            ]
+        );
     }
 }

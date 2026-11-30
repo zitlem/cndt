@@ -80,10 +80,10 @@ Added by the refill run. Same rules as above.
       API, `post` refuses a program that breaks a machine travel limit and one with a rapid through material,
       without the override, and with it lists each in the header. Done: one test per kind, each failing without
       the code it covers.
-- [blocked] **H2b Post gate test, rapid through material** (H2 left it; a second run found no way either: the planner has no user-set heights and every operation's rapids stay above the stock by construction, so such a program needs a planner bug; tried earlier: facing/holes/two-setup variants through the
-      API, none plans a rapid into stock, and a post writing G0 for cuts is caught earlier by the read-back
-      comparison). Find or build a planned program whose rapid enters stock (a `cndt-sim` fixture is not enough:
-      it must go through `post`), then test refusal and the header listing with the override.
+- [~] **H2b Post gate test, rapid through material** (done in two halves, because no planned program has a rapid
+      into stock: the planner keeps rapids above it). A unit test in `verify.rs` checks that such a finding is a
+      problem; `post_gate.rs` checks that a problem refuses the post and is listed with the override. Revisit if
+      operations get user-set heights.
 - [x] **H3 Test gaps, pocket and step-over** (PR #104; the step-over is the constant `POCKET_STEPOVER`, not an input, so only the pocket-narrower-than-tool half exists) (G3 left these). In `process-mill`: a pocket narrower than its tool is
       refused with the size needed; a step-over above the tool diameter is refused or clamped as the code says.
       Done: tests for both, each failing when the check is removed; `cargo xtask ci` exits 0.
