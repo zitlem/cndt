@@ -57,10 +57,10 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## E. Hygiene
 
-- [~] **E1 UI strings, the rest** (claimed: uncommitted work sits in the worktree /Users/ai/Desktop/CNDT-E1 on branch loop/E1-ui-strings; the loop must not start it; the owner finishes or releases it): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
+- [~] **E1 UI strings, the rest** (PR pending; finished at the owner's request from the saved patch of the old worktree; the load check also found and filled one `[[` marker in an `alt` attribute): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
       `viewer.ts`, into `strings.ts`. Done: the rendered page is byte-identical before and after (headless
       DOM dump), build passes.
-- [blocked] **E2 Spec and repo in step** (decisions README is current through 0035; the Claude Docs read of the spec was permission-denied in the unattended run, so its status paragraph is not updated; owner: grant docs access or edit by hand): after each merged task update the status paragraph of the
+- [x] **E2 Spec and repo in step** (done 2026-11-30: spec status paragraph added, README status row corrected, decisions README current through 0035; repeat after later merges): after each merged task update the status paragraph of the
       specification (Claude Docs `Lggasf4Ee1ytaEG73FnpAf`, edit with the docs tools, never recreate) and
       `docs/decisions/README.md`. `CLAUDE.md` is local only: write the proposed status text to
       `.claude/claude-md-status.txt` for the owner, do not edit CLAUDE.md.
@@ -69,7 +69,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## H. Refill of 2026-11-19 (third)
 
-Added by the refill run. Same rules as above. G8 and G10 have open PRs: do not start them again.
+Added by the refill run. Same rules as above.
 
 - [x] **H1 Read-back compares spindle, coolant and tool numbers** (PR #102; compared per cutting stretch, before the simulation) (docs/safety.md "Known gap"). Compare, in order, the
       spindle speed and direction, coolant state and tool number of the read-back program with the plan; a
@@ -90,14 +90,14 @@ Added by the refill run. Same rules as above. G8 and G10 have open PRs: do not s
 - [x] **H4 Vise floor depth in the UI** (PR #105, merged; no headless browser was available, so the load check was the build only) (G2 left it). A field for the vise `body` height in the setup panel in
       `main.ts`, empty meaning none, sent through the existing command. Done: a pure function parsing the field
       (empty, number, negative refused) with tests, UI build passes, headless load check, strings in `strings.ts`.
-- [~] **H5 Rings for holes over twice the largest end mill** (PR #112) (decision 0030 "Not in this slice", still Accepted). Bore
+- [x] **H5 Rings for holes over twice the largest end mill** (PR #112) (decision 0030 "Not in this slice", still Accepted). Bore
       such holes by concentric helical rings instead of refusing. Amend 0030 first. Done: tests for a hole needing
       two rings (material removed against the closed form, no uncut ring), the refusal when even rings cannot fit,
       golden files for all five posts, no change to existing goldens, `cargo xtask ci` exits 0.
 
 ## I. Refill of 2026-11-20
 
-Added by the refill run. Same rules as above. H3 has an open PR and H4 is `[~]`: do not start them again. Re-check each line against the code before starting it.
+Added by the refill run. Same rules as above. Re-check each line against the code before starting it.
 
 - [x] **I1 Every command refuses bad input** (PR #109; test gap; a failed command must leave the document unchanged). One test walks the
       registry (`cndt commands`) and calls each command with an empty parameter set and with a wrong-type value.
