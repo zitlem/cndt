@@ -60,17 +60,15 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0033](0033-projected-edges.md) | Model edges projected into a sketch, by the two faces that meet at them | Accepted |
 | [0034](0034-splines.md) | Splines in sketches: fit-point curves through sketch points | Accepted |
 | [0035](0035-cancellable-jobs.md) | Cancel and progress for simulation and verification | Accepted |
+| [0036](0036-multiple-bodies.md) | Several bodies in one part, and combining them | Accepted |
+| [0037](0037-post-script-hook.md) | Post script hooks are written in Rhai | Accepted |
+| [0038](0038-fixtures.md) | Fixtures are solids placed in a setup | Accepted |
+| [0039](0039-v1-scope.md) | What stays out of v1.0: turning and cloud sync | Accepted |
+| [0040](0040-product-name.md) | The name stays CNDT for now | Accepted |
 
 ## Open decisions
 
-These have no record yet. Each needs one before the work that depends on it starts.
-
-| Decision | Needed before |
-| --- | --- |
-| Turning in v1.0 or right after the milling MVP | Phase 2 planning |
-| Post script language (Rhai or Lua) | Post engine |
-| Cloud sync and collaboration | File format freeze |
-| Product name and trademark check | Public launch |
+None at present.
 
 ## Adding a record
 

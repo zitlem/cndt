@@ -1,0 +1,30 @@
+# 0036: Several bodies in one part, and combining them
+
+- **Status:** Accepted (by agent: on 2026-11-30 the owner asked it to make this decision for them)
+- **Date:** 2026-11-30
+
+## Context
+
+The model has one solid body, so boolean combine (TODO A4, a v1.0 item in the specification) has nothing to combine. A body is also what fixtures, inserts and later turning stock need to be told apart.
+
+## Decision
+
+A part holds an ordered list of **bodies**. Each body is named by the feature that created it, so the name survives edits (rule 10, decision 0012).
+
+- A feature that adds material (extrude, revolve, import) says `new body`, or which body it joins. A feature that removes material says which bodies it cuts. A file that says nothing means what it means today: the one body.
+- **Combine** is a feature with one target body, one or more tool bodies and an operation: join, cut or intersect. Tool bodies are consumed unless it says to keep them. A result that is empty or falls apart into separate solids is a readable failure.
+- A CAM setup names the one body it machines; with one body it is chosen by itself. Other bodies are ignored by planning and simulation, and the verification report says so.
+
+This is one part file with several bodies, not assemblies: no components, joints or placement.
+
+Built in slices: (1) the body list and new-body extrude, (2) combine, (3) the setup's body, (4) the interface. Each file format change takes the next version under decision 0009.
+
+## Options considered
+
+- **Combine only at import time.** Small, but useless for designed parts.
+- **Full assemblies.** Far more than v1.0 needs; the specification puts them in the last phase.
+- **Bodies in one part (chosen).**
+
+## Consequences
+
+Face and edge names must stay unique across bodies. Every place that assumes one solid (kernel calls, CAM planning, projection, thumbnails) has to say which body it means. Single-body files stay byte-identical.
