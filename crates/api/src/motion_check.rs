@@ -5,7 +5,9 @@
 //! cutting move posted as a rapid, a move that ends elsewhere, or a spindle
 //! or coolant left running.
 
-use cndt_cam_core::{Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step};
+use cndt_cam_core::{
+    ArcDirection, Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step,
+};
 use cndt_geom::Point3;
 
 /// The posts write feed rates with at most whole mm/min, so a difference up
@@ -137,32 +139,81 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= END_TOLERANCE
 }
 
-/// The places the moves of a program end, in order. Left out: a place just
-/// visited, a height the reader could not know (after homing, before Z is
-/// set), and anywhere on the axis of one of `holes`, where posts position
-/// differently around a cycle.
-fn ends(program: &Program, holes: &[Point3]) -> Vec<Point3> {
-    let mut out: Vec<Point3> = Vec::new();
+/// Where a move ends and, for an arc, which way round it gets there.
+#[derive(Debug, Clone, Copy)]
+struct End {
+    to: Point3,
+    /// An arc's direction and centre (X and Y).
+    arc: Option<(ArcDirection, Point3)>,
+}
+
+impl End {
+    fn same_place(self, other: Self) -> bool {
+        near(self.to.x, other.to.x) && near(self.to.y, other.to.y) && near(self.to.z, other.to.z)
+    }
+
+    fn same(self, other: Self) -> bool {
+        self.same_place(other)
+            && match (self.arc, other.arc) {
+                (None, None) => true,
+                (Some((d, c)), Some((e, k))) => d == e && near(c.x, k.x) && near(c.y, k.y),
+                _ => false,
+            }
+    }
+
+    fn describe(self) -> String {
+        let place = format!("X{:.3} Y{:.3} Z{:.3}", self.to.x, self.to.y, self.to.z);
+        match self.arc {
+            None => place,
+            Some((direction, c)) => {
+                let way = match direction {
+                    ArcDirection::Clockwise => "a clockwise",
+                    ArcDirection::CounterClockwise => "a counter-clockwise",
+                };
+                format!("{place} by {way} arc about X{:.3} Y{:.3}", c.x, c.y)
+            }
+        }
+    }
+}
+
+/// The places the moves of a program end, in order. Left out: a straight
+/// move to the place just visited, a height the reader could not know (after
+/// homing, before Z is set), and a straight move on the axis of one of
+/// `holes`, where posts position differently around a cycle. Arcs are never
+/// cycle positioning, and a full circle ends where it started, so every arc
+/// counts.
+fn ends(program: &Program, holes: &[Point3]) -> Vec<End> {
+    let mut out: Vec<End> = Vec::new();
     for step in program.operations.iter().flat_map(|o| &o.steps) {
-        let Step::Move(Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. }) = step
-        else {
-            continue;
+        let end = match step {
+            Step::Move(Move::Rapid { to } | Move::Linear { to, .. }) => End { to: *to, arc: None },
+            Step::Move(Move::Arc {
+                to,
+                center,
+                direction,
+                ..
+            }) => End {
+                to: *to,
+                arc: Some((*direction, *center)),
+            },
+            _ => continue,
         };
-        let unknown = to.z >= cndt_post::UNKNOWN_HEIGHT - 1.0;
-        let over_hole = holes.iter().any(|h| near(h.x, to.x) && near(h.y, to.y));
-        let repeated = out
-            .last()
-            .is_some_and(|l| near(l.x, to.x) && near(l.y, to.y) && near(l.z, to.z));
-        if !(unknown || over_hole || repeated) {
-            out.push(*to);
+        let unknown = end.to.z >= cndt_post::UNKNOWN_HEIGHT - 1.0;
+        let over_hole = holes
+            .iter()
+            .any(|h| near(h.x, end.to.x) && near(h.y, end.to.y));
+        let repeated = out.last().is_some_and(|last| last.same_place(end));
+        if !(unknown || end.arc.is_none() && (over_hole || repeated)) {
+            out.push(end);
         }
     }
     out
 }
 
 /// `None` when the posted program's moves end, in order, where the planned
-/// ones end; otherwise what differs first. This catches a move that removes
-/// no material going to the wrong place.
+/// ones end, and its arcs turn the same way about the same centres;
+/// otherwise what differs first. This catches a move that removes no
+/// material going to the wrong place or by the wrong way.
 #[must_use]
 pub(crate) fn compare_ends(planned: &Program, back: &Program) -> Option<String> {
     let holes: Vec<Point3> = planned
@@ -176,15 +227,10 @@ pub(crate) fn compare_ends(planned: &Program, back: &Program) -> Option<String> 
         .flatten()
         .collect();
     let (a, b) = (ends(planned, &holes), ends(back, &holes));
-    let at = |p: Option<&Point3>| {
-        p.map_or(String::from("nowhere"), |p| {
-            format!("X{:.3} Y{:.3} Z{:.3}", p.x, p.y, p.z)
-        })
-    };
+    let at = |p: Option<&End>| p.map_or(String::from("nowhere"), |p| p.describe());
     (0..a.len().max(b.len())).find_map(|i| {
         let (p, q) = (a.get(i), b.get(i));
-        let same = matches!((p, q), (Some(p), Some(q))
-            if near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z));
+        let same = matches!((p, q), (Some(p), Some(q)) if p.same(*q));
         (!same).then(|| {
             format!(
                 "the posted G-code goes somewhere else than the plan: move end {} should be \
@@ -563,6 +609,37 @@ mod tests {
                 "{found}"
             );
         }
+    }
+
+    fn circle(center_x: f64, direction: ArcDirection) -> Program {
+        program(vec![
+            rapid(0.0),
+            Move::Arc {
+                to: Point3::new(0.0, 0.0, 5.0),
+                center: Point3::new(center_x, 0.0, 5.0),
+                direction,
+                feed: 500.0,
+            },
+        ])
+    }
+
+    #[test]
+    fn an_arc_in_air_by_the_wrong_way_is_found() {
+        let a = circle(4.0, ArcDirection::Clockwise);
+        assert_eq!(
+            compare_ends(&a, &circle(4.0005, ArcDirection::Clockwise)),
+            None
+        );
+        // A full circle ends where it started, and is still compared.
+        let found = compare_ends(&a, &circle(40.0, ArcDirection::Clockwise)).expect("differs");
+        assert!(
+            found.contains("about X4.000") && found.contains("about X40.000"),
+            "{found}"
+        );
+        let found =
+            compare_ends(&a, &circle(4.0, ArcDirection::CounterClockwise)).expect("differs");
+        assert!(found.contains("counter-clockwise"), "{found}");
+        assert!(compare_ends(&a, &program(vec![rapid(0.0)])).is_some());
     }
 
     #[test]

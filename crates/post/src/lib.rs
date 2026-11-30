@@ -256,6 +256,87 @@ impl Post {
         &self.definition
     }
 
+    /// Reads back G-code this post wrote (docs/safety.md, "Known gap"). A
+    /// post that writes no `T` word but asks the operator for the tool in a
+    /// comment followed by `M0` (as the GRBL post does) has each such pair
+    /// read as a tool change.
+    ///
+    /// # Errors
+    ///
+    /// As [`read_back`].
+    pub fn read_back(&self, gcode: &str) -> Result<Program, ReadError> {
+        readback::read(gcode, self.tool_prompt())
+    }
+
+    /// The text before and after the tool number in this post's request to
+    /// load a tool by hand: the line before `M0` in a tool change that has
+    /// no `M6`.
+    fn tool_prompt(&self) -> Option<(String, String)> {
+        let lines = &self.definition.codes.tool_change;
+        if lines.iter().any(|l| l.contains("M6")) {
+            return None;
+        }
+        lines.windows(2).find_map(|pair| {
+            let [ask, stop] = pair else { return None };
+            let comment = ask.starts_with(&self.definition.format.comment.open);
+            let (before, after) = ask.split_once("{tool}")?;
+            // A digit written against the number would be read as text
+            // around it while the operator reads it as part of the number.
+            let touching = before.ends_with(|c: char| c.is_ascii_digit())
+                || after.starts_with(|c: char| c.is_ascii_digit());
+            (comment && !touching && stop.trim() == "M0")
+                .then(|| (before.to_owned(), after.to_owned()))
+        })
+    }
+
+    /// The program as this post writes its motion: unchanged for a post with
+    /// canned cycles, and with every cycle as plain moves for one without.
+    /// What is read back is compared against this.
+    #[must_use]
+    pub fn as_posted(&self, program: &Program) -> Program {
+        let mut program = program.clone();
+        if self.definition.cycles.is_some() {
+            return program;
+        }
+        for operation in &mut program.operations {
+            let mut height = None;
+            let mut steps = Vec::with_capacity(operation.steps.len());
+            for step in operation.steps.drain(..) {
+                match step {
+                    Step::Move(Move::Cycle(cycle))
+                        if !matches!(cycle.kind, CycleKind::Tap { .. }) =>
+                    {
+                        let start = height.unwrap_or(cycle.clearance);
+                        steps.extend(cycle_moves(&cycle, start).into_iter().map(
+                            |(to, cutting)| {
+                                Step::Move(if cutting {
+                                    Move::Linear {
+                                        to,
+                                        feed: cycle.feed,
+                                    }
+                                } else {
+                                    Move::Rapid { to }
+                                })
+                            },
+                        ));
+                        height = Some(start);
+                    }
+                    step => {
+                        if let Step::Move(
+                            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. },
+                        ) = &step
+                        {
+                            height = Some(to.z);
+                        }
+                        steps.push(step);
+                    }
+                }
+            }
+            operation.steps = steps;
+        }
+        program
+    }
+
     /// Posts a program.
     ///
     /// # Errors
@@ -979,40 +1060,18 @@ impl<'a> Output<'a> {
     fn expanded_cycle(&mut self, cycle: &Cycle, start: Point3) -> Result<(), String> {
         let rapid = self.def.codes.rapid.clone();
         let linear = self.def.codes.linear.clone();
-        let (r, bottom, feed) = (cycle.clearance, cycle.bottom, cycle.feed);
+        let feed = cycle.feed;
         if let CycleKind::Tap { .. } = cycle.kind {
             return Err(String::from(
                 "this post has no rigid tapping cycle; tap these holes by hand or use a post that has one",
             ));
         }
-        for hole in &cycle.holes {
-            let at = |z: f64| Point3::new(hole.x, hole.y, z);
-            self.linear_block(&rapid, at(start.z), None);
-            self.linear_block(&rapid, at(r), None);
-            match cycle.kind {
-                CycleKind::Drill => self.linear_block(&linear, at(bottom), Some(feed)),
-                CycleKind::Ream => {
-                    self.linear_block(&linear, at(bottom), Some(feed));
-                    self.linear_block(&linear, at(r), Some(feed));
-                }
-                CycleKind::Peck { step } => {
-                    // Peck down, rapid out to clear chips, rapid back to just
-                    // above the last depth, and carry on.
-                    let mut depth = r;
-                    loop {
-                        let next = (depth - step).max(bottom);
-                        self.linear_block(&linear, at(next), Some(feed));
-                        depth = next;
-                        if depth <= bottom + 1e-9 {
-                            break;
-                        }
-                        self.linear_block(&rapid, at(r), None);
-                        self.linear_block(&rapid, at((depth + 0.5).min(r)), None);
-                    }
-                }
-                CycleKind::Tap { .. } => {}
+        for (to, cutting) in cycle_moves(cycle, start.z) {
+            if cutting {
+                self.linear_block(&linear, to, Some(feed));
+            } else {
+                self.linear_block(&rapid, to, None);
             }
-            self.linear_block(&rapid, at(start.z), None);
         }
         Ok(())
     }
@@ -1092,6 +1151,42 @@ impl<'a> Output<'a> {
         text.push('\n');
         text
     }
+}
+
+/// A drilling, pecking or reaming cycle as plain moves from height `start`:
+/// where each goes, and whether it cuts (at the cycle's feed) or is a rapid.
+/// A tapping cycle has none: it cannot be written as plain moves.
+fn cycle_moves(cycle: &Cycle, start: f64) -> Vec<(Point3, bool)> {
+    let (r, bottom) = (cycle.clearance, cycle.bottom);
+    let mut out = Vec::new();
+    for hole in &cycle.holes {
+        let at = |z: f64, cutting: bool| (Point3::new(hole.x, hole.y, z), cutting);
+        if let CycleKind::Tap { .. } = cycle.kind {
+            continue;
+        }
+        out.extend([at(start, false), at(r, false)]);
+        match cycle.kind {
+            CycleKind::Drill => out.push(at(bottom, true)),
+            CycleKind::Ream => out.extend([at(bottom, true), at(r, true)]),
+            CycleKind::Peck { step } => {
+                // Peck down, rapid out to clear chips, rapid back to just
+                // above the last depth, and carry on.
+                let mut depth = r;
+                loop {
+                    let next = (depth - step).max(bottom);
+                    out.push(at(next, true));
+                    depth = next;
+                    if depth <= bottom + 1e-9 {
+                        break;
+                    }
+                    out.extend([at(r, false), at((depth + 0.5).min(r), false)]);
+                }
+            }
+            CycleKind::Tap { .. } => {}
+        }
+        out.push(at(start, false));
+    }
+    out
 }
 
 #[cfg(test)]

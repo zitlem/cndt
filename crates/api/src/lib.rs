@@ -1264,7 +1264,7 @@ impl Api {
     /// # Errors
     ///
     /// `cam` when the setup cannot be planned; the post's error; `read_back`
-    /// when the G-code cannot be read back (the GRBL post, say).
+    /// when the G-code cannot be read back.
     pub fn posted_preview(
         &self,
         setup: Option<u32>,
@@ -1287,7 +1287,7 @@ impl Api {
         };
         let posted = self.post_program(&post, None, setup, None, Output::default(), &[])?;
         let gcode = posted["gcode"].as_str().unwrap_or_default();
-        let mut back = cndt_post::read_back(gcode).map_err(|e| {
+        let mut back = post.load()?.0.read_back(gcode).map_err(|e| {
             ApiError::new(
                 "read_back",
                 format!("the posted G-code cannot be drawn back: {e}"),

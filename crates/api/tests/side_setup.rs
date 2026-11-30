@@ -289,8 +289,9 @@ fn a_hole_in_the_right_side_on_the_b_table() {
         (posted_deepest - deepest).abs() < 1e-3,
         "{posted_deepest} vs {deepest}"
     );
-    let grbl = s.api.posted_preview(Some(1), "grbl", None).unwrap_err();
-    assert_eq!(grbl.kind, "read_back", "{}", grbl.message);
+    // GRBL asks for its tools in comments; those are read as tool changes.
+    let grbl = s.api.posted_preview(Some(1), "grbl", None).unwrap();
+    assert_eq!(&grbl[..8], b"CNDTTPH2");
 
     // 12 deep to the full diameter, plus the 118° point: 3.3 / tan 59°.
     let point = 3.3 / 59f64.to_radians().tan();

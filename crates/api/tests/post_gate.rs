@@ -264,6 +264,83 @@ fn every_shipped_post_leaves_nothing_running_and_goes_where_planned() {
     }
 }
 
+/// The test block with a drilled hole, so a post without canned cycles
+/// writes it as plain moves.
+fn drilled() -> Session {
+    let mut s = block();
+    let probe =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"plane": "xy"}}));
+    let top = probe["result"]["body"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|names| names.as_array().unwrap())
+        .filter_map(Value::as_str)
+        .find(|n| n.starts_with("f0/end/"))
+        .unwrap()
+        .to_owned();
+    let state =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"face": top}}));
+    let sketch = state["result"]["document"]["next_sketch"].as_u64().unwrap() - 1;
+    // The face's sketch has its own origin: any point near it is on the top.
+    s.exec(
+        "sketch.add_point",
+        json!({"sketch": sketch, "at": {"x": 5, "y": 5}}),
+    );
+    s.exec(
+        "feature.hole",
+        json!({"sketch": sketch, "diameter": 5, "depth": "through"}),
+    );
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "holes"}));
+    s
+}
+
+#[test]
+fn grbl_is_read_back_and_verifies_clean() {
+    let mut s = drilled();
+    let verify = s.call(json!({"method": "verify", "post": "grbl", "setups": [0]}));
+    assert_eq!(verify["ok"], true, "{verify}");
+    assert_ne!(verify["result"]["verdict"], "problems", "{verify}");
+    let review = verify["result"]["review"].to_string();
+    assert!(!review.contains("not read back"), "{review}");
+    let text = verify["result"]["text"].as_str().unwrap();
+    assert!(text.contains("it cuts what was planned"), "{text}");
+}
+
+#[test]
+fn a_wrong_grbl_spindle_speed_refuses_the_post() {
+    let mut s = drilled();
+    let shipped = s.shipped("grbl");
+    let edited = shipped.replacen("spindle_cw = \"M3 S{rpm}\"", "spindle_cw = \"M3 S100\"", 1);
+    assert_ne!(edited, shipped, "the post has no spindle line");
+    let reply = s.call(json!({"method": "post", "definition": edited, "setup": 0}));
+    assert_eq!(reply["error"]["kind"], "verification", "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("S100"), "{message}");
+}
+
+/// A request for a tool that cannot be read for certain leaves the program
+/// "not read back", never passed.
+#[test]
+fn a_doubtful_grbl_tool_request_is_not_passed() {
+    let shipped = drilled().shipped("grbl");
+    for (from, to) in [
+        // A digit against the tool number: the operator reads another tool.
+        ("tool {tool}, then", "tool 9{tool}, then"),
+        // Nothing waits for the operator.
+        ("then resume)\",\n    \"M0\",", "then resume)\","),
+    ] {
+        let mut s = drilled();
+        let edited = shipped.replacen(from, to, 1);
+        assert_ne!(edited, shipped, "the post has no {from}");
+        let verify = s.call(json!({"method": "verify", "definition": edited, "setups": [0]}));
+        let review = verify["result"]["review"].to_string();
+        assert!(review.contains("not read back"), "{verify}");
+        let text = verify["result"]["text"].as_str().unwrap();
+        assert!(!text.contains("it cuts what was planned"), "{text}");
+    }
+}
+
 /// A 800 × 40 × 20 block: wider than the HCN-5000's 730 mm of X travel.
 fn too_wide() -> Session {
     let mut s = Session { api: Api::new() };
