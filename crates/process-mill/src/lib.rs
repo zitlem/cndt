@@ -2634,31 +2634,43 @@ fn raw_top(document: &Document, setup: &Setup, faced: bool) -> Option<f64> {
 
 /// The end mill that bores a hole of `diameter` larger than every drill:
 /// the largest that is at least half the hole (so one circle clears its
-/// middle) and leaves at least 0.2 mm to its wall.
+/// middle) and leaves at least 0.2 mm to its wall. Failing that, the
+/// largest smaller one, which bores the hole in rings (decision 0030).
 fn boring_mill(library: &ToolLibrary, diameter: f64) -> Result<(u32, &Tool), CamError> {
     library
         .tools
         .iter()
-        .filter(|(_, t)| {
-            t.kind == ToolKind::EndMill
-                && t.diameter >= diameter / 2.0
-                && t.diameter < diameter - 0.2
-        })
+        .filter(|(_, t)| t.kind == ToolKind::EndMill && t.diameter < diameter - 0.2)
         .max_by(|a, b| a.1.diameter.total_cmp(&b.1.diameter).then(b.0.cmp(a.0)))
         .map(|(n, t)| (*n, t))
         .ok_or_else(|| {
             CamError::NoTool(format!(
-                "end mill between {} and {} mm to bore the {diameter} mm holes, which no drill \
-                 is large enough for",
-                diameter / 2.0,
+                "end mill under {} mm to bore the {diameter} mm holes, which no drill is large \
+                 enough for",
                 diameter - 0.2
             ))
         })
 }
 
-/// Mills counterbores: for each, a helix down at most 3° per turn to the
-/// floor, one flat circle to finish it, then to the centre and out. The
-/// helix starts on the hole's face, or at `raw_top` (program Z) when the
+/// The radii of the tool centre's circles that bore a hole of `diameter`,
+/// inside out; the last one finishes the wall. A tool at least half the hole
+/// needs one. A smaller one takes equal radial steps of at most the pocket
+/// step-over, so the first circle covers the middle and no ring is left.
+fn ring_radii(diameter: f64, tool: f64) -> Vec<f64> {
+    let r = tool / 2.0;
+    let wall = diameter / 2.0 - r;
+    if wall <= r + 1e-9 {
+        return vec![round3(wall)];
+    }
+    let count = (wall / (tool * POCKET_STEPOVER) - 1e-9).ceil() as usize;
+    (1..=count)
+        .map(|k| round3(wall * k as f64 / count as f64))
+        .collect()
+}
+
+/// Mills counterbores and bores: for each, a helix down at most 3° per turn
+/// to the floor, one flat circle to finish it, then to the centre and out;
+/// repeated on each of the [`ring_radii`], inside out. Each helix starts on the hole's face, or at `raw_top` (program Z) when the
 /// stock above it has not been faced yet.
 fn counterbore_op(
     number: u32,
@@ -2670,9 +2682,7 @@ fn counterbore_op(
     raw_top: Option<f64>,
 ) -> Operation {
     let r = tool.diameter / 2.0;
-    let e = round3(diameter / 2.0 - r);
-    let circumference = std::f64::consts::TAU * e;
-    let pitch = (circumference * RAMP_DEGREES.to_radians().tan()).min(r);
+    let radii = ring_radii(diameter, tool.diameter);
     let safe = round3(setup.safe_z.max(raw_top.unwrap_or(0.0) + setup.clearance));
     let mut steps = vec![
         Step::Event(Event::ToolChange {
@@ -2691,7 +2701,12 @@ fn counterbore_op(
             mode: Coolant::Flood,
         }),
     ];
-    for hole in holes {
+    for (hole, e) in holes
+        .iter()
+        .flat_map(|hole| radii.iter().map(move |e| (hole, *e)))
+    {
+        let circumference = std::f64::consts::TAU * e;
+        let pitch = (circumference * RAMP_DEGREES.to_radians().tan()).min(r);
         let c = hole.at;
         let start = |z: f64| Point3::new(round3(c.x + e), round3(c.y), round3(z));
         let center = |z: f64| Point3::new(round3(c.x), round3(c.y), round3(z));
@@ -3651,6 +3666,44 @@ mod tests {
         assert_eq!(
             got,
             CamError::NoTool(String::from("end mill small enough for the pocket"))
+        );
+    }
+
+    #[test]
+    fn rings_cover_the_whole_hole_and_end_on_the_wall() {
+        for tool in [4.0, 6.0, 10.0] {
+            for tenths in 0..2000 {
+                let diameter = tool + 0.3 + f64::from(tenths) / 10.0;
+                let radii = ring_radii(diameter, tool);
+                let r = tool / 2.0;
+                assert!(radii[0] <= r + 1e-3, "{diameter}/{tool}: middle left");
+                for pair in radii.windows(2) {
+                    let step = pair[1] - pair[0];
+                    assert!(step > 0.0, "{diameter}/{tool}: {radii:?}");
+                    assert!(step <= tool * POCKET_STEPOVER + 2e-3, "{diameter}/{tool}");
+                }
+                let wall = radii.last().copied().unwrap() + r;
+                assert!((wall - diameter / 2.0).abs() < 1e-3, "{diameter}/{tool}");
+                // One circle exactly when the tool is half the hole or more.
+                assert_eq!(radii.len() == 1, diameter <= 2.0 * tool + 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_boring_mill_is_the_largest_that_fits_and_its_lack_is_said() {
+        let mut library = ToolLibrary::default_aluminium();
+        assert_eq!(boring_mill(&library, 18.0).unwrap().0, 11);
+        assert_eq!(boring_mill(&library, 60.0).unwrap().0, 11);
+        // The 10 mm mill would leave no wall stock: the 6 mm one rings it.
+        assert_eq!(boring_mill(&library, 10.1).unwrap().0, 12);
+        library.tools.retain(|_, t| t.kind != ToolKind::EndMill);
+        let error = boring_mill(&library, 30.0).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("end mill under 29.8 mm to bore the 30 mm holes"),
+            "{error}"
         );
     }
 

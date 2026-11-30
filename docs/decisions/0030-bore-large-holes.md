@@ -1,7 +1,7 @@
 # 0030: Holes larger than every drill are bored
 
 - **Status:** Accepted (by agent, 2026-11-19: adds safety fixes found by the simulation and weakens no check; its G-code needs golden-file review)
-- **Date:** 2026-11-19
+- **Date:** 2026-11-19 (amended 2026-11-30: rings)
 
 ## Context
 
@@ -11,7 +11,8 @@ The holes operation drills every hole with a drill of its size, and refuses a ho
 
 In the holes operation, a hole (or the pilot of a reamed one) **larger than the largest drill in the library** is bored instead of drilled. No new operation type and no file format change.
 
-- **Tool:** the largest end mill of at least half the hole's diameter (so one circle clears the middle) and at least 0.2 mm under it (so it leaves the wall). If none fits, the hole is refused, naming the size of end mill needed.
+- **Tool:** the largest end mill of at least half the hole's diameter (so one circle clears the middle) and at least 0.2 mm under it (so it leaves the wall). Failing that, the largest smaller end mill bores it in rings (below). If no end mill is 0.2 mm under the hole, it is refused, naming the size needed.
+- **Rings** (amendment): for a tool under half the hole, the same helix and flat circle are repeated on concentric circles, inside out. The wall circle's radius is split into equal steps of at most 0.4 of the tool diameter (the pocket step-over), so the first circle covers the middle and no ring or core is left. Each ring after the first starts again from the top, so it cuts at most one helix pitch deep and one step wide. Between rings the tool feeds to the centre, through cleared space, and rapids out.
 - **Path:** the counterbore path: a helix down at most 3° per turn, one flat circle at the bottom, then to the centre and out. A through hole goes 1 mm past the part's far face; a blind hole goes to its full-diameter depth, flat. A drill point in the model is not milled, so the simulation reports the material left there for review.
 - **No spot drill** for a bored hole.
 - A hole within the drill range that has no drill of its size is still refused, asking for the drill, as before: a drill is quicker and truer than a bore when there is one.
@@ -25,9 +26,11 @@ Two safety fixes come with it, found by the simulation while testing:
 
 - **A separate bore operation** chosen per hole. More control, but a file format change and another thing to pick, for what is almost always the obvious choice.
 - **Bore in the holes operation** (chosen). It needs no format change, and the existing detection already offers the holes operation for these holes.
-- **Concentric rings for holes over twice the largest end mill.** Not in this slice: such holes are refused with the size needed.
+- **Concentric rings for holes over twice the largest end mill.** Left out of the first slice; added by the amendment.
+- **Ring spiralling outwards at full depth.** Less air cutting, but the first pass would cut a full slot as deep as the hole.
 
 ## Consequences
 
 - The `holes` operation can now produce helical moves (G2/G3) as well as cycles.
-- Holes over twice the largest end mill, and holes needing a boring bar's finish, are still refused or left for review.
+- Holes needing a boring bar's finish are still left for review.
+- Rings spend time cutting air on the way down each outer ring, and a very large hole with a small tool gives a long program. No limit is set on the number of rings.
