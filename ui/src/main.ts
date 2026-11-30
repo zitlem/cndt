@@ -29,13 +29,16 @@ import {
   jobProgress,
 } from "./api";
 import { progressFraction, progressPercent } from "./job";
+import { mirrorPlanes } from "./mirrorplanes";
+import { addRecent, parseRecent } from "./recent";
+import { type WorkKind, workCommand } from "./workform";
 import { MAX_BODY, parseBody } from "./vise";
 import { firstSentence, matchEntries, type PaletteEntry } from "./palette";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
 import { edgePairName } from "./edgepick";
 import { sideFromNormal } from "./sidepick";
 import { SketchEditor, type Tool } from "./sketch";
-import { ui as text } from "./strings";
+import { page, ui as text } from "./strings";
 import { type Layer, type ViewName, Viewer } from "./viewer";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -101,6 +104,10 @@ const ui = {
   holePoints: element<HTMLParagraphElement>("hole-points"),
   chamferButton: element<HTMLButtonElement>("chamfer"),
   patternButton: element<HTMLButtonElement>("pattern"),
+  mirrorButton: element<HTMLButtonElement>("mirror"),
+  mirrorDialog: element<HTMLFormElement>("mirror-dialog"),
+  mirrorSource: element<HTMLSelectElement>("mirror-source"),
+  mirrorPlane: element<HTMLSelectElement>("mirror-plane"),
   patternDialog: element<HTMLFormElement>("pattern-dialog"),
   patternTitle: element<HTMLHeadingElement>("pattern-title"),
   patternSource: element<HTMLSelectElement>("pattern-source"),
@@ -317,6 +324,7 @@ function render(next: DocumentState): void {
   }
 
   renderSketches(next);
+  renderWork(next);
   renderFeatures(next);
   renderSetups(next);
   renderTools(next);
@@ -394,6 +402,67 @@ function renderSketches(state: DocumentState): void {
     return !used.has(id) && status?.state === "ok" ? [{ record, frame: status.frame }] : [];
   });
   viewer.setSketches(placed);
+}
+
+/** Shows only the fields the chosen kind of work geometry uses. */
+function showWorkFields(): void {
+  const kind = element<HTMLSelectElement>("work-kind").value;
+  for (const group of globalThis.document.querySelectorAll<HTMLElement>("#work-form [data-work]")) {
+    group.hidden = !group.dataset["work"]?.split(" ").includes(kind);
+  }
+}
+
+/** The work planes, axes and points in the browser (decision 0029). */
+function renderWork(state: DocumentState): void {
+  const items = Object.entries(state.document.references ?? {});
+  const list = element<HTMLUListElement>("work-list");
+  list.replaceChildren();
+  element("no-work").hidden = items.length > 0;
+  const triple = (values: number[]): string => `(${values.map(formatNumber).join(", ")})`;
+  for (const [id, work] of items) {
+    const item = globalThis.document.createElement("li");
+    const name = globalThis.document.createElement("span");
+    name.className = "name";
+    name.textContent = work.name;
+    const badge = globalThis.document.createElement("span");
+    badge.className = "badge";
+    badge.textContent =
+      work.type === "work_plane"
+        ? text.workPlaneDetail(work.base.toUpperCase(), `${work.offset < 0 ? "" : "+"}${formatNumber(work.offset)}`)
+        : work.type === "work_axis"
+          ? text.workAlong(triple(work.through), triple(work.direction))
+          : text.workAt(triple(work.position));
+    item.append(name, badge);
+    if (work.type === "work_plane") {
+      const sketch = globalThis.document.createElement("button");
+      sketch.type = "button";
+      sketch.title = text.sketchHere(work.name);
+      sketch.setAttribute("aria-label", sketch.title);
+      sketch.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 17l3.5-1L16 6.5 13.5 4 4 13.5z" /></svg>';
+      sketch.addEventListener(
+        "click",
+        guarded(async () => {
+          const next = await execute("sketch.create", { work_plane: Number(id) });
+          render(next);
+          const created = Math.max(...Object.keys(next.document.sketches ?? {}).map(Number));
+          editSketch(created, next);
+          editor.setTool("line");
+          updateSketchUi();
+        }),
+      );
+      item.append(sketch);
+    }
+    const remove = globalThis.document.createElement("button");
+    remove.type = "button";
+    remove.setAttribute("aria-label", text.delete(work.name));
+    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>';
+    remove.addEventListener(
+      "click",
+      guarded(async () => render(await execute("reference.delete", { reference: Number(id) }))),
+    );
+    item.append(remove);
+    list.append(item);
+  }
 }
 
 let shownRevision = -1;
@@ -525,6 +594,7 @@ function renderFeatures(state: DocumentState): void {
   ui.patternButton.disabled = !(state.document.features ?? []).some(
     (f) => f.feature.type === "extrude" || f.feature.type === "hole",
   );
+  ui.mirrorButton.disabled = !features.some((f) => mirrorPlanes(f.feature.type).length > 0);
   ui.circularButton.disabled = !(state.document.features ?? []).some(
     (f) => f.feature.type === "extrude" || f.feature.type === "hole" || f.feature.type === "revolve",
   );
@@ -582,7 +652,13 @@ function renderFeatures(state: DocumentState): void {
     });
     item.addEventListener("click", () => {
       if (feature.type === "import" || feature.type === "reference") return; // nothing to edit: re-import to change it
-      if (feature.type === "pattern") openPattern(id);
+      // While a mirror is being added, a click picks what it mirrors.
+      const picking = !ui.mirrorDialog.hidden && editingMirror === null;
+      if (picking && mirrorPlanes(feature.type).length > 0) {
+        ui.mirrorSource.value = String(id);
+        fillMirrorPlanes();
+      } else if (feature.type === "mirror") openMirror(id);
+      else if (feature.type === "pattern") openPattern(id);
       else if (feature.type === "circular_pattern") openCircular(id);
       else if (feature.type === "hole") openHole(id);
       else if (feature.type === "extrude") openExtrude(id);
@@ -1134,6 +1210,10 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";
     return text.patternDetail(feature.count_x, feature.count_y, source);
   }
+  if (feature.type === "mirror") {
+    const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";
+    return text.mirrorDetail(text.mirrorPlane[feature.plane], source);
+  }
   if (feature.type === "circular_pattern") {
     const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";
     return text.circularDetail(feature.count, formatNumber(feature.angle), source);
@@ -1182,6 +1262,7 @@ function openPattern(feature: number | null): void {
   closeRevolve();
   closeHole();
   closeBlend();
+  closePattern();
   editingPattern = feature;
   const features = current.document.features ?? [];
   ui.patternSource.replaceChildren(
@@ -1218,6 +1299,40 @@ function closePattern(): void {
   editingPattern = null;
   ui.circularDialog.hidden = true;
   editingCircular = null;
+  ui.mirrorDialog.hidden = true;
+  editingMirror = null;
+}
+
+let editingMirror: number | null = null;
+
+function fillMirrorPlanes(): void {
+  const source = current?.document.features?.find((f) => f.id === Number(ui.mirrorSource.value));
+  const chosen = ui.mirrorPlane.value;
+  const planes = mirrorPlanes(source?.feature.type ?? "");
+  ui.mirrorPlane.replaceChildren(...planes.map((plane) => new Option(text.mirrorPlane[plane], plane)));
+  if (planes.some((plane) => plane === chosen)) ui.mirrorPlane.value = chosen;
+}
+
+function openMirror(feature: number | null): void {
+  if (!current) return;
+  closeExtrude();
+  closeRevolve();
+  closeHole();
+  closeBlend();
+  closePattern();
+  editingMirror = feature;
+  const features = current.document.features ?? [];
+  const sources = features.filter((f) => mirrorPlanes(f.feature.type).length > 0);
+  ui.mirrorSource.replaceChildren(...sources.map((f) => new Option(f.feature.name, String(f.id))));
+  const existing = features.find((f) => f.id === feature)?.feature;
+  const editing = existing?.type === "mirror" ? existing : null;
+  element("mirror-title").textContent = editing ? text.edit(editing.name) : page["mirror-title"];
+  ui.mirrorSource.disabled = editing !== null;
+  ui.mirrorSource.value = String(editing ? editing.feature : sources[sources.length - 1]?.id);
+  fillMirrorPlanes();
+  if (editing) ui.mirrorPlane.value = editing.plane;
+  ui.mirrorDialog.hidden = false;
+  ui.mirrorPlane.focus();
 }
 
 let editingCircular: number | null = null;
@@ -1627,6 +1742,7 @@ async function saveAs(): Promise<boolean> {
   });
   if (!path) return false;
   render(await request<DocumentState>({ method: "save_as", path }));
+  rememberProject(path);
   return true;
 }
 
@@ -1678,6 +1794,82 @@ element("new").addEventListener(
   }),
 );
 
+const RECENT_KEY = "cndt.recent";
+
+function recentProjects(): string[] {
+  try {
+    return parseRecent(globalThis.localStorage?.getItem(RECENT_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function rememberProject(path: string): void {
+  try {
+    globalThis.localStorage?.setItem(RECENT_KEY, JSON.stringify(addRecent(recentProjects(), path)));
+  } catch {
+    // No storage: the list is a convenience, and the project itself is safe.
+  }
+}
+
+/**
+ * Offers the recent projects with their pictures. Resolves to the chosen path,
+ * "browse" for the system's file picker, or null to open nothing.
+ */
+async function chooseRecent(paths: string[]): Promise<{ path: string } | "browse" | null> {
+  const rows = await Promise.all(
+    paths.map(async (path) => {
+      try {
+        const { png_base64 } = await request<ProjectThumbnail>({ method: "project_thumbnail", path });
+        return { path, png: png_base64, problem: null };
+      } catch (error) {
+        return { path, png: null, problem: error instanceof Error ? error.message : String(error) };
+      }
+    }),
+  );
+  const panel = element("recent");
+  const browse = element<HTMLButtonElement>("recent-browse");
+  const cancel = element<HTMLButtonElement>("recent-cancel");
+  return new Promise((resolve) => {
+    const finish = (answer: { path: string } | "browse" | null): void => {
+      panel.hidden = true;
+      browse.onclick = null;
+      cancel.onclick = null;
+      window.removeEventListener("keydown", onKey);
+      resolve(answer);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") finish(null);
+    };
+    element("recent-list").replaceChildren(
+      ...rows.map(({ path, png, problem }) => {
+        const item = globalThis.document.createElement("li");
+        const button = globalThis.document.createElement("button");
+        button.type = "button";
+        const picture = globalThis.document.createElement(png ? "img" : "span");
+        if (picture instanceof HTMLImageElement) {
+          picture.src = `data:image/png;base64,${png}`;
+          picture.alt = "";
+        } else picture.className = "no-picture";
+        const label = globalThis.document.createElement("span");
+        const name = path.split(/[\\/]/).pop() ?? path;
+        label.textContent = problem === null ? name : `${name} (${text.recentMissing})`;
+        button.title = problem === null ? path : `${path}\n${problem}`;
+        button.disabled = problem !== null;
+        button.onclick = () => finish({ path });
+        button.append(picture, label);
+        item.append(button);
+        return item;
+      }),
+    );
+    browse.onclick = () => finish("browse");
+    cancel.onclick = () => finish(null);
+    window.addEventListener("keydown", onKey);
+    panel.hidden = false;
+    browse.focus();
+  });
+}
+
 /** Shows the picture saved in a project file and asks to go ahead. True to open it. */
 async function previewProject(path: string): Promise<boolean> {
   const { png_base64: png } = await request<ProjectThumbnail>({ method: "project_thumbnail", path });
@@ -1712,16 +1904,25 @@ async function previewProject(path: string): Promise<boolean> {
 element("open").addEventListener(
   "click",
   guarded(async () => {
-    const path = await open({
-      title: text.openProject,
-      multiple: false,
-      directory: false,
-      filters: [{ name: text.cndtProject, extensions: ["cndt"] }],
-    });
-    if (!path) return;
-    if (!(await previewProject(path))) return;
+    const recent = recentProjects();
+    const chosen = recent.length > 0 ? await chooseRecent(recent) : "browse";
+    if (chosen === null) return;
+    let path: string;
+    if (chosen === "browse") {
+      const picked = await open({
+        title: text.openProject,
+        multiple: false,
+        directory: false,
+        filters: [{ name: text.cndtProject, extensions: ["cndt"] }],
+      });
+      if (!picked) return;
+      // A recent project's picture was on its row; a picked file's is shown now.
+      if (!(await previewProject(picked))) return;
+      path = picked;
+    } else path = chosen.path;
     if (!(await confirmDiscard(text.openAnotherProject))) return;
     render(await request<DocumentState>({ method: "open", path, discard_changes: true }));
+    rememberProject(path);
     await offerRecovery(path);
   }),
 );
@@ -2182,6 +2383,49 @@ ui.patternDialog.addEventListener("submit", (event) => {
     render(next);
   })();
 });
+ui.mirrorButton.addEventListener("click", () => openMirror(null));
+element("mirror-cancel").addEventListener("click", closePattern);
+ui.mirrorSource.addEventListener("change", fillMirrorPlanes);
+ui.mirrorDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closePattern();
+});
+ui.mirrorDialog.addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const plane = ui.mirrorPlane.value;
+    const next =
+      editingMirror === null
+        ? await execute("feature.mirror", { feature: Number(ui.mirrorSource.value), plane })
+        : await execute("feature.edit_mirror", { feature: editingMirror, plane });
+    closePattern();
+    render(next);
+  })();
+});
+
+element("work-kind").addEventListener("change", showWorkFields);
+showWorkFields();
+element("work-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const value = (name: string): string => element<HTMLInputElement>(`work-${name}`).value;
+    const made = workCommand({
+      kind: value("kind") as WorkKind,
+      name: value("name"),
+      base: value("base"),
+      offset: value("offset"),
+      x: value("x"),
+      y: value("y"),
+      z: value("z"),
+      dx: value("dx"),
+      dy: value("dy"),
+      dz: value("dz"),
+    });
+    if (!made.ok) throw new Error(text.workRefusal[made.reason]);
+    render(await execute(made.command, made.args));
+    element<HTMLInputElement>("work-name").value = "";
+  })();
+});
+
 ui.circularButton.addEventListener("click", () => openCircular(null));
 element("circular-cancel").addEventListener("click", closePattern);
 ui.circularSource.addEventListener("change", () =>
@@ -2978,6 +3222,8 @@ const commandButtons: Record<string, string> = {
   "feature.edit_revolve": "revolve",
   "feature.hole": "hole",
   "feature.edit_hole": "hole",
+  "feature.mirror": "mirror",
+  "feature.edit_mirror": "mirror",
   "feature.pattern": "pattern",
   "feature.edit_pattern": "pattern",
   "feature.chamfer": "chamfer",

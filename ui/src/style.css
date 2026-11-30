@@ -2000,3 +2000,64 @@ span.ribbon-label {
   width: 120px;
   height: 8px;
 }
+
+.form-triple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.parameter-form [data-work][hidden] {
+  display: none;
+}
+
+.parameter-form .form-triple input {
+  width: 100%;
+  min-width: 0;
+}
+
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(420px, 80vw);
+  max-height: 55vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.recent-list button {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-list button:hover:enabled {
+  border-color: var(--accent);
+}
+
+.recent-list button:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.recent-list img,
+.recent-list .no-picture {
+  width: 48px;
+  height: 48px;
+}
+
+.recent-list span {
+  overflow-wrap: anywhere;
+}
