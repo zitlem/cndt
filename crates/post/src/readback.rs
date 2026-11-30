@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reading posted G-code back into a toolpath, so the program a post wrote
 //! can be simulated like the toolpath it came from (docs/safety.md, "Known
-//! gap"). It reads the words the shipped posts write, Fanuc-style, and
+//! gap"). It reads the words the shipped posts write, Fanuc-style (and, for
+//! a post that asks for tools in a comment, that request), and
 //! refuses anything else with the line and the reason. It never guesses:
 //! a program it cannot read is reported as not read back.
 
@@ -60,6 +61,10 @@ struct Reader {
     tool: bool,
     /// Whether the program end (M2 or M30) has been read.
     ended: bool,
+    /// The text around the tool number in a post's request to load a tool.
+    prompt: Option<(String, String)>,
+    /// The tool asked for, until the `M0` that waits for it.
+    asked: Option<u32>,
 }
 
 /// Reads a posted program back into a toolpath: its moves, cycles, tool
@@ -72,6 +77,12 @@ struct Reader {
 /// moves, arcs given by radius, `G99` returns, or any word it does not
 /// know.
 pub fn read_back(gcode: &str) -> Result<Program, ReadError> {
+    read(gcode, None)
+}
+
+/// [`read_back`], reading a comment that matches `prompt` (the text around a
+/// tool number) and the `M0` after it as a change to that tool.
+pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Program, ReadError> {
     let mut reader = Reader {
         steps: Vec::new(),
         work_offset: None,
@@ -84,12 +95,20 @@ pub fn read_back(gcode: &str) -> Result<Program, ReadError> {
         peck: None,
         tool: false,
         ended: false,
+        prompt,
+        asked: None,
     };
     for (number, raw) in gcode.lines().enumerate() {
         reader.line(raw).map_err(|reason| ReadError {
             line: number + 1,
             reason,
         })?;
+    }
+    if reader.asked.is_some() && !reader.ended {
+        return Err(ReadError {
+            line: gcode.lines().count(),
+            reason: String::from("a request to load a tool with no M0 after it"),
+        });
     }
     reader.finish_cycle();
     Ok(Program {
@@ -239,8 +258,36 @@ impl Reader {
         if self.ended {
             return Ok(());
         }
+        if let Some((before, after)) = &self.prompt
+            && let Some(tool) = raw
+                .trim()
+                .strip_prefix(before.as_str())
+                .and_then(|rest| rest.strip_suffix(after.as_str()))
+                .and_then(|n| n.parse::<u32>().ok())
+        {
+            if self.asked.replace(tool).is_some() {
+                return Err(String::from(
+                    "a request to load a tool with no M0 after the one before",
+                ));
+            }
+            return Ok(());
+        }
         let words = words(raw)?;
         if words.is_empty() {
+            return Ok(());
+        }
+        if let Some(number) = self.asked.take() {
+            // Only an M0 by itself waits for the operator before anything
+            // else happens.
+            if !matches!(words.as_slice(), [('M', value)] if number_is(value, 0.0)) {
+                return Err(String::from("a request to load a tool with no M0 after it"));
+            }
+            self.finish_cycle();
+            self.tool = true;
+            self.steps.push(Step::Event(Event::ToolChange {
+                number,
+                description: String::new(),
+            }));
             return Ok(());
         }
         let mut axes: [Option<f64>; 3] = [None; 3];

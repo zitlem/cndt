@@ -93,15 +93,16 @@ impl Api {
             .post_program(post, machine, Some(id), None, crate::Output::default(), &[])
             .map_err(|e| e.message)?;
         let gcode = posted["gcode"].as_str().unwrap_or_default();
-        let back = cndt_post::read_back(gcode).map_err(|e| e.to_string())?;
+        let (loaded, ..) = post.load().map_err(|e| e.message)?;
+        let back = loaded.read_back(gcode).map_err(|e| e.to_string())?;
         // Material removed is not all: a wrong feed, a cut posted as a
         // rapid, or a wrong spindle speed, coolant or tool number removes
         // the same stock. Compared first, so a tool number that has no
         // shape to simulate is still a problem, not only "not checked".
-        if let Some(planned) = planned
-            && let Some(problem) = crate::motion_check::compare(planned, &back)
-                .or_else(|| crate::motion_check::compare_state(planned, &back))
-                .or_else(|| crate::motion_check::compare_ends(planned, &back))
+        if let Some(planned) = planned.map(|p| loaded.as_posted(p))
+            && let Some(problem) = crate::motion_check::compare(&planned, &back)
+                .or_else(|| crate::motion_check::compare_state(&planned, &back))
+                .or_else(|| crate::motion_check::compare_ends(&planned, &back))
         {
             return Ok(Some(problem));
         }
@@ -187,7 +188,11 @@ impl Api {
                 // The whole program, so the handovers between setups are
                 // checked too.
                 problems.extend(cndt_post::check_clear(gcode));
-                match cndt_post::read_back(gcode) {
+                let back = post
+                    .load()
+                    .map_err(|e| e.message)
+                    .and_then(|(loaded, ..)| loaded.read_back(gcode).map_err(|e| e.to_string()));
+                match back {
                     Ok(back) => {
                         problems.extend(crate::motion_check::check_stopped(&back));
                     }
