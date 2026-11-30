@@ -1355,12 +1355,32 @@ span.ribbon-label {
   color: var(--text-muted);
 }
 
+.ribbon-field input {
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel-raised);
+  font-size: 12px;
+}
+
 .ribbon-field select {
   padding: 4px 6px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--panel-raised);
   font-size: 12px;
+}
+
+/* The sketch tools are many: they are narrower than the rest and wrap onto a
+   second row rather than scroll Finish out of sight. */
+.ribbon-pane.sketch-tools {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.sketch-tools .tool {
+  min-width: 46px;
+  padding: 0 5px;
 }
 
 /* The stage: the view fills it; the browser docks on the left, floats over

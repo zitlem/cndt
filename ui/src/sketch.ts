@@ -15,9 +15,42 @@ import type {
   SketchRecord,
   XY,
 } from "./api";
+import {
+  circularPatternArgs,
+  linearPatternArgs,
+  mirrorArgs,
+  offsetArgs,
+  slotArgs,
+  splineTangent,
+  trimArgs,
+  type Result,
+} from "./sketchsel";
 import { pathDistance, splineSamples } from "./splinepath";
+import { ui as text } from "./strings";
 
-export type Tool = "select" | "line" | "rectangle" | "circle" | "arc" | "spline" | "point" | "dimension";
+export type Tool =
+  | "select"
+  | "line"
+  | "rectangle"
+  | "circle"
+  | "arc"
+  | "spline"
+  | "point"
+  | "slot"
+  | "trim"
+  | "offset"
+  | "dimension";
+
+/** The number fields beside the sketch tools. */
+export type SketchField =
+  | "slot-width"
+  | "offset-distance"
+  | "pattern-count"
+  | "pattern-dx"
+  | "pattern-dy"
+  | "pattern-angle"
+  | "pattern-x"
+  | "pattern-y";
 
 /** What the editor needs from the app. */
 export interface SketchHost {
@@ -27,6 +60,8 @@ export interface SketchHost {
   fail(error: unknown): number[];
   /** Tells the app the tool or selection changed, to update buttons. */
   changed(): void;
+  /** What a tool's number field holds. */
+  field(name: SketchField): string;
 }
 
 /** A position to draw from: an existing point, or a new position. */
@@ -105,6 +140,7 @@ const GLYPH: Record<string, string> = {
   coincident: "•",
   point_on_line: "•",
   point_on_curve: "•",
+  spline_tangent: "T",
 };
 
 export class SketchEditor {
@@ -214,7 +250,8 @@ export class SketchEditor {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.clicks = [];
-    if (tool !== "select" && tool !== "dimension") this.selection = [];
+    // Offset works on what is already selected.
+    if (tool !== "select" && tool !== "dimension" && tool !== "offset") this.selection = [];
     this.hideInput();
     this.draw();
     this.app.changed();
@@ -283,6 +320,51 @@ export class SketchEditor {
     this.selection = [];
     this.draw();
     this.app.changed();
+  }
+
+  /** Copies the selection to the other side of the line selected last. */
+  async mirror(): Promise<void> {
+    await this.apply("sketch.mirror", mirrorArgs(this.sketch?.entities ?? {}, this.selectedEntities()));
+  }
+
+  /** Repeats the selection along the step in the pattern fields. */
+  async patternLinear(): Promise<void> {
+    const field = (name: SketchField) => this.app.field(name);
+    await this.apply(
+      "sketch.pattern_linear",
+      linearPatternArgs(this.selectedEntities(), {
+        count: field("pattern-count"),
+        dx: field("pattern-dx"),
+        dy: field("pattern-dy"),
+      }),
+    );
+  }
+
+  /** Repeats the selection round the centre in the pattern fields. */
+  async patternCircular(): Promise<void> {
+    const field = (name: SketchField) => this.app.field(name);
+    await this.apply(
+      "sketch.pattern_circular",
+      circularPatternArgs(this.selectedEntities(), {
+        count: field("pattern-count"),
+        angle: field("pattern-angle"),
+        x: field("pattern-x"),
+        y: field("pattern-y"),
+      }),
+    );
+  }
+
+  /** Sends the command, or says why there is none. True when it ran; the selection is then dropped. */
+  private async apply(command: string, result: Result<object>): Promise<boolean> {
+    if (!result.ok) {
+      this.app.fail(new Error(text.sketchRefusal[result.reason]));
+      return false;
+    }
+    if (!(await this.run(command, { ...result.args }))) return false;
+    this.selection = [];
+    this.draw();
+    this.app.changed();
+    return true;
   }
 
   /** Toggles construction on the selected entities. */
@@ -454,8 +536,11 @@ export class SketchEditor {
 
   /** The entity under the cursor: points first, then curves and lines. */
   private pick(at: XY): number | null {
-    const point = this.pointNear(at);
-    if (point !== null) return point;
+    return this.pointNear(at) ?? this.pickCurve(at);
+  }
+
+  /** The line or curve under the cursor, ignoring points. */
+  private pickCurve(at: XY): number | null {
     const limit = PICK_PX / this.scale;
     let best: number | null = null;
     let bestDistance = limit;
@@ -541,6 +626,22 @@ export class SketchEditor {
       if (!this.selection.includes(key)) this.selection = [...this.selection, key];
       this.offerDimension();
       this.draw();
+      return;
+    }
+    if (this.tool === "trim") {
+      void this.apply("sketch.trim", trimArgs(this.sketch?.entities ?? {}, this.pickCurve(at), at));
+      return;
+    }
+    if (this.tool === "offset") {
+      const args = offsetArgs(
+        this.sketch?.entities ?? {},
+        this.selectedEntities(),
+        this.app.field("offset-distance"),
+        at,
+      );
+      void this.apply("sketch.offset", args).then((done) => {
+        if (done) this.setTool("select");
+      });
       return;
     }
     const ref = this.ref(at);
@@ -665,6 +766,11 @@ export class SketchEditor {
           end: SketchEditor.arg(c),
         });
         break;
+      case "slot":
+        if (!b) return;
+        this.clicks = [];
+        await this.apply("sketch.add_slot", slotArgs(a.at, b.at, this.app.field("slot-width")));
+        break;
       case "spline":
         // Points gather until Enter or a click on the first or last point (finishSpline).
         return;
@@ -746,6 +852,10 @@ export class SketchEditor {
         if (only(2) && c0 !== undefined && c1 !== undefined) return [{ type: "equal", a: c0, b: c1 }];
         return "Equal: select two lines, or two circles or arcs.";
       case "tangent":
+        if (ids.some((id) => this.kind(id) === "spline")) {
+          const made = splineTangent(this.sketch?.entities ?? {}, ids);
+          return made.ok ? [made.args.constraint] : text.sketchRefusal[made.reason];
+        }
         if (only(2) && l0 !== undefined && c0 !== undefined) return [{ type: "tangent", a: l0, b: c0 }];
         if (only(2) && c0 !== undefined && c1 !== undefined) return [{ type: "tangent", a: c0, b: c1 }];
         return "Tangent: select a line and a circle or arc, or two circles or arcs.";
@@ -990,7 +1100,7 @@ export class SketchEditor {
 
   /** Where a constraint's glyph or label goes, in screen pixels. */
   private anchor(constraint: Constraint): XY | null {
-    const refs = ["line", "curve", "point", "a"].map((k) => constraint[k]).filter((v): v is number => typeof v === "number");
+    const refs = ["line", "curve", "point", "a", "to"].map((k) => constraint[k]).filter((v): v is number => typeof v === "number");
     const first = refs[0];
     if (first === undefined) return null;
     const l = this.line(first);
@@ -1061,7 +1171,7 @@ export class SketchEditor {
 
   private drawPreview(): void {
     this.preview.replaceChildren();
-    if (this.tool === "select" || this.tool === "dimension") return;
+    if (["select", "dimension", "trim", "offset"].includes(this.tool)) return;
     const snap = this.ref(this.cursor);
     const cursor = this.toScreen(snap.at);
     if (snap.point !== null || (snap.at.x === 0 && snap.at.y === 0)) {
@@ -1072,6 +1182,7 @@ export class SketchEditor {
     const pa = this.toScreen(a.at);
     switch (this.tool) {
       case "line":
+      case "slot":
         this.preview.append(svg("line", { x1: pa.x, y1: pa.y, x2: cursor.x, y2: cursor.y, class: "ghost" }));
         break;
       case "rectangle":
