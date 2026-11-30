@@ -58,6 +58,8 @@ struct Reader {
     /// Whether a tool number has been read: a cut before one cannot be
     /// simulated with the right tool.
     tool: bool,
+    /// Whether the program end (M2 or M30) has been read.
+    ended: bool,
 }
 
 /// Reads a posted program back into a toolpath: its moves, cycles, tool
@@ -81,6 +83,7 @@ pub fn read_back(gcode: &str) -> Result<Program, ReadError> {
         cycle: None,
         peck: None,
         tool: false,
+        ended: false,
     };
     for (number, raw) in gcode.lines().enumerate() {
         reader.line(raw).map_err(|reason| ReadError {
@@ -155,6 +158,10 @@ impl Reader {
     }
 
     fn line(&mut self, raw: &str) -> Result<(), String> {
+        // Nothing after the program end runs.
+        if self.ended {
+            return Ok(());
+        }
         let words = words(raw)?;
         if words.is_empty() {
             return Ok(());
@@ -367,8 +374,13 @@ impl Reader {
                 90 => Some(Event::Coolant { mode: Coolant::Off }),
                 0 => Some(Event::ProgramStop { optional: false }),
                 10 => Some(Event::ProgramStop { optional: true }),
-                // Tool change (with its T word), rigid tap mode, program end.
-                60 | 290 | 300 | 20 => None,
+                // Tool change (with its T word) and rigid tap mode.
+                60 | 290 => None,
+                // Program end.
+                20 | 300 => {
+                    self.ended = true;
+                    None
+                }
                 other => return Err(format!("unknown code M{}", other as f64 / 10.0)),
             };
             if let Some(event) = event {

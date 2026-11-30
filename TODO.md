@@ -57,7 +57,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## E. Hygiene
 
-- [~] **E1 UI strings, the rest** (PR #113; finished at the owner's request from the saved patch of the old worktree; the load check also found and filled one `[[` marker in an `alt` attribute): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
+- [x] **E1 UI strings, the rest** (PR #113; finished at the owner's request from the saved patch of the old worktree; the load check also found and filled one `[[` marker in an `alt` attribute): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
       `viewer.ts`, into `strings.ts`. Done: the rendered page is byte-identical before and after (headless
       DOM dump), build passes.
 - [x] **E2 Spec and repo in step** (done 2026-11-30: spec status paragraph added, README status row corrected, decisions README current through 0035; repeat after later merges): after each merged task update the status paragraph of the
@@ -124,6 +124,18 @@ Added by the refill run. Same rules as above. Re-check each line against the cod
 - [x] **I7 Recent projects list** (PR #111) (decision 0025 "a later addition"). Remember opened paths in per-user state and show them
       with their thumbnails in Open; a missing file is shown as missing, not an error. Done: a pure function keeping
       the last 10 distinct paths with tests, UI build passes, headless load check, strings in `strings.ts`.
+
+## J. Refill of 2026-11-30
+
+Added by the refill run, from the "Known gap" in `docs/safety.md`. Same rules as above.
+
+- [~] **J1 Nothing left running** (PR pending). In the posted program, whole, the spindle is stopped and the coolant off
+      at every tool change, table turn and program stop and at the end; nothing after M2 or M30 counts. A difference
+      is a **problem**. Done: tests where a post leaves out the final M5, or writes it after M30, each failing
+      without the code; shipped posts still verify clean; `docs/safety.md` updated; `cargo xtask ci` exits 0.
+- [~] **J2 Read-back compares where moves end** (PR pending). A rapid to a different but harmless place is a
+      **problem**. Done: a test where a post adds such a rapid, failing without the code; shipped posts still verify
+      clean over the test block; `docs/safety.md` updated; `cargo xtask ci` exits 0.
 
 ## F. Never by the loop (need the machine or the owner)
 
