@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Frame, Mesh, SketchRecord, XY } from "./api";
+import { ui as text } from "./strings";
 
 /** A sketch point in model coordinates. */
 function onFrame(frame: Frame, p: XY): THREE.Vector3 {
@@ -88,12 +89,12 @@ export type Layer = "bodies" | "sketches" | "toolpaths" | "grid" | "references";
 /** A face of the view cube: its label, and the view it turns to. */
 const CUBE_FACES: { name: ViewName; label: string }[] = [
   // BoxGeometry's face order: +x, −x, +y, −y, +z, −z.
-  { name: "right", label: "RIGHT" },
-  { name: "left", label: "LEFT" },
-  { name: "back", label: "BACK" },
-  { name: "front", label: "FRONT" },
-  { name: "top", label: "TOP" },
-  { name: "bottom", label: "BOTTOM" },
+  { name: "right", label: text.cubeFaces.right },
+  { name: "left", label: text.cubeFaces.left },
+  { name: "back", label: text.cubeFaces.back },
+  { name: "front", label: text.cubeFaces.front },
+  { name: "top", label: text.cubeFaces.top },
+  { name: "bottom", label: text.cubeFaces.bottom },
 ];
 
 /**
@@ -113,7 +114,7 @@ class ViewCube {
     this.renderer.setSize(104, 104, false);
     const canvas = this.renderer.domElement;
     canvas.className = "view-cube";
-    canvas.title = "Click a face to look from that side";
+    canvas.title = text.cubeTitle;
     host.appendChild(canvas);
     const materials = CUBE_FACES.map(({ label }) => {
       const paint = globalThis.document.createElement("canvas");

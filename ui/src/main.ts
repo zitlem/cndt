@@ -264,11 +264,7 @@ function guarded(action: () => Promise<void>): () => void {
   };
 }
 
-const unitSymbol: Record<Parameter["unit"], string> = {
-  millimetre: " mm",
-  degree: " deg",
-  unitless: "",
-};
+const unitSymbol: Record<Parameter["unit"], string> = text.unitSuffix;
 
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
@@ -315,8 +311,7 @@ function render(next: DocumentState): void {
     item.addEventListener("dblclick", () => {
       ui.paramName.value = name;
       ui.paramValue.value = String(parameter.value);
-      ui.paramUnit.value =
-        parameter.unit === "millimetre" ? "mm" : parameter.unit === "degree" ? "deg" : "none";
+      ui.paramUnit.value = text.unitOption[parameter.unit];
       ui.paramValue.focus();
     });
     item.append(label, value, remove);
@@ -853,17 +848,17 @@ interface Target {
 }
 const MAZAK_HCN_5000: Target = {
   key: "mazak-hcn-5000",
-  label: "Mazak HCN-5000",
+  label: text.targetNames["mazak-hcn-5000"],
   post: "mazak-smoothg",
   machine: "mazak-hcn-5000",
 };
 const TARGETS: Target[] = [
   MAZAK_HCN_5000,
-  { key: "fanuc-mill", label: "Fanuc", post: "fanuc-mill" },
-  { key: "haas-mill", label: "Haas", post: "haas-mill" },
-  { key: "linuxcnc-mill", label: "LinuxCNC", post: "linuxcnc-mill" },
-  { key: "mazak-smoothg", label: "Mazak SmoothG", post: "mazak-smoothg" },
-  { key: "grbl", label: "GRBL", post: "grbl" },
+  { key: "fanuc-mill", label: text.targetNames["fanuc-mill"], post: "fanuc-mill" },
+  { key: "haas-mill", label: text.targetNames["haas-mill"], post: "haas-mill" },
+  { key: "linuxcnc-mill", label: text.targetNames["linuxcnc-mill"], post: "linuxcnc-mill" },
+  { key: "mazak-smoothg", label: text.targetNames["mazak-smoothg"], post: "mazak-smoothg" },
+  { key: "grbl", label: text.targetNames.grbl, post: "grbl" },
 ];
 let chosenTarget = MAZAK_HCN_5000;
 
@@ -955,7 +950,7 @@ function scrubRow(path: Toolpath): HTMLElement {
   path.operations.forEach((operation, index) => {
     const option = globalThis.document.createElement("option");
     option.value = String(index);
-    option.textContent = `${index + 1}. ${operation.name}`;
+    option.textContent = text.operationOption(index + 1, operation.name);
     which.append(option);
   });
   which.value = scrubOperation === null ? "" : String(scrubOperation);
@@ -1032,7 +1027,7 @@ function renderSetups(state: DocumentState): void {
     const remove = globalThis.document.createElement("button");
     remove.type = "button";
     remove.className = "secondary";
-    remove.textContent = "×";
+    remove.textContent = text.removeMark;
     remove.title = text.deleteSetup;
     remove.addEventListener(
       "click",
@@ -1699,7 +1694,7 @@ function updateSketchUi(): void {
   const index = Object.keys(current.document.sketches ?? {}).indexOf(id);
   ui.sketchList.querySelectorAll("li")[index]?.classList.add("editing");
   const name = current.document.sketches?.[id]?.name ?? text.sketch;
-  ui.statusSketch.textContent = `${name}: ${freedomText(id, current)}`;
+  ui.statusSketch.textContent = text.sketchStatus(name, freedomText(id, current));
   ui.statusSketch.hidden = false;
 }
 
@@ -3191,7 +3186,7 @@ element("cam-setup-sheet").addEventListener(
   guarded(async () => {
     const path = await save({
       title: text.saveSetupSheet,
-      defaultPath: `${current?.document.name ?? text.untitled} setup sheet.html`,
+      defaultPath: text.setupSheetFile(current?.document.name ?? text.untitled),
       filters: [{ name: text.setupSheetFiles, extensions: ["html"] }],
     });
     if (!path) return;
