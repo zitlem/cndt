@@ -84,13 +84,13 @@ Added by the refill run. Same rules as above. G8 and G10 have open PRs: do not s
       API, none plans a rapid into stock, and a post writing G0 for cuts is caught earlier by the read-back
       comparison). Find or build a planned program whose rapid enters stock (a `cndt-sim` fixture is not enough:
       it must go through `post`), then test refusal and the header listing with the override.
-- [~] **H3 Test gaps, pocket and step-over** (PR pending; the step-over is the constant `POCKET_STEPOVER`, not an input, so only the pocket-narrower-than-tool half exists) (G3 left these). In `process-mill`: a pocket narrower than its tool is
+- [x] **H3 Test gaps, pocket and step-over** (PR #104; the step-over is the constant `POCKET_STEPOVER`, not an input, so only the pocket-narrower-than-tool half exists) (G3 left these). In `process-mill`: a pocket narrower than its tool is
       refused with the size needed; a step-over above the tool diameter is refused or clamped as the code says.
       Done: tests for both, each failing when the check is removed; `cargo xtask ci` exits 0.
 - [x] **H4 Vise floor depth in the UI** (PR #105, merged; no headless browser was available, so the load check was the build only) (G2 left it). A field for the vise `body` height in the setup panel in
       `main.ts`, empty meaning none, sent through the existing command. Done: a pure function parsing the field
       (empty, number, negative refused) with tests, UI build passes, headless load check, strings in `strings.ts`.
-- [ ] **H5 Rings for holes over twice the largest end mill** (decision 0030 "Not in this slice", still Accepted). Bore
+- [~] **H5 Rings for holes over twice the largest end mill** (PR #112) (decision 0030 "Not in this slice", still Accepted). Bore
       such holes by concentric helical rings instead of refusing. Amend 0030 first. Done: tests for a hole needing
       two rings (material removed against the closed form, no uncut ring), the refusal when even rings cannot fit,
       golden files for all five posts, no change to existing goldens, `cargo xtask ci` exits 0.
@@ -107,7 +107,7 @@ Added by the refill run. Same rules as above. H3 has an open PR and H4 is `[~]`:
       tangent to a selected line or arc, sent through `sketch.constrain`; a refusal shows its message. Done: a pure
       function from a selection to the constraint's parameters (or a reason it cannot be one) with tests, UI build
       passes, headless load check, strings in `strings.ts`.
-- [~] **I3 Mirror in the ribbon** (PR #111) (decision 0023 "a ribbon button follows"). Buttons for `feature.mirror` and
+- [x] **I3 Mirror in the ribbon** (PR #111) (decision 0023 "a ribbon button follows"). Buttons for `feature.mirror` and
       `feature.edit_mirror` with a plane choice, the source picked in the timeline. Done: a pure function listing the
       planes offered for a feature with tests, UI build passes, headless load check, strings in `strings.ts`.
 - [x] **I4 Slot, trim and offset sketch tools** (PR #110) (B1 to B3 are commands only). Tools in `sketch.ts` for
@@ -118,10 +118,10 @@ Added by the refill run. Same rules as above. H3 has an open PR and H4 is `[~]`:
       `sketch.pattern_linear` and `sketch.pattern_circular` using the selection. Done: a pure function from a
       selection and a mirror line to the command's parameters, with tests and the refusal when nothing or no line is
       selected; UI build passes, headless load check, strings in `strings.ts`.
-- [~] **I6 Work planes, axes and points in the UI** (PR #111) (decision 0029, B6 is commands only). Add, list and delete them in
+- [x] **I6 Work planes, axes and points in the UI** (PR #111) (decision 0029, B6 is commands only). Add, list and delete them in
       the timeline panel, sketch on a work plane. Done: a pure function from the form to the command's parameters
       with tests (a refused offset says why), UI build passes, headless load check, strings in `strings.ts`.
-- [~] **I7 Recent projects list** (PR #111) (decision 0025 "a later addition"). Remember opened paths in per-user state and show them
+- [x] **I7 Recent projects list** (PR #111) (decision 0025 "a later addition"). Remember opened paths in per-user state and show them
       with their thumbnails in Open; a missing file is shown as missing, not an error. Done: a pure function keeping
       the last 10 distinct paths with tests, UI build passes, headless load check, strings in `strings.ts`.
 

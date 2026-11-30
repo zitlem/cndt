@@ -111,12 +111,57 @@ fn a_hole_larger_than_every_drill_is_bored_with_an_end_mill() {
 }
 
 #[test]
+fn a_hole_over_twice_the_largest_end_mill_is_bored_in_rings() {
+    // 24 mm with the 10 mm end mill: circles of radius 3.5 and 7.
+    for post in [
+        "fanuc-mill",
+        "grbl",
+        "haas-mill",
+        "linuxcnc-mill",
+        "mazak-smoothg",
+    ] {
+        let mut s = plate(24.0);
+        let reply = s.call(json!({"method": "post", "post": post, "setup": 0}));
+        assert_eq!(reply["ok"], true, "{post}: {reply}");
+        let gcode = reply["result"]["gcode"].as_str().unwrap();
+        check_golden(&format!("ringed-plate-{post}"), gcode);
+    }
+}
+
+#[test]
+fn rings_clear_the_whole_hole_and_cut_nothing_else() {
+    // Two rings, and four: at 36 mm the wall circle alone would leave a
+    // core far too wide for the closing feed to the centre to clear.
+    for diameter in [24.0_f64, 36.0] {
+        let mut s = plate(diameter);
+        let reply = s.call(json!({"method": "simulate", "setup": 0}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let result = &reply["result"];
+        assert_eq!(result["collisions"], json!([]), "{reply}");
+        assert_eq!(result["gouges"], json!([]), "{reply}");
+        // From the stock's top, 2 mm above the face, to 1 mm past the part.
+        let hole = std::f64::consts::PI * (diameter / 2.0).powi(2) * 23.0;
+        let removed = result["removed"].as_f64().unwrap();
+        assert!(
+            (removed - hole).abs() < 0.005 * hole,
+            "{diameter}: removed {removed}, the hole holds {hole}"
+        );
+        let verify = s.call(json!({"method": "verify", "post": "mazak-smoothg", "machine": "mazak-hcn-5000", "setups": [0]}));
+        assert_eq!(verify["ok"], true, "{verify}");
+        assert_ne!(verify["result"]["verdict"], "problems", "{verify}");
+    }
+}
+
+#[test]
 fn a_hole_no_end_mill_can_bore_says_which_tool_is_needed() {
     let mut s = plate(30.0);
+    for number in [11, 12, 13] {
+        s.exec("cam.remove_tool", json!({"number": number}));
+    }
     let reply = s.call(json!({"method": "post", "post": "mazak-smoothg", "setup": 0}));
     let message = reply["error"]["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("end mill between 15 and 29.8 mm to bore the 30 mm holes"),
+        message.contains("end mill under 29.8 mm to bore the 30 mm holes"),
         "{reply}"
     );
 }
