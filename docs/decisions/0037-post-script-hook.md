@@ -1,0 +1,27 @@
+# 0037: Post script hooks are written in Rhai
+
+- **Status:** Accepted (by agent: on 2026-11-30 the owner asked it to make this decision for them)
+- **Date:** 2026-11-30
+
+## Context
+
+The specification lists a script hook in posts for what templates cannot say (TODO D8). The language was an open decision, and either choice is a new dependency.
+
+## Decision
+
+Use **Rhai** (MIT or Apache-2.0), added to `cndt-post` only. This record is the owner-delegated approval of that one dependency.
+
+- A script may only rewrite the text of blocks the engine is about to write, and header comments. It never sees model geometry and cannot add, remove or reorder toolpath moves.
+- No file, network, process or clock access; no module imports; fixed limits on operations, call depth, string and array size. Hitting a limit is a post error, not a partial program.
+- Deterministic: built with `no_time`; hashing randomness off; floating-point math functions whose result differs between platforms are not exposed (rule 9).
+- A post with a script is treated like any edited post: **unverified** unless that exact text has cut a part, and the read-back checks (docs/safety.md) run on its output unchanged.
+
+## Options considered
+
+- **Lua** (through mlua). Better known among post writers, but brings C code, a larger surface to lock down, and a harder WebAssembly build.
+- **Rhai (chosen).** Pure Rust, sandboxed by default, builds for WebAssembly.
+- **No scripting.** Keeps posts simplest, but shops with unusual controls would have to change the engine.
+
+## Consequences
+
+Shops learn a small language that is not Lua. Output now depends on the Rhai version, so it is pinned and every golden file must stay unchanged on upgrade.

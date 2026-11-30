@@ -47,13 +47,21 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## A. CAD: solid features (spec v1.0: shell, mirror, patterns, boolean combine; revolve is done)
 
-- [!] **A4 Boolean combine**. Needs the owner: the model has one body, so combining bodies needs a
-      multi-body design decision first.
+- [ ] **A4a Several bodies** (decision 0036, slice 1). A body list and new-body extrude; single-body files stay
+      byte-identical. Done: tests for two bodies, naming across an edit, file round trip; `cargo xtask ci` exits 0.
+- [ ] **A4b Combine** (0036, slice 2): join, cut, intersect, keep tools; an empty or split result explains itself.
+- [ ] **A4c A setup machines one body** (0036, slice 3); the report says which bodies are ignored.
+- [ ] **A4d Bodies and combine in the interface** (0036, slice 4).
 
 ## D. Platform items the spec lists for v1.0
 
-- [!] **D8 Post script hook (Rhai or Lua)**. Needs the owner: choose the language, and a new dependency
-      must be approved (CLAUDE.md: ask before adding a dependency).
+- [ ] **D8 Post script hook in Rhai** (decision 0037, which approves the dependency). Done: block rewrite works;
+      each limit and each forbidden access refuses with a message; golden files unchanged; `cargo xtask licenses`
+      and `ci` exit 0.
+- [ ] **D9 Fixtures: boxes and cylinders in a setup** (decision 0038). Done: a test per shape where a tool entering
+      it blocks posting, failing without the code; setup sheet lists them; setups without fixtures byte-identical.
+- [ ] **D10 Installers**: turn on Tauri bundling for the three systems with OpenCascade included, built by CI on a
+      tag. Signing needs the owner's certificates. Done: each artifact starts on a machine without OpenCascade.
 
 ## E. Hygiene
 
@@ -141,21 +149,31 @@ Added by the refill run, from the "Known gap" in `docs/safety.md`. Same rules as
 
 From the "Known gap" in `docs/safety.md`. Same rules as above.
 
-- [~] **K1 The way home is checked** (PR #115). In the posted program, G28 and G30 are incremental and to zero,
+- [x] **K1 The way home is checked** (PR #115, merged). In the posted program, G28 and G30 are incremental and to zero,
       G53 absolute and to zero, Z goes home before X or Y, and Z is home at every tool change and table turn.
       A difference is a **problem**. Done: tests for each rule with the line; an edited post returning home in
       absolute mode and one turning the table without going home each fail without the code; every golden program
       passes; `docs/safety.md` updated; `cargo xtask ci` exits 0.
 
+## L. After v1.0, in roadmap order (decision 0039)
+
+Asked for by the owner on 2026-11-30. One decision record per item before code. Nothing here passes an exit gate.
+
+- [ ] **L1 Thread milling** (Phase 4).
+- [ ] **L2 Rest machining** (Phase 4).
+- [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
+- [ ] **L5 Siemens post** (Phase 4), unverified.
+- [ ] **L6 Sweep**, **L7 loft**, **L8 direct edit** (Phase 4).
+- [ ] **L9 Turning** (Phase 5): lathe setups, core operations, posts, simulation.
+- [ ] **L10 3D milling** (Phase 6).
+- [ ] **L11 Wire EDM** (Phase 7).
+- [ ] **L12 Expansion** (Phase 8): multi-axis and angled stock, web version, assemblies, plugin API.
+
 ## F. Never by the loop (need the machine or the owner)
 
 - [!] First real cut on the Mazak HCN-5000 from CNDT G-code (Phase 2 exit gate).
 - [!] Verified posts on two machines (Phase 3 exit gate); machine and post `verified = true` flags.
-- [!] Product name and trademark check, cloud sync decision, turning in v1.0 (README "Open decisions").
-- [!] Phase 4 and later (adaptive clearing, rest machining, sweep, loft, turning, wire EDM): after v1.0.
+- [!] Trademark search before the v1.0 release (decision 0040).
 - [!] Spindle and spine collisions, and travel checked against the machine's real coordinates (docs/safety.md
       "Not yet"): need the machine's measured geometry and work offsets.
-- [!] Clamps, fixture plates and anything on the B table (decision 0020): a fixture library and a way to place
-      solids; a large design decision, so the owner decides.
-- [!] Trochoidal slotting, turning about X (A axis), stock carried at any angle (decisions 0031, 0032): later
-      work tied to adaptive clearing (Phase 4) or a machine with the axis.
+- [!] Fixtures that turn with the B table: need the machine's measured table position (decision 0038).
