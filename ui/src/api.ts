@@ -126,6 +126,7 @@ export type Feature =
       bytes: number;
       hash: string;
     }
+  | { type: "mirror"; name: string; feature: number; plane: import("./mirrorplanes").MirrorPlane }
   | { type: "circular_pattern"; name: string; feature: number; count: number; angle: number; center?: number }
   | {
       type: "pattern";
@@ -173,6 +174,11 @@ export interface Cam {
   }[];
 }
 
+export type WorkGeometry =
+  | { type: "work_plane"; name: string; base: "xy" | "xz" | "yz"; offset: number }
+  | { type: "work_axis"; name: string; through: [number, number, number]; direction: [number, number, number] }
+  | { type: "work_point"; name: string; position: [number, number, number] };
+
 export interface DocumentState {
   document: {
     name: string;
@@ -180,6 +186,8 @@ export interface DocumentState {
     sketches?: Record<string, SketchRecord>;
     features?: { id: number; feature: Feature; suppressed?: boolean }[];
     cam?: Cam;
+    /** Work planes, axes and points, by id (decision 0029). */
+    references?: Record<string, WorkGeometry>;
   };
   path: string | null;
   dirty: boolean;

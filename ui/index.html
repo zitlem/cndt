@@ -93,6 +93,9 @@
                   <button id="circular-pattern" type="button" class="tool" title="[[circular-pattern.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="3.5" r="2" /><circle cx="16.5" cy="10" r="2" /><circle cx="10" cy="16.5" r="2" /><circle cx="3.5" cy="10" r="2" /></svg><span>[[circular-pattern.label]]</span>
               </button>
+                  <button id="mirror" type="button" class="tool" title="[[mirror.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v14M7 6L3 14h4zM13 6l4 8h-4z" /></svg><span>[[mirror.label]]</span>
+              </button>
                 </div>
                 <button type="button" class="ribbon-label">[[create.label]] <span aria-hidden="true">▾</span></button>
               </div>
@@ -388,6 +391,32 @@
                 <ul id="sketch-list" class="sketch-list"></ul>
                 <p id="no-sketches" class="leaf muted">[[no-sketches]]</p>
               </details>
+              <details class="node" id="work-node">
+                <summary>[[browser.work]]</summary>
+                <ul id="work-list" class="sketch-list"></ul>
+                <p id="no-work" class="leaf muted">[[no-work]]</p>
+                <div class="leaf">
+                  <form id="work-form" class="parameter-form">
+                    <label>[[work-form.kind]]
+                      <select id="work-kind">
+                        <option value="plane">[[work-kind.plane]]</option>
+                        <option value="axis">[[work-kind.axis]]</option>
+                        <option value="point">[[work-kind.point]]</option>
+                      </select>
+                    </label>
+                    <div class="form-row" data-work="plane">
+                      <label>[[work-form.base]]
+                        <select id="work-base"><option value="xy">XY</option><option value="xz">XZ</option><option value="yz">YZ</option></select>
+                      </label>
+                      <label>[[work-form.offset]]<input id="work-offset" type="text" inputmode="decimal" autocomplete="off" value="10" /></label>
+                    </div>
+                    <div class="form-triple" data-work="axis point"><label>[[work-form.x]]<input id="work-x" type="text" inputmode="decimal" autocomplete="off" value="0" /></label><label>[[work-form.y]]<input id="work-y" type="text" inputmode="decimal" autocomplete="off" value="0" /></label><label>[[work-form.z]]<input id="work-z" type="text" inputmode="decimal" autocomplete="off" value="0" /></label></div>
+                    <div class="form-triple" data-work="axis"><label>[[work-form.dx]]<input id="work-dx" type="text" inputmode="decimal" autocomplete="off" value="0" /></label><label>[[work-form.dy]]<input id="work-dy" type="text" inputmode="decimal" autocomplete="off" value="0" /></label><label>[[work-form.dz]]<input id="work-dz" type="text" inputmode="decimal" autocomplete="off" value="1" /></label></div>
+                    <label>[[work-form.name]]<input id="work-name" type="text" spellcheck="false" autocomplete="off" placeholder="[[work-name.placeholder]]" /></label>
+                    <button type="submit" class="primary">[[work-form.add]]</button>
+                  </form>
+                </div>
+              </details>
               <details class="node" open data-workspace="manufacture" hidden>
                 <summary><button type="button" class="eye" data-layer="toolpaths" aria-pressed="true" title="[[layer.toolpaths.title]]"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" /><circle cx="10" cy="10" r="2.5" /></svg></button>[[browser.setups]]</summary>
                 <ol id="setup-list" class="setup-list"></ol>
@@ -479,6 +508,16 @@
             <p class="muted small">[[circular-dialog.note]]</p>
             <div class="dialog-buttons">
               <button id="circular-cancel" type="button" class="secondary">[[pattern-cancel]]</button>
+              <button type="submit" class="primary">[[pattern-dialog.ok]]</button>
+            </div>
+          </form>
+          <form id="mirror-dialog" class="dialog" hidden>
+            <h3 id="mirror-title">[[mirror-title]]</h3>
+            <label>[[mirror-dialog.source]]<select id="mirror-source"></select></label>
+            <label>[[mirror-dialog.plane]]<select id="mirror-plane"></select></label>
+            <p class="muted small">[[mirror-dialog.note]]</p>
+            <div class="dialog-buttons">
+              <button id="mirror-cancel" type="button" class="secondary">[[pattern-cancel]]</button>
               <button type="submit" class="primary">[[pattern-dialog.ok]]</button>
             </div>
           </form>
@@ -656,6 +695,14 @@
         <div class="open-preview-buttons">
           <button id="open-preview-cancel" type="button">[[open-preview.cancel]]</button>
           <button id="open-preview-ok" type="button" class="primary">[[open-preview.ok]]</button>
+        </div>
+      </div>
+      <div id="recent" class="open-preview recent" role="dialog" aria-modal="true" aria-label="[[recent.aria]]" hidden>
+        <p>[[recent.heading]]</p>
+        <ul id="recent-list" class="recent-list"></ul>
+        <div class="open-preview-buttons">
+          <button id="recent-cancel" type="button">[[open-preview.cancel]]</button>
+          <button id="recent-browse" type="button" class="primary">[[recent.browse]]</button>
         </div>
       </div>
       <div id="toast" class="toast" role="alert" hidden></div>
