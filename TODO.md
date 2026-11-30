@@ -103,18 +103,18 @@ Added by the refill run. Same rules as above. H3 has an open PR and H4 is `[~]`:
       registry (`cndt commands`) and calls each command with an empty parameter set and with a wrong-type value.
       Done: each call returns an error message, never a panic, and the document is byte-identical afterwards; the
       test fails if a command is added that panics on empty input; `cargo xtask ci` exits 0.
-- [ ] **I2 Spline end tangent button** (G8 left the UI out). A button in the sketcher to make a selected spline end
+- [~] **I2 Spline end tangent button** (PR #110) (G8 left the UI out). A button in the sketcher to make a selected spline end
       tangent to a selected line or arc, sent through `sketch.constrain`; a refusal shows its message. Done: a pure
       function from a selection to the constraint's parameters (or a reason it cannot be one) with tests, UI build
       passes, headless load check, strings in `strings.ts`.
 - [ ] **I3 Mirror in the ribbon** (decision 0023 "a ribbon button follows"). Buttons for `feature.mirror` and
       `feature.edit_mirror` with a plane choice, the source picked in the timeline. Done: a pure function listing the
       planes offered for a feature with tests, UI build passes, headless load check, strings in `strings.ts`.
-- [ ] **I4 Slot, trim and offset sketch tools** (B1 to B3 are commands only). Tools in `sketch.ts` for
+- [~] **I4 Slot, trim and offset sketch tools** (PR #110) (B1 to B3 are commands only). Tools in `sketch.ts` for
       `sketch.add_slot`, `sketch.trim` (click the piece to remove) and `sketch.offset` (distance field). Done: a pure
       function from a click to the trim's parameters with tests, UI build passes, headless load check, strings in
       `strings.ts`.
-- [ ] **I5 Sketch mirror and patterns in the UI** (B4 is commands only). Tools for `sketch.mirror`,
+- [~] **I5 Sketch mirror and patterns in the UI** (PR #110) (B4 is commands only). Tools for `sketch.mirror`,
       `sketch.pattern_linear` and `sketch.pattern_circular` using the selection. Done: a pure function from a
       selection and a mirror line to the command's parameters, with tests and the refusal when nothing or no line is
       selected; UI build passes, headless load check, strings in `strings.ts`.
