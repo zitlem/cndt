@@ -84,10 +84,10 @@ Added by the refill run. Same rules as above. G8 and G10 have open PRs: do not s
       API, none plans a rapid into stock, and a post writing G0 for cuts is caught earlier by the read-back
       comparison). Find or build a planned program whose rapid enters stock (a `cndt-sim` fixture is not enough:
       it must go through `post`), then test refusal and the header listing with the override.
-- [ ] **H3 Test gaps, pocket and step-over** (G3 left these). In `process-mill`: a pocket narrower than its tool is
+- [~] **H3 Test gaps, pocket and step-over** (PR pending; the step-over is the constant `POCKET_STEPOVER`, not an input, so only the pocket-narrower-than-tool half exists) (G3 left these). In `process-mill`: a pocket narrower than its tool is
       refused with the size needed; a step-over above the tool diameter is refused or clamped as the code says.
       Done: tests for both, each failing when the check is removed; `cargo xtask ci` exits 0.
-- [~] **H4 Vise floor depth in the UI** (PR pending; no headless browser was available, so the load check was the build only) (G2 left it). A field for the vise `body` height in the setup panel in
+- [x] **H4 Vise floor depth in the UI** (PR #105, merged; no headless browser was available, so the load check was the build only) (G2 left it). A field for the vise `body` height in the setup panel in
       `main.ts`, empty meaning none, sent through the existing command. Done: a pure function parsing the field
       (empty, number, negative refused) with tests, UI build passes, headless load check, strings in `strings.ts`.
 - [ ] **H5 Rings for holes over twice the largest end mill** (decision 0030 "Not in this slice", still Accepted). Bore
