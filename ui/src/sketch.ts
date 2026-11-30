@@ -371,7 +371,7 @@ export class SketchEditor {
   async toggleConstruction(): Promise<void> {
     const entities = this.selectedEntities();
     if (entities.length === 0) {
-      this.app.fail(new Error("Select the lines, circles or arcs to make construction geometry."));
+      this.app.fail(new Error(text.selectForConstruction));
       return;
     }
     const make = !entities.every((id) => this.entity(id)?.construction === true);
@@ -836,21 +836,21 @@ export class SketchEditor {
         if (only(2) && p0 !== undefined && p1 !== undefined) return [{ type: "coincident", a: p0, b: p1 }];
         if (only(2) && p0 !== undefined && l0 !== undefined) return [{ type: "point_on_line", point: p0, line: l0 }];
         if (only(2) && p0 !== undefined && c0 !== undefined) return [{ type: "point_on_curve", point: p0, curve: c0 }];
-        return "Coincident: select two points, or a point and a line, circle or arc.";
+        return text.constraintHelp.coincident;
       case "horizontal":
       case "vertical":
         if (lines.length > 0 && lines.length === ids.length) return lines.map((line) => ({ type: kind, line }));
         if (only(2) && p0 !== undefined && p1 !== undefined) return [{ type: `${kind}_points`, a: p0, b: p1 }];
-        return `${kind === "horizontal" ? "Horizontal" : "Vertical"}: select lines, or two points.`;
+        return text.constraintHelp[kind];
       case "parallel":
       case "perpendicular":
       case "collinear":
         if (only(2) && l0 !== undefined && l1 !== undefined) return [{ type: kind, a: l0, b: l1 }];
-        return `${kind[0]?.toUpperCase()}${kind.slice(1)}: select two lines.`;
+        return text.twoLinesHelp[kind];
       case "equal":
         if (only(2) && l0 !== undefined && l1 !== undefined) return [{ type: "equal", a: l0, b: l1 }];
         if (only(2) && c0 !== undefined && c1 !== undefined) return [{ type: "equal", a: c0, b: c1 }];
-        return "Equal: select two lines, or two circles or arcs.";
+        return text.constraintHelp.equal;
       case "tangent":
         if (ids.some((id) => this.kind(id) === "spline")) {
           const made = splineTangent(this.sketch?.entities ?? {}, ids);
@@ -858,22 +858,22 @@ export class SketchEditor {
         }
         if (only(2) && l0 !== undefined && c0 !== undefined) return [{ type: "tangent", a: l0, b: c0 }];
         if (only(2) && c0 !== undefined && c1 !== undefined) return [{ type: "tangent", a: c0, b: c1 }];
-        return "Tangent: select a line and a circle or arc, or two circles or arcs.";
+        return text.constraintHelp.tangent;
       case "concentric":
         if (only(2) && c0 !== undefined && c1 !== undefined) return [{ type: "concentric", a: c0, b: c1 }];
-        return "Concentric: select two circles or arcs.";
+        return text.constraintHelp.concentric;
       case "midpoint":
         if (only(2) && p0 !== undefined && l0 !== undefined) return [{ type: "midpoint", point: p0, line: l0 }];
-        return "Midpoint: select a point and a line.";
+        return text.constraintHelp.midpoint;
       case "symmetric":
         if (only(3) && p0 !== undefined && p1 !== undefined && l0 !== undefined)
           return [{ type: "symmetric", a: p0, b: p1, axis: l0 }];
-        return "Symmetric: select two points and the line to mirror them about.";
+        return text.constraintHelp.symmetric;
       case "fix":
         if (points.length > 0 && points.length === ids.length) return points.map((point) => ({ type: "fix", point }));
-        return "Fix: select points.";
+        return text.constraintHelp.fix;
       default:
-        return `Unknown constraint ${kind}.`;
+        return text.unknownConstraint(kind);
     }
   }
 
@@ -923,7 +923,7 @@ export class SketchEditor {
     if (!found) {
       this.hideInput();
       if (this.selection.length >= 2) {
-        this.app.fail(new Error("Dimension: pick a line, circle, arc, two points, a point and a line, or two lines."));
+        this.app.fail(new Error(text.dimensionPick));
         this.selection = [];
       }
       return;
@@ -1137,7 +1137,7 @@ export class SketchEditor {
       const expression = this.record?.expressions?.[key];
       const label =
         constraint.value !== undefined
-          ? `${expression ? "ƒ " : ""}${this.label(constraint)}`
+          ? `${expression ? text.expressionMark : ""}${this.label(constraint)}`
           : (GLYPH[constraint.type] ?? "?");
       const width = Math.max(16, label.length * 7 + 8);
       const x = at.x + n * (width + 3) + 6;
@@ -1145,11 +1145,11 @@ export class SketchEditor {
       group.append(
         svg("rect", { x, y: y - 10, width, height: 16, rx: 5, class: constraint.value !== undefined ? "dim-box" : "glyph-box" }),
       );
-      const text = svg("text", { x: x + width / 2, y: y + 2, "text-anchor": "middle" });
-      text.textContent = label;
-      group.append(text);
+      const mark = svg("text", { x: x + width / 2, y: y + 2, "text-anchor": "middle" });
+      mark.textContent = label;
+      group.append(mark);
       const title = svg("title");
-      title.textContent = `${constraint.type.replaceAll("_", " ")}${expression ? ` = ${expression}` : ""}${constraint.value !== undefined ? " (double-click to change; a number or an expression of the parameters)" : ""}`;
+      title.textContent = text.constraintTitle(constraint.type, expression, constraint.value !== undefined);
       group.append(title);
       this.marks.append(group);
     }
@@ -1159,11 +1159,11 @@ export class SketchEditor {
     const value = format(constraint.value ?? 0);
     switch (constraint.type) {
       case "angle":
-        return `${value}°`;
+        return text.angleLabel(value);
       case "radius":
-        return `R${value}`;
+        return text.radiusLabel(value);
       case "diameter":
-        return `⌀${value}`;
+        return text.diameterLabel(value);
       default:
         return value;
     }
