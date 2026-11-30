@@ -414,7 +414,7 @@ function fill(value: string): string {
  * failure never leaves the rest of the page in markers.
  */
 export function fillPage(root: Document): void {
-  const attributes = ["title", "aria-label", "placeholder"];
+  const attributes = ["title", "aria-label", "placeholder", "alt"];
   const walker = root.createTreeWalker(root.documentElement, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
     try {

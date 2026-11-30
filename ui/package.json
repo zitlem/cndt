@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
-    "test": "node --test tests/palette.test.mjs tests/scrub.test.mjs tests/sidepick.test.mjs tests/edgepick.test.mjs tests/splinepath.test.mjs tests/job.test.mjs tests/vise.test.mjs tests/sketchsel.test.mjs tests/mirrorplanes.test.mjs tests/workform.test.mjs tests/recent.test.mjs",
+    "test": "node --test tests/palette.test.mjs tests/scrub.test.mjs tests/sidepick.test.mjs tests/edgepick.test.mjs tests/splinepath.test.mjs tests/job.test.mjs tests/vise.test.mjs tests/sketchsel.test.mjs tests/mirrorplanes.test.mjs tests/workform.test.mjs tests/recent.test.mjs tests/markers.test.mjs",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
