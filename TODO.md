@@ -99,7 +99,7 @@ Added by the refill run. Same rules as above. G8 and G10 have open PRs: do not s
 
 Added by the refill run. Same rules as above. H3 has an open PR and H4 is `[~]`: do not start them again. Re-check each line against the code before starting it.
 
-- [ ] **I1 Every command refuses bad input** (test gap; a failed command must leave the document unchanged). One test walks the
+- [~] **I1 Every command refuses bad input** (PR #109; test gap; a failed command must leave the document unchanged). One test walks the
       registry (`cndt commands`) and calls each command with an empty parameter set and with a wrong-type value.
       Done: each call returns an error message, never a panic, and the document is byte-identical afterwards; the
       test fails if a command is added that panics on empty input; `cargo xtask ci` exits 0.
