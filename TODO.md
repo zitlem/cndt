@@ -57,7 +57,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## E. Hygiene
 
-- [~] **E1 UI strings, the rest** (PR pending; finished at the owner's request from the saved patch of the old worktree; the load check also found and filled one `[[` marker in an `alt` attribute): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
+- [~] **E1 UI strings, the rest** (PR #113; finished at the owner's request from the saved patch of the old worktree; the load check also found and filled one `[[` marker in an `alt` attribute): the unit suffixes in `main.ts`, and the visible text in `sketch.ts` and
       `viewer.ts`, into `strings.ts`. Done: the rendered page is byte-identical before and after (headless
       DOM dump), build passes.
 - [x] **E2 Spec and repo in step** (done 2026-11-30: spec status paragraph added, README status row corrected, decisions README current through 0035; repeat after later merges): after each merged task update the status paragraph of the
