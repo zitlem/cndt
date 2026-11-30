@@ -176,6 +176,7 @@ const editor = new SketchEditor(element("viewport"), {
     return error instanceof ApiFailure ? (error.details?.constraints ?? []) : [];
   },
   changed: () => updateSketchUi(),
+  field: (name) => element<HTMLInputElement>(`sketch-${name}`).value,
 });
 const appWindow = getCurrentWindow();
 let current: DocumentState | null = null;
@@ -2307,6 +2308,9 @@ for (const button of ui.sketchTools.querySelectorAll<HTMLButtonElement>("[data-c
   );
 }
 element("construction").addEventListener("click", guarded(() => editor.toggleConstruction()));
+element("sketch-mirror").addEventListener("click", guarded(() => editor.mirror()));
+element("sketch-pattern-linear").addEventListener("click", guarded(() => editor.patternLinear()));
+element("sketch-pattern-circular").addEventListener("click", guarded(() => editor.patternCircular()));
 element("sketch-fit").addEventListener("click", () => editor.fit());
 element("finish-sketch").addEventListener("click", () => {
   editor.close();
@@ -2983,6 +2987,12 @@ const commandButtons: Record<string, string> = {
   "feature.edit_shell": "shell",
   "feature.import": "insert-step",
   "sketch.create": "new-sketch",
+  "sketch.add_slot": "tool-slot",
+  "sketch.trim": "tool-trim",
+  "sketch.offset": "tool-offset",
+  "sketch.mirror": "sketch-mirror",
+  "sketch.pattern_linear": "sketch-pattern-linear",
+  "sketch.pattern_circular": "sketch-pattern-circular",
   "cam.add_setup": "cam-add-top",
 };
 

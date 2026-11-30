@@ -153,6 +153,12 @@
               <button type="button" class="tool" data-tool="point" title="[[tool.point.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 6v8M6 10h8" /></svg>[[tool.point]]
               </button>
+              <button id="tool-slot" type="button" class="tool" data-tool="slot" title="[[tool.slot.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M7 6h6a4 4 0 0 1 0 8H7a4 4 0 0 1 0-8z" /></svg>[[tool.slot]]
+              </button>
+              <label class="ribbon-field">[[slot-width]]
+                <input id="sketch-slot-width" type="text" inputmode="decimal" size="4" value="10">
+              </label>
             </div>
             <span class="ribbon-label">[[sketch-tools.create]]</span>
           </div>
@@ -173,6 +179,54 @@
               <button type="button" class="chip" data-constraint="fix" title="[[constraint.fix.title]]">[[constraint.fix]]</button>
             </div>
             <span class="ribbon-label">[[sketch-tools.constrain]]</span>
+          </div>
+          <div class="ribbon-divider" aria-hidden="true"></div>
+          <div class="ribbon-group">
+            <div class="ribbon-buttons">
+              <button id="tool-trim" type="button" class="tool" data-tool="trim" title="[[tool.trim.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 15L17 5M8 4l4 12" /></svg>[[tool.trim]]
+              </button>
+              <button id="tool-offset" type="button" class="tool" data-tool="offset" title="[[tool.offset.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 16V6h10M8 16v-6h6" /></svg>[[tool.offset]]
+              </button>
+              <label class="ribbon-field">[[offset-distance]]
+                <input id="sketch-offset-distance" type="text" inputmode="decimal" size="4" value="2">
+              </label>
+              <button id="sketch-mirror" type="button" class="tool" title="[[sketch-mirror.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v14M7 6L3 14h4zM13 6l4 8h-4z" /></svg>[[sketch-mirror]]
+              </button>
+            </div>
+            <span class="ribbon-label">[[sketch-tools.modify]]</span>
+          </div>
+          <div class="ribbon-divider" aria-hidden="true"></div>
+          <div class="ribbon-group">
+            <div class="ribbon-buttons">
+              <label class="ribbon-field">[[pattern-count]]
+                <input id="sketch-pattern-count" type="text" inputmode="decimal" size="3" value="3">
+              </label>
+              <label class="ribbon-field">[[pattern-dx]]
+                <input id="sketch-pattern-dx" type="text" inputmode="decimal" size="4" value="10">
+              </label>
+              <label class="ribbon-field">[[pattern-dy]]
+                <input id="sketch-pattern-dy" type="text" inputmode="decimal" size="4" value="0">
+              </label>
+              <button id="sketch-pattern-linear" type="button" class="tool" title="[[sketch-pattern-linear.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8h3v4H3zM8.5 8h3v4h-3zM14 8h3v4h-3z" /></svg>[[sketch-pattern-linear]]
+              </button>
+              <label class="ribbon-field">[[pattern-angle]]
+                <input id="sketch-pattern-angle" type="text" inputmode="decimal" size="3" value="360">
+              </label>
+              <label class="ribbon-field">[[pattern-x]]
+                <input id="sketch-pattern-x" type="text" inputmode="decimal" size="3" value="0">
+              </label>
+              <label class="ribbon-field">[[pattern-y]]
+                <input id="sketch-pattern-y" type="text" inputmode="decimal" size="3" value="0">
+              </label>
+              <button id="sketch-pattern-circular" type="button" class="tool" title="[[sketch-pattern-circular.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="4" r="2" /><circle cx="15" cy="13" r="2" /><circle cx="5" cy="13" r="2" /></svg>[[sketch-pattern-circular]]
+              </button>
+            </div>
+            <span class="ribbon-label">[[sketch-tools.pattern]]</span>
           </div>
           <div class="ribbon-divider" aria-hidden="true"></div>
           <div class="ribbon-group">
