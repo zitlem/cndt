@@ -1125,7 +1125,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.set_vise",
-                description: "Hold a setup's stock in a vise, so the simulation checks no tool touches its jaws; without grip, remove it.",
+                description: "Hold a setup's stock in a vise, so the simulation checks no tool touches its jaws; with the setup alone, remove it.",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1180,6 +1180,13 @@ impl Registry {
                             body: optional_number(args, "body")?,
                         })
                     } else {
+                        // Removing takes the setup alone: anything else given
+                        // without a grip is a change that lost its grip.
+                        if let Some(extra) = args.keys().find(|key| key.as_str() != "setup") {
+                            return Err(format!(
+                                "{extra:?} needs \"grip\"; give only \"setup\" to remove the vise"
+                            ));
+                        }
                         None
                     };
                     Ok(Box::new(EditCam::new(

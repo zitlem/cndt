@@ -99,6 +99,13 @@ fn a_contour_down_the_walls_hits_jaws_that_grip_too_high() {
     );
     assert!(!s.fixture_problems().is_empty());
 
+    // A change that lost its grip is refused, not taken as removal.
+    let reply = s.call(json!({"method": "execute", "command": "cam.set_vise",
+        "args": {"setup": 0, "jaw": 30}}));
+    assert_eq!(reply["ok"], false, "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("needs \"grip\""), "{message}");
+
     // Removed: no grip given.
     let state = s.exec("cam.set_vise", json!({"setup": 0}));
     assert!(
