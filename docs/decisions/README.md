@@ -65,6 +65,9 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0038](0038-fixtures.md) | Fixtures are solids placed in a setup | Accepted |
 | [0039](0039-v1-scope.md) | What stays out of v1.0: turning and cloud sync | Accepted |
 | [0040](0040-product-name.md) | The name stays CNDT for now | Accepted |
+| [0041](0041-turning-mill-turn-and-backplot.md) | Mill, turn and mill-turn together, with backplot and conversion | Accepted |
+| [0042](0042-backplot-outside-programs.md) | Backplot of outside G-code programs | Accepted |
+| [0043](0043-mazatrol-format-source.md) | Where knowledge of the Mazatrol format may come from | Accepted |
 
 ## Open decisions
 

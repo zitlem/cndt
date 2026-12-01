@@ -301,6 +301,9 @@
                   <button id="cam-post-editor" type="button" class="tool" title="[[cam-post-editor.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5zM12 2v4h4M7 13l2-2-2-2M10.5 13H13" /></svg><span>[[cam-post-editor.label]]</span>
               </button>
+                  <button id="backplot-open" type="button" class="tool" title="[[backplot-open.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5zM12 2v4h4M7 15l3-6 2 4 2-3" /></svg><span>[[backplot-open.label]]</span>
+              </button>
                   <button id="cam-post-all" type="button" class="tool" title="[[cam-post-all.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5zM12 2v4h4M7.5 10h5M7.5 13h5" /></svg><span>[[cam-post-all.label]]</span>
               </button>
@@ -318,6 +321,12 @@
                       <option value="25">[[prove-out.25]]</option>
                       <option value="50">[[prove-out.50]]</option>
                       <option value="100">[[prove-out.100]]</option>
+                    </select>
+                  </label>
+                  <label class="ribbon-field">[[backplot-units.field]]
+                    <select id="backplot-units" title="[[backplot-units.title]]">
+                      <option value="inch">[[backplot-units.inch]]</option>
+                      <option value="mm">[[backplot-units.mm]]</option>
                     </select>
                   </label>
                   <label class="ribbon-field">[[draw.field]]
@@ -637,6 +646,16 @@
               </button>
             </div>
             <pre id="report-text" class="report-text"></pre>
+          </section>
+          <section id="backplot-panel" class="dialog report-dialog" hidden aria-label="[[backplot-panel.aria]]">
+            <div class="report-head">
+              <h3 id="backplot-title"></h3>
+              <button id="backplot-close" type="button" class="icon-button small" aria-label="[[backplot-close.aria]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>
+              </button>
+            </div>
+            <div id="backplot-scrub"></div>
+            <pre id="backplot-notes" class="report-text"></pre>
           </section>
           <div class="nav-bar" role="toolbar" aria-label="[[view-controls.aria]]">
             <button type="button" class="icon-button" data-view="home" title="[[view.home.title]]">

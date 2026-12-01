@@ -16,6 +16,7 @@ cndt-api = { path = "crates/api" }
 cndt-cam-core = { path = "crates/cam-core" }
 cndt-engine = { path = "crates/engine" }
 cndt-format = { path = "crates/format" }
+cndt-gcode = { path = "crates/gcode" }
 cndt-geom = { path = "crates/geom" }
 cndt-kernel = { path = "crates/kernel" }
 cndt-model = { path = "crates/model" }

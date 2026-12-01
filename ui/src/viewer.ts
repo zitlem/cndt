@@ -492,6 +492,14 @@ export class Viewer {
     this.render();
   }
 
+  /** Shows an outside program alone: the part is in other coordinates. */
+  setBackplot(on: boolean): void {
+    if (this.model) this.model.visible = !on;
+    this.sketches.visible = !on;
+    if (on && this.toolpath) this.fit(undefined, undefined, new THREE.Box3().setFromObject(this.toolpath));
+    this.render();
+  }
+
   /** The canvas, for pointer events. */
   get canvas(): HTMLCanvasElement {
     return this.renderer.domElement;
@@ -640,11 +648,14 @@ export class Viewer {
   fit(
     direction = new THREE.Vector3(...VIEWS.home.from).normalize(),
     up = new THREE.Vector3(0, 0, 1),
+    only?: THREE.Box3,
   ): void {
-    const box = new THREE.Box3();
-    if (this.model) box.expandByObject(this.model);
-    if (this.sketches.children.length > 0) box.expandByObject(this.sketches);
-    if (this.references.visible && this.references.children.length > 0) box.expandByObject(this.references);
+    const box = only?.clone() ?? new THREE.Box3();
+    if (!only) {
+      if (this.model) box.expandByObject(this.model);
+      if (this.sketches.children.length > 0) box.expandByObject(this.sketches);
+      if (this.references.visible && this.references.children.length > 0) box.expandByObject(this.references);
+    }
     if (box.isEmpty()) box.set(new THREE.Vector3(-50, -50, 0), new THREE.Vector3(50, 50, 50));
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 1);

@@ -10,6 +10,7 @@ publish.workspace = true
 cndt-cam-core.workspace = true
 cndt-engine.workspace = true
 cndt-format.workspace = true
+cndt-gcode.workspace = true
 cndt-geom.workspace = true
 cndt-kernel.workspace = true
 cndt-model.workspace = true

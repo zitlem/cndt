@@ -15,6 +15,7 @@ import {
   type DocumentState,
   planeLabel,
   toolpathPreview,
+  backplotToolpath,
   postedPreview,
   type CamOperation,
   execute,
@@ -803,6 +804,10 @@ function drawScrubbed(): void {
 }
 
 async function showToolpath(setup: number | null): Promise<void> {
+  if (setup !== null) {
+    element("backplot-panel").hidden = true;
+    viewer.setBackplot(false);
+  }
   const same = setup !== null && setup === shownSetup;
   shownSetup = setup;
   if (setup === null) {
@@ -2211,6 +2216,45 @@ element("cam-add-side").addEventListener(
     );
   }),
 );
+/** An outside program drawn on its own (decision 0042). */
+interface BackplotReport {
+  moves: number;
+  incomplete: boolean;
+  notes: { line: number; text: string }[];
+}
+
+function closeBackplot(): void {
+  element("backplot-panel").hidden = true;
+  shownPath = null;
+  viewer.setToolpath(null);
+  viewer.setBackplot(false);
+}
+
+element("backplot-open").addEventListener(
+  "click",
+  guarded(async () => {
+    const path = await open({
+      title: text.openProgram,
+      filters: [{ name: text.programFiles, extensions: ["nc", "eia", "tap", "ngc", "cnc", "iso", "txt"] }],
+    });
+    if (!path) return;
+    // A program that states neither G20 nor G21 is read in the chosen units.
+    const inch = element<HTMLSelectElement>("backplot-units").value === "inch";
+    const report = await request<BackplotReport>({ method: "backplot", path, inch });
+    await showToolpath(null);
+    shownPath = await backplotToolpath();
+    scrubOperation = null;
+    scrubMoves = null;
+    drawScrubbed();
+    viewer.setBackplot(true);
+    element("backplot-title").textContent = path.split(/[/\\]/).pop() ?? path;
+    const head = report.moves === 0 ? text.backplotNothing : report.incomplete ? text.backplotIncomplete : text.backplotComplete;
+    element("backplot-notes").textContent = [head, ...report.notes.map((n) => text.backplotNote(n.line, n.text))].join("\n");
+    element("backplot-scrub").replaceChildren(scrubRow(shownPath));
+    element("backplot-panel").hidden = false;
+  }),
+);
+element("backplot-close").addEventListener("click", closeBackplot);
 element("draw-what").addEventListener(
   "change",
   guarded(async () => {
