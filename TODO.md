@@ -164,7 +164,12 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
 - [ ] **L5 Siemens post** (Phase 4), unverified.
 - [ ] **L6 Sweep**, **L7 loft**, **L8 direct edit** (Phase 4).
-- [ ] **L9 Turning** (Phase 5): lathe setups, core operations, posts, simulation.
+- [!] **L9 Turning and mill-turn** (decision 0041, developed together with milling): lathe setups, core operations,
+      posts, simulation.
+- [ ] **M1 Backplot outside G-code** (decision 0042).
+- [!] **M2 Conversion between machines** (decision 0041; needs M1 and its own record).
+- [!] **M3 G-code to Mazatrol, all units** (decisions 0041, 0043): needs a fresh clean-room session and files saved at
+      the owner's controls.
 - [ ] **L10 3D milling** (Phase 6).
 - [ ] **L11 Wire EDM** (Phase 7).
 - [ ] **L12 Expansion** (Phase 8): multi-axis and angled stock, web version, assemblies, plugin API.

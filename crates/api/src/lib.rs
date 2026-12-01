@@ -182,6 +182,17 @@ pub enum Request {
         #[serde(default)]
         after: Option<Vec<u32>>,
     },
+    /// Reads an outside G-code file for backplot (decision 0042) without
+    /// touching the document. Replies `{moves, tools, incomplete, notes:
+    /// [{line, text, incomplete}]}`; the drawing is fetched with
+    /// [`Api::backplot_toolpath`].
+    Backplot {
+        /// The program file.
+        path: PathBuf,
+        /// How to read a program that states neither G20 nor G21.
+        #[serde(default)]
+        inch: bool,
+    },
     /// The verification report (decision 0016): the setups (all, in
     /// order, if left out) as one program through `post`, on `machine` if
     /// given, checked every way CNDT can: plans, machine limits, posting,
@@ -525,6 +536,8 @@ pub struct Api {
     /// The last verification and what it was of, so posting right after
     /// verifying does not simulate again.
     verified: Option<(String, verify::Verification)>,
+    /// The drawing of the last backplot, in the toolpath layout.
+    backplot: Option<Vec<u8>>,
     /// The history marker: how many features are built, or all of them.
     /// A view of the past, not part of the document; any change to the
     /// document brings it back to the end.
@@ -759,6 +772,7 @@ impl Api {
             rebuilt: Rebuilt::default(),
             revision: 0,
             simulated: None,
+            backplot: None,
             control: cndt_sim::Control::new(),
             rollback: None,
             verified: None,
@@ -1342,6 +1356,103 @@ impl Api {
     }
 }
 
+/// The largest program file a backplot reads.
+const BACKPLOT_LIMIT: u64 = 20 * 1024 * 1024;
+
+impl Api {
+    fn backplot(&mut self, path: &Path, inch: bool) -> Result<Value, ApiError> {
+        let io = |e: std::io::Error| {
+            ApiError::new("io", format!("could not read {}: {e}", path.display()))
+        };
+        self.backplot = None;
+        if std::fs::metadata(path).map_err(io)?.len() > BACKPLOT_LIMIT {
+            return Err(ApiError::new(
+                "backplot",
+                "the file is larger than 20 MB; CNDT does not draw programs that big yet",
+            ));
+        }
+        // Comments in old programs are not always UTF-8.
+        let content = std::fs::read(path).map_err(io)?;
+        if content.contains(&0) {
+            return Err(ApiError::new(
+                "backplot",
+                "this is not a text G-code program (a Mazatrol program cannot be drawn yet)",
+            ));
+        }
+        // Programs it calls are looked for in the same folder.
+        let folder = path.parent().unwrap_or_else(|| Path::new("."));
+        let plot =
+            cndt_gcode::interpret_with(&String::from_utf8_lossy(&content), inch, &mut |called| {
+                called_program(folder, called)
+            });
+        let (segments, starts) = plot.segments();
+        let drawn: Vec<_> = segments
+            .iter()
+            .map(|s| cndt_process_mill::PreviewSegment {
+                rapid: s.rapid,
+                from: s.from,
+                to: s.to,
+            })
+            .collect();
+        self.backplot = Some(encode_toolpath(&drawn, &starts)?);
+        let notes: Vec<Value> = plot
+            .notes
+            .iter()
+            .map(
+                |n| serde_json::json!({"line": n.line, "text": n.text, "incomplete": n.incomplete}),
+            )
+            .collect();
+        Ok(serde_json::json!({
+            "moves": drawn.len(),
+            "tools": starts.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            "incomplete": plot.incomplete(),
+            "notes": notes,
+        }))
+    }
+
+    /// The drawing of the last backplot, in program coordinates, in the
+    /// layout of [`Api::toolpath_preview`].
+    ///
+    /// # Errors
+    ///
+    /// `backplot` when no program has been read.
+    pub fn backplot_toolpath(&self) -> Result<Vec<u8>, ApiError> {
+        self.backplot
+            .clone()
+            .ok_or_else(|| ApiError::new("backplot", "no program has been read"))
+    }
+}
+
+/// A program called by a backplotted one: a text file in `folder` named by
+/// its number or name. The first of several matches in name order is used.
+fn called_program(folder: &Path, called: &cndt_gcode::Called) -> Option<String> {
+    const EXTENSIONS: [&str; 6] = ["eia", "nc", "tap", "ngc", "cnc", "iso"];
+    let wanted = |stem: &str| match called {
+        cndt_gcode::Called::Name(name) => stem.eq_ignore_ascii_case(name),
+        cndt_gcode::Called::Number(number) => {
+            let digits = stem.strip_prefix(['O', 'o']).unwrap_or(stem);
+            digits.parse() == Ok(*number)
+        }
+    };
+    let mut matches: Vec<PathBuf> = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let text =
+                |part: Option<&std::ffi::OsStr>| part.and_then(|p| p.to_str().map(str::to_owned));
+            text(path.extension())
+                .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+                && text(path.file_stem()).is_some_and(|stem| wanted(&stem))
+        })
+        .collect();
+    matches.sort();
+    let path = matches.first()?;
+    if std::fs::metadata(path).ok()?.len() > BACKPLOT_LIMIT {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned())
+}
+
 /// Toolpath segments, and where each operation starts, in the layout of
 /// [`Api::toolpath_preview`].
 fn encode_toolpath(
@@ -1614,6 +1725,12 @@ impl Api {
                         "grid": report.grid,
                         }))
                     }
+                    Err(error) => failure(error),
+                };
+            }
+            Request::Backplot { path, inch } => {
+                return match self.backplot(&path, inch) {
+                    Ok(value) => success(value),
                     Err(error) => failure(error),
                 };
             }
@@ -2058,6 +2175,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_step", &["path", "operation", "name"]),
     ("import_mesh", &["path", "name"]),
     ("export_dxf", &["path", "sketch", "section"]),
+    ("backplot", &["path", "inch"]),
     ("post_source", &["post"]),
     ("post_preview", &["definition", "setup", "setups"]),
     ("read_post", &["path"]),

@@ -37,11 +37,20 @@ other:
   export <file.cndt> <out.step|out.stl>     write the part as STEP or STL
   info <file.step>                          show the topology and size of a STEP file
   api                                       answer JSON requests on stdin, one per line
+  backplot <program.nc> [inch]              read an outside G-code program
   version                                   show the CNDT and geometry kernel versions
 
 example:
   cndt new bracket.cndt Bracket
   cndt exec bracket.cndt parameter.set '{\"name\":\"thickness\",\"value\":12,\"unit\":\"mm\"}'";
+
+/// Reads an outside G-code program and prints what a backplot would show.
+fn backplot(path: &Path, inch: bool) -> Result<(), String> {
+    let mut api = Api::new();
+    let request = serde_json::json!({"method": "backplot", "path": path, "inch": inch});
+    println!("{}", api.handle_json(&request.to_string()));
+    Ok(())
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -116,6 +125,8 @@ fn main() -> ExitCode {
         },
         ["sheet", path] => sheet(Path::new(path), None, &target),
         ["sheet", path, out] => sheet(Path::new(path), Some(Path::new(out)), &target),
+        ["backplot", path] => backplot(Path::new(path), false),
+        ["backplot", path, "inch"] => backplot(Path::new(path), true),
         ["api"] => serve_stdin(),
         ["version" | "--version" | "-V"] => {
             println!("cndt {}", env!("CARGO_PKG_VERSION"));

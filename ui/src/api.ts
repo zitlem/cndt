@@ -385,6 +385,17 @@ export async function postedPreview(setup: number, post: string, definition?: st
   return decodeToolpath(buffer);
 }
 
+/** The drawing of the program the last `backplot` request read (decision 0042). */
+export async function backplotToolpath(): Promise<Toolpath> {
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await invoke<ArrayBuffer>("backplot_toolpath");
+  } catch (error) {
+    throw new ApiFailure("backplot", String(error));
+  }
+  return decodeToolpath(buffer);
+}
+
 export async function toolpathPreview(setup: number): Promise<Toolpath> {
   let buffer: ArrayBuffer;
   try {

@@ -11,13 +11,13 @@ These rules exist so that nothing has to be rewritten when the UI changes, when 
 | L0 | `geom`, `occt-sys` | 2D and 3D primitives, units, tolerances, 2D offsets. The C bridge to OpenCascade, which only `kernel` may use. |
 | L1 | `kernel`, `sketch` | B-rep, booleans, fillets, STEP and IGES. 2D entities and the constraint solver. |
 | L2 | `model`, `cam-core` | Feature tree, history, rebuild graph, naming. Setups, stock, machines, consumables, operations, toolpath format. |
-| L3 | `process-mill`, `process-turn`, `process-wedm`, `sim`, `post`, `format` | Toolpath generators per process, simulation, post engine, project file reading and writing |
+| L3 | `process-mill`, `process-turn`, `process-wedm`, `sim`, `post`, `gcode`, `format` | Toolpath generators per process, simulation, post engine, outside G-code interpreter for backplot, project file reading and writing |
 | L4 | `engine` | Command registry, undo and redo, session, background jobs |
 | L5 | `api`, `mcp` | Transport-neutral API, automation |
 | L6 | `ui` | Frontend |
 | L7 | `apps` | Desktop, CLI and web shells |
 
-Crates in the same layer may not depend on each other, with one exception: process modules, `sim` and `post` depend on `cam-core` types only, never on each other.
+Crates in the same layer may not depend on each other, with one exception: process modules, `sim`, `post` and `gcode` depend on `cam-core` types only, never on each other.
 
 ## Rules
 

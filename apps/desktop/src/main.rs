@@ -16,6 +16,8 @@
 //! - `simulation_mesh`: a setup's simulated stock, as
 //!   `cndt_api::Api::simulation_mesh` describes.
 //! - `reference_mesh`: a reference mesh's triangles (decision 0018).
+//! - `backplot_toolpath`: the drawing of the last `backplot` request, in the
+//!   `toolpath_preview` layout.
 //! - `posted_preview`: a setup's posted G-code read back and drawn, in the
 //!   `toolpath_preview` layout.
 //!
@@ -137,6 +139,15 @@ fn posted_preview(
 }
 
 #[tauri::command(async)]
+fn backplot_toolpath(state: State<'_, AppState>) -> Result<Response, String> {
+    state
+        .api()
+        .backplot_toolpath()
+        .map(Response::new)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(async)]
 fn reference_mesh(feature: u32, state: State<'_, AppState>) -> Result<Response, String> {
     state
         .api()
@@ -176,7 +187,8 @@ fn main() {
             toolpath_preview,
             simulation_mesh,
             reference_mesh,
-            posted_preview
+            posted_preview,
+            backplot_toolpath
         ])
         .run(context());
     if let Err(error) = result {

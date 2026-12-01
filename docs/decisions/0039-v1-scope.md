@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (by agent: on 2026-11-30 the owner asked it to make this decision for them)
 - **Date:** 2026-11-30
+- **Partly superseded by:** [0041](0041-turning-mill-turn-and-backplot.md) (turning is no longer held back)
 
 ## Context
 

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-12
+- **Amended by:** [0041](0041-turning-mill-turn-and-backplot.md), which replaces the process order below
 
 ## Context
 

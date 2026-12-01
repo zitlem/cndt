@@ -350,6 +350,7 @@ dependencies = [
  "cndt-cam-core",
  "cndt-engine",
  "cndt-format",
+ "cndt-gcode",
  "cndt-geom",
  "cndt-kernel",
  "cndt-model",
@@ -405,6 +406,14 @@ dependencies = [
  "serde",
  "serde_json",
  "zip",
+]
+
+[[package]]
+name = "cndt-gcode"
+version = "0.0.0"
+dependencies = [
+ "cndt-cam-core",
+ "cndt-geom",
 ]
 
 [[package]]
