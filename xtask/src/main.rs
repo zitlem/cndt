@@ -79,8 +79,9 @@ fn main() -> ExitCode {
         Some("layers") => root().and_then(|root| layers(&root)),
         Some("headers") => root().and_then(|root| headers(&root)),
         Some("licenses") => root().and_then(|root| licenses(&root)),
+        Some("design") => root().and_then(|root| design(&root)),
         _ => Err(String::from(
-            "usage: cargo xtask <ci|layers|headers|licenses>",
+            "usage: cargo xtask <ci|layers|headers|licenses|design>",
         )),
     };
     match result {
@@ -126,6 +127,7 @@ fn ci() -> Result<(), String> {
     layers(&root)?;
     headers(&root)?;
     licenses(&root)?;
+    design(&root)?;
     println!("ci: all checks passed");
     Ok(())
 }
@@ -471,5 +473,94 @@ mod tests {
         }
         assert!(license_allowed("(MIT").is_err());
         assert!(license_allowed("MIT OR").is_err());
+    }
+}
+
+/// Colour literals belong in `ui/src/theme/tokens.css` and nowhere else in
+/// the frontend. Sizes and raw elements are not checked yet; that guard
+/// arrives as the widgets move out of `main.ts`.
+fn design(root: &Path) -> Result<(), String> {
+    let src = root.join("ui").join("src");
+    let mut problems = Vec::new();
+    let mut files = Vec::new();
+    collect_ui_files(&src, &mut files)?;
+    for file in files {
+        if file.ends_with("theme/tokens.css") {
+            continue;
+        }
+        let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        for (index, line) in text.lines().enumerate() {
+            if has_colour_literal(line) {
+                problems.push(format!(
+                    "{}:{}: colour literal; use a theme token",
+                    file.display(),
+                    index + 1
+                ));
+            }
+        }
+    }
+    report("design", &problems)
+}
+
+fn collect_ui_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_ui_files(&path, out)?;
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("css" | "ts")
+        ) {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// True for `#rgb`, `#rrggbb`, `#rrggbbaa` and `rgb(`, `rgba(`, `hsl(`, `hsla(`.
+fn has_colour_literal(line: &str) -> bool {
+    if ["rgb(", "rgba(", "hsl(", "hsla("]
+        .iter()
+        .any(|function| line.contains(function))
+    {
+        return true;
+    }
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let digits = bytes[i + 1..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            if matches!(digits, 3 | 4 | 6 | 8) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg(test)]
+mod design_tests {
+    use super::has_colour_literal;
+
+    #[test]
+    fn finds_colour_literals() {
+        assert!(has_colour_literal("color: #fff;"));
+        assert!(has_colour_literal("x = \"#2b3138\""));
+        assert!(has_colour_literal("box-shadow: 0 0 rgb(0 0 0 / 4%);"));
+    }
+
+    #[test]
+    fn ignores_ids_and_tokens() {
+        assert!(!has_colour_literal("document.querySelector(\"#save\")"));
+        assert!(!has_colour_literal("color: var(--text);"));
+        assert!(!has_colour_literal("#file-menu { top: 0 }"));
     }
 }

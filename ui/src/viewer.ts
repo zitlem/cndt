@@ -121,12 +121,14 @@ class ViewCube {
       paint.width = paint.height = 128;
       const g = paint.getContext("2d");
       if (g) {
-        g.fillStyle = "#2b3138";
+        const tokens = getComputedStyle(globalThis.document.documentElement);
+        const token = (name: string): string => tokens.getPropertyValue(name).trim();
+        g.fillStyle = token("--cube-face");
         g.fillRect(0, 0, 128, 128);
-        g.strokeStyle = "#5a6470";
+        g.strokeStyle = token("--cube-edge");
         g.lineWidth = 6;
         g.strokeRect(3, 3, 122, 122);
-        g.fillStyle = "#d7dde4";
+        g.fillStyle = token("--cube-label");
         g.font = "600 26px system-ui, sans-serif";
         g.textAlign = "center";
         g.textBaseline = "middle";
