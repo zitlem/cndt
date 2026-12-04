@@ -5,6 +5,7 @@
 // core, not from here.
 
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
+import { iconButton } from "./widgets/iconButton";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -300,15 +301,7 @@ function render(next: DocumentState): void {
     const value = globalThis.document.createElement("span");
     value.className = "value";
     value.textContent = `${formatNumber(parameter.value)}${unitSymbol[parameter.unit]}`;
-    const remove = globalThis.document.createElement("button");
-    remove.type = "button";
-    remove.setAttribute("aria-label", text.remove(name));
-    remove.innerHTML =
-      '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>';
-    remove.addEventListener(
-      "click",
-      guarded(async () => render(await execute("parameter.remove", { name }))),
-    );
+    const remove = iconButton({ icon: "close", label: text.remove(name), onClick: guarded(async () => render(await execute("parameter.remove", { name }))) });
     item.addEventListener("dblclick", () => {
       ui.paramName.value = name;
       ui.paramValue.value = String(parameter.value);
@@ -370,18 +363,13 @@ function renderSketches(state: DocumentState): void {
     const frame = state.sketch_frames[id];
     badge.textContent = frame?.state === "failed" ? "⚠" : status === "fully" ? "✓" : planeLabel(record.plane);
     badge.title = frame?.state === "failed" ? frame.reason : freedomText(id, state);
-    const remove = globalThis.document.createElement("button");
-    remove.type = "button";
-    remove.setAttribute("aria-label", text.delete(record.name));
-    remove.innerHTML =
-      '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>';
-    remove.addEventListener("click", (event) => {
+    const remove = iconButton({ icon: "close", label: text.delete(record.name), onClick: (event) => {
       event.stopPropagation();
       guarded(async () => {
         if (editor.editing === Number(id)) editor.close();
         render(await execute("sketch.delete", { sketch: Number(id) }));
       })();
-    });
+    } });
     item.addEventListener("click", () => {
       if (current) editSketch(Number(id), current);
       updateSketchUi();
@@ -448,14 +436,7 @@ function renderWork(state: DocumentState): void {
       );
       item.append(sketch);
     }
-    const remove = globalThis.document.createElement("button");
-    remove.type = "button";
-    remove.setAttribute("aria-label", text.delete(work.name));
-    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>';
-    remove.addEventListener(
-      "click",
-      guarded(async () => render(await execute("reference.delete", { reference: Number(id) }))),
-    );
+    const remove = iconButton({ icon: "close", label: text.delete(work.name), onClick: guarded(async () => render(await execute("reference.delete", { reference: Number(id) }))) });
     item.append(remove);
     list.append(item);
   }
@@ -627,25 +608,14 @@ function renderFeatures(state: DocumentState): void {
     name.className = "name";
     name.textContent = failed ? `⚠ ${feature.name}` : feature.name;
     item.setAttribute("aria-label", item.title);
-    const remove = globalThis.document.createElement("button");
-    remove.type = "button";
-    remove.setAttribute("aria-label", text.delete(feature.name));
-    remove.innerHTML =
-      '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>';
-    remove.addEventListener("click", (event) => {
+    const remove = iconButton({ icon: "close", label: text.delete(feature.name), onClick: (event) => {
       event.stopPropagation();
       guarded(async () => render(await execute("feature.delete", { feature: id })))();
-    });
-    const hide = globalThis.document.createElement("button");
-    hide.type = "button";
-    hide.className = "suppress";
-    hide.setAttribute("aria-label", suppressed ? text.unsuppress(feature.name) : text.suppress(feature.name));
-    hide.innerHTML =
-      '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z" /><circle cx="10" cy="10" r="2" /></svg>';
-    hide.addEventListener("click", (event) => {
+    } });
+    const hide = iconButton({ icon: "eye", label: suppressed ? text.unsuppress(feature.name) : text.suppress(feature.name), className: "suppress", onClick: (event) => {
       event.stopPropagation();
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
-    });
+    } });
     item.addEventListener("click", () => {
       if (feature.type === "import" || feature.type === "reference") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
