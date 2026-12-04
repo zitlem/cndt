@@ -68,6 +68,7 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0041](0041-turning-mill-turn-and-backplot.md) | Mill, turn and mill-turn together, with backplot and conversion | Accepted |
 | [0042](0042-backplot-outside-programs.md) | Backplot of outside G-code programs | Accepted |
 | [0043](0043-mazatrol-format-source.md) | Where knowledge of the Mazatrol format may come from | Accepted |
+| [0044](0044-design-system-in-ui.md) | Design system lives in the frontend | Accepted |
 
 ## Open decisions
 

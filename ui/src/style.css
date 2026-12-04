@@ -1,34 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
-:root {
-  --bg: #15181c;
-  --panel: #1f2329;
-  --panel-raised: #2a2f36;
-  --border: #2e343b;
-  --border-strong: #3a4149;
-  --text: #eceef0;
-  --text-secondary: #c9cfd5;
-  --text-muted: #a3abb3;
-  --accent: #6aa5ff;
-  --accent-strong: #2563eb;
-  --accent-soft: #253652;
-  --accent-text: #cfe1ff;
-  --warning-bg: #33230f;
-  --warning-border: #b25e1a;
-  --warning-text: #ffd9b5;
-  --danger: #ff7a70;
-  --on-accent: #ffffff;
-  --success: #9be3a8;
-  --toolpath: #4fd1c5;
-  --axis-x: #7a3b3b;
-  --axis-y: #3b6a43;
-  --flash-fill: #5a1f1c;
-  --face-reference: #2a3a52;
-  --shadow: rgb(0 0 0 / 40%);
-  --radius: 14px;
-  --radius-small: 10px;
-  color-scheme: dark;
-}
+@import "./theme/tokens.css";
 
 * {
   box-sizing: border-box;
@@ -420,90 +392,6 @@ button:disabled {
   box-shadow: 0 8px 24px var(--shadow);
 }
 
-/* Sketch mode */
-:root {
-  --sketch-free: #6aa5ff;
-  --sketch-fixed: #eceef0;
-  --sketch-over: #ff7a70;
-  --sketch-selected: #ffb454;
-  --sketch-construction: #c98a4b;
-  --sketch-grid: #22272d;
-  --sketch-grid-major: #2c3239;
-}
-
-/* The light theme: chosen in the app bar, or following the system when the
-   choice is "system" (no data-theme on the root). */
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #e9ecef;
-    --panel: #ffffff;
-    --panel-raised: #f2f4f6;
-    --border: #d6dbe0;
-    --border-strong: #bcc3cb;
-    --text: #15181c;
-    --text-secondary: #333a42;
-    --text-muted: #59626c;
-    --accent: #1d5fd1;
-    --accent-strong: #2563eb;
-    --accent-soft: #dce7fb;
-    --accent-text: #123a85;
-    --warning-bg: #fff2e0;
-    --warning-border: #c46a1c;
-    --warning-text: #6a3505;
-    --danger: #c0281d;
-    --on-accent: #ffffff;
-    --success: #1d7a36;
-    --toolpath: #0e8379;
-    --axis-x: #d48c8c;
-    --axis-y: #82b78c;
-    --flash-fill: #f8d5d2;
-    --face-reference: #dbe6f6;
-    --shadow: rgb(20 30 45 / 18%);
-    --sketch-free: #1d5fd1;
-    --sketch-fixed: #15181c;
-    --sketch-over: #c0281d;
-    --sketch-selected: #c46a00;
-    --sketch-construction: #9a5a1c;
-    --sketch-grid: #e3e7eb;
-    --sketch-grid-major: #cfd5db;
-    color-scheme: light;
-  }
-}
-
-:root[data-theme="light"] {
-  --bg: #e9ecef;
-  --panel: #ffffff;
-  --panel-raised: #f2f4f6;
-  --border: #d6dbe0;
-  --border-strong: #bcc3cb;
-  --text: #15181c;
-  --text-secondary: #333a42;
-  --text-muted: #59626c;
-  --accent: #1d5fd1;
-  --accent-strong: #2563eb;
-  --accent-soft: #dce7fb;
-  --accent-text: #123a85;
-  --warning-bg: #fff2e0;
-  --warning-border: #c46a1c;
-  --warning-text: #6a3505;
-  --danger: #c0281d;
-  --on-accent: #ffffff;
-  --success: #1d7a36;
-  --toolpath: #0e8379;
-  --axis-x: #d48c8c;
-  --axis-y: #82b78c;
-  --flash-fill: #f8d5d2;
-  --face-reference: #dbe6f6;
-  --shadow: rgb(20 30 45 / 18%);
-  --sketch-free: #1d5fd1;
-  --sketch-fixed: #15181c;
-  --sketch-over: #c0281d;
-  --sketch-selected: #c46a00;
-  --sketch-construction: #9a5a1c;
-  --sketch-grid: #e3e7eb;
-  --sketch-grid-major: #cfd5db;
-  color-scheme: light;
-}
 
 /* While sketching, the sketch toolbar replaces the main ribbon groups. */
 .ribbon.sketching > :not(.sketch-tools) {
