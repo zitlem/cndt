@@ -364,6 +364,8 @@ pub enum BooleanOp {
     Fuse,
     /// The first minus the second.
     Cut,
+    /// What the two share.
+    Common,
 }
 
 /// What an operation made: the shape, and its history as `(source, face)`
@@ -1253,6 +1255,7 @@ pub fn boolean(a: &Shape, b: &Shape, op: BooleanOp) -> Result<Made, OcctError> {
     let op = match op {
         BooleanOp::Fuse => 0,
         BooleanOp::Cut => 1,
+        BooleanOp::Common => 2,
     };
     let _guard = lock();
     // SAFETY: `a` and `b` are live shapes; the out-pointers are valid locals;

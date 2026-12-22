@@ -15,6 +15,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
@@ -770,7 +771,7 @@ int cndt_occt_boolean(
     cndt_history** history,
     char* err,
     std::size_t err_len) {
-    if (a == nullptr || b == nullptr || out == nullptr || history == nullptr || op < 0 || op > 1) {
+    if (a == nullptr || b == nullptr || out == nullptr || history == nullptr || op < 0 || op > 2) {
         set_error(err, err_len, "bad argument");
         return kBadArgument;
     }
@@ -781,8 +782,10 @@ int cndt_occt_boolean(
         std::unique_ptr<BRepAlgoAPI_BooleanOperation> algo;
         if (op == 0) {
             algo = std::make_unique<BRepAlgoAPI_Fuse>(a->shape, b->shape);
-        } else {
+        } else if (op == 1) {
             algo = std::make_unique<BRepAlgoAPI_Cut>(a->shape, b->shape);
+        } else {
+            algo = std::make_unique<BRepAlgoAPI_Common>(a->shape, b->shape);
         }
         if (algo->HasErrors() || !algo->IsDone()) {
             std::ostringstream report;
@@ -798,6 +801,9 @@ int cndt_occt_boolean(
         if (!is_valid_solid(result, err, err_len)) {
             if (op == 1 && count_unique(result, TopAbs_SOLID) == 0) {
                 set_error(err, err_len, "the cut removes the whole body");
+            }
+            if (op == 2 && count_unique(result, TopAbs_SOLID) == 0) {
+                set_error(err, err_len, "the bodies do not overlap");
             }
             return kModelFailed;
         }

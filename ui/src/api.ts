@@ -126,6 +126,7 @@ export type Feature =
       bytes: number;
       hash: string;
     }
+  | { type: "combine"; name: string; target: number; tools: number[]; operation: "join" | "cut" | "intersect"; keep_tools: boolean }
   | { type: "mirror"; name: string; feature: number; plane: import("./mirrorplanes").MirrorPlane }
   | { type: "circular_pattern"; name: string; feature: number; count: number; angle: number; center?: number }
   | {

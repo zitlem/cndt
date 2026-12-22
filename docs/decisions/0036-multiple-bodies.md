@@ -34,3 +34,9 @@ Face and edge names must stay unique across bodies. Every place that assumes one
 - `Feature::Extrude` has an optional `body`: `new`, or `body` naming the feature that made one (schema v33). Without it, the first body, as before.
 - Holes, blends, shells, revolves, imports, patterns and mirrors still act on the first body only; repeating a feature of a later body fails with a reason.
 - Until slice 3, planning refuses a part with several bodies, and STEP, STL and section export do too. The viewport shows the first body until slice 4.
+
+## Slice 2 as built (TODO A4b)
+
+- `feature.combine` names bodies by the features that made them. The result must be exactly one solid. A consumed first body passes its place to the next one.
+- A kept tool and the result share the faces' names. Names are looked up within one body, so this does not make a reference ambiguous; it narrows "unique across bodies" above.
+- There is no command to edit a combine yet: delete it and add it again.

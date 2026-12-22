@@ -222,3 +222,10 @@ An extrude may carry `"body"`: `{"kind": "new"}` or `{"kind": "body", "feature":
 
 - **Why a version bump:** a version 32 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 34
+
+A feature may be `{"type": "combine", "name": ..., "target": id, "tools": [id], "operation": "join" | "cut" | "intersect", "keep_tools": bool}` (decision 0036).
+
+- **Why a version bump:** a version 33 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

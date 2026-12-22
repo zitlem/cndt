@@ -660,7 +660,7 @@ function renderFeatures(state: DocumentState): void {
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
     } });
     item.addEventListener("click", () => {
-      if (feature.type === "import" || feature.type === "reference") return; // nothing to edit: re-import to change it
+      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
       const picking = !ui.mirrorDialog.hidden && editingMirror === null;
       if (picking && mirrorPlanes(feature.type).length > 0) {
@@ -1218,6 +1218,7 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     const fx = feature.angle_expression ? "ƒ " : "";
     return text.revolveDetail(fx, feature.operation === "cut", formatNumber(feature.angle));
   }
+  if (feature.type === "combine") return text.combineDetail(feature.operation, feature.tools.length);
   if (feature.type === "chamfer") return text.chamferDetail(formatNumber(feature.distance));
   if (feature.type === "pattern") {
     const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";

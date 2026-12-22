@@ -21,10 +21,11 @@ pub mod threads;
 
 pub use cndt_sketch::{self as sketch, Sketch, SketchError};
 pub use features::{
-    BodyChoice, Counterbore, EdgeTarget, FaceName, FaceOrigin, Feature, FeatureEntry, FeatureId,
-    FeatureStatus, Frame, FrameStatus, HoleDepth, HoleSpec, HoleSurface, ImportData, ImportFormat,
-    MAX_IMPORT_BYTES, MirrorPlane, Operation, OtherBody, Rebuilt, ReferenceMesh, RevolveAxis,
-    Thread, default_profiles, project_edge, rebuild, rebuild_to, rebuild_to_with,
+    BodyChoice, CombineOperation, Counterbore, EdgeTarget, FaceName, FaceOrigin, Feature,
+    FeatureEntry, FeatureId, FeatureStatus, Frame, FrameStatus, HoleDepth, HoleSpec, HoleSurface,
+    ImportData, ImportFormat, MAX_IMPORT_BYTES, MirrorPlane, Operation, OtherBody, Rebuilt,
+    ReferenceMesh, RevolveAxis, Thread, default_profiles, project_edge, rebuild, rebuild_to,
+    rebuild_to_with,
 };
 pub use projection::{ProjectedShape, Projection};
 pub use reference::{OriginPlane, Reference, ReferenceId};
@@ -800,6 +801,15 @@ impl Document {
                 return Err(ModelError::InvalidFeature(format!(
                     "{name} repeats {source_name}, so {source_name} must stay before it"
                 )));
+            }
+            if let Feature::Combine { target, tools, .. } = &entry.feature {
+                for body in std::iter::once(target).chain(tools) {
+                    if position(*body).is_some_and(|p| p >= at) {
+                        return Err(ModelError::InvalidFeature(format!(
+                            "{name} combines bodies, so the features that make them must stay before it"
+                        )));
+                    }
+                }
             }
             let face = entry
                 .feature

@@ -49,7 +49,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 - [x] **A4a Several bodies** (decision 0036, slice 1). A body list and new-body extrude; single-body files stay
       byte-identical. Done: tests for two bodies, naming across an edit, file round trip; `cargo xtask ci` exits 0.
-- [ ] **A4b Combine** (0036, slice 2): join, cut, intersect, keep tools; an empty or split result explains itself.
+- [x] **A4b Combine** (0036, slice 2): join, cut, intersect, keep tools; an empty or split result explains itself.
 - [ ] **A4c A setup machines one body** (0036, slice 3); the report says which bodies are ignored.
 - [ ] **A4d Bodies and combine in the interface** (0036, slice 4).
 

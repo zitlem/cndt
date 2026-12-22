@@ -5,12 +5,12 @@
 use std::collections::BTreeMap;
 
 use cndt_model::sketch::{Constraint, ConstraintId, EntityId, Point2};
-use cndt_model::{BodyChoice, Parameter, Plane, ProjectedShape, SketchId, Unit};
+use cndt_model::{BodyChoice, CombineOperation, Parameter, Plane, ProjectedShape, SketchId, Unit};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    AddBlend, AddExtrude, AddHole, AddImport, AddRevolve, AddShell, BlendKind, Command,
+    AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddRevolve, AddShell, BlendKind, Command,
     CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend, EditCam, EditExtrude,
     EditHole, EditRevolve, EditShell, EditSketch, Grid, MoveFeature, PointRef, RemoveParameter,
     RenameDocument, SetCircularPattern, SetMirror, SetParameter, SetPattern, SketchEdit,
@@ -675,6 +675,69 @@ impl Registry {
                         circular_angle(args)?,
                         circular_center(args)?,
                         axis_work(args)?,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.combine",
+                description: "Join, cut or intersect bodies. A body is named by the feature that made it.",
+                args: &[
+                    ArgSpec {
+                        name: "target",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The body to change.",
+                    },
+                    ArgSpec {
+                        name: "tools",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The bodies to put to it.",
+                    },
+                    ArgSpec {
+                        name: "operation",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "join, cut or intersect.",
+                    },
+                    ArgSpec {
+                        name: "keep_tools",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Keep the tool bodies; by default they are used up.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next CombineN.",
+                    },
+                ],
+                build: |args| {
+                    let target = FeatureId(id(args, "target")?);
+                    let tools = ids(args, "tools")?
+                        .into_iter()
+                        .map(|tool| FeatureId(tool.0))
+                        .collect();
+                    let keep_tools =
+                        args.contains_key("keep_tools") && boolean(args, "keep_tools")?;
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    let operation = match text(args, "operation")?.as_str() {
+                        "join" => CombineOperation::Join,
+                        "cut" => CombineOperation::Cut,
+                        "intersect" => CombineOperation::Intersect,
+                        other => {
+                            return Err(format!(
+                                "unknown operation {other:?}; use join, cut or intersect"
+                            ));
+                        }
+                    };
+                    Ok(Box::new(AddCombine::new(
+                        target, tools, operation, keep_tools, name,
                     )))
                 },
             },
@@ -2906,6 +2969,10 @@ mod tests {
             (
                 "feature.edit_circular_pattern",
                 json!({"feature": 2, "count": 4, "angle": 90}),
+            ),
+            (
+                "feature.combine",
+                json!({"target": 0, "tools": [1], "operation": "join"}),
             ),
             ("feature.mirror", json!({"feature": 1, "plane": "sketch_x"})),
             (
