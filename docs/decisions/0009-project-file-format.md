@@ -264,3 +264,10 @@ A feature may be `{"type": "sweep", "name": ..., "sketch": id, "profiles": [...]
 
 - **Why a version bump:** a version 38 build refuses the unknown feature as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 40
+
+A pocket operation may carry `"rest": true` (decision 0048). It is left out when false.
+
+- **Why a version bump:** a version 39 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

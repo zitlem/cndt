@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -531,6 +531,25 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain B angles or setups turned about Y",
+            manifest.schema_version
+        )));
+    }
+    // Version 39 knew nothing of rest machining.
+    if manifest.schema_version < 40
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Pocket { rest: true, .. }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain rest machining",
             manifest.schema_version
         )));
     }
@@ -1662,6 +1681,40 @@ mod tests {
     }
 
     #[test]
+    fn rest_machining_needs_version_40() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Rest");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Pocket {
+                    floor: String::from("f1/end/e0"),
+                    tool: None,
+                    finish: None,
+                    rest: true,
+                },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v39 = raw_zip(&[(MANIFEST, &manifest(39)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v39)).unwrap_err();
+        assert!(error.to_string().contains("rest machining"), "{error}");
+    }
+
+    #[test]
     fn a_pocket_finish_needs_version_14() {
         use cndt_model::cam::{CamEdit, OperationDef, Side};
         let mut document = Document::new("Finish");
@@ -1683,6 +1736,7 @@ mod tests {
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: Some(0.2),
+                    rest: false,
                 },
             })
             .unwrap();

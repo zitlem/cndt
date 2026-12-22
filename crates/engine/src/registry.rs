@@ -1183,6 +1183,12 @@ impl Registry {
                         description: "For pocket: mm the roughing leaves on the walls, taken off by one full-depth finishing lap.",
                     },
                     ArgSpec {
+                        name: "rest",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For pocket: cut only what the earlier pocket on this floor could not reach, with a smaller end mill.",
+                    },
+                    ArgSpec {
                         name: "tool",
                         kind: ArgKind::Id,
                         required: false,
@@ -1221,6 +1227,7 @@ impl Registry {
                                 None
                             },
                             finish: optional_number(args, "finish")?,
+                            rest: args.contains_key("rest") && boolean(args, "rest")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
                             face: text(args, "face")?,

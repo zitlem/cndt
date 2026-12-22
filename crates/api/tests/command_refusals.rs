@@ -115,7 +115,7 @@ fn context(command: &str, argument: &str) -> Value {
         ("cam.add_operation", "width" | "face") => {
             json!({"type": "chamfer", "face": "x", "width": 1})
         }
-        ("cam.add_operation", "floor" | "finish" | "tool") => {
+        ("cam.add_operation", "floor" | "finish" | "rest" | "tool") => {
             json!({"type": "pocket", "floor": "x"})
         }
         ("cam.add_operation", "depth") => json!({"type": "contour", "face": "x"}),

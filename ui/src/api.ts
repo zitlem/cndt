@@ -157,7 +157,7 @@ export type CamOperation =
   | { type: "holes" }
   | { type: "face"; tool?: number }
   | { type: "contour"; face: string; tool?: number; depth?: number }
-  | { type: "pocket"; floor: string; tool?: number }
+  | { type: "pocket"; floor: string; tool?: number; rest?: boolean }
   | { type: "chamfer"; face: string; width: number; tool?: number };
 
 export interface Cam {

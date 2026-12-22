@@ -817,7 +817,7 @@ function operationText(op: CamOperation): string {
     case "contour":
       return text.opContour;
     case "pocket":
-      return text.opPocket;
+      return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
     case "chamfer":
@@ -829,6 +829,7 @@ function operationText(op: CamOperation): string {
 const pickPrompts: Record<string, string> = {
   contour: text.pickContour,
   pocket: text.pickPocket,
+  rest: text.pickRestPocket,
   chamfer: text.pickChamfer,
 };
 
@@ -1113,6 +1114,7 @@ function renderSetups(state: DocumentState): void {
       ["face", text.addFace],
       ["contour", text.addContour],
       ["pocket", text.addPocket],
+      ["rest", text.addRestPocket],
       ["holes", text.addHoles],
       ["chamfer", text.addChamfer],
     ]) {
@@ -2692,8 +2694,10 @@ viewer.canvas.addEventListener("click", (event) => {
   guarded(async () => {
     const name = uniqueFaceName(face);
     if (!name) throw new Error(text.faceNoName);
-    const args: Record<string, unknown> = { setup: pick.setup, type: pick.type };
-    if (pick.type === "pocket") args["floor"] = name;
+    const rest = pick.type === "rest";
+    const args: Record<string, unknown> = { setup: pick.setup, type: rest ? "pocket" : pick.type };
+    if (rest) args["rest"] = true;
+    if (pick.type === "pocket" || rest) args["floor"] = name;
     else args["face"] = name;
     if (pick.type === "chamfer") args["width"] = 0.5;
     render(await execute("cam.add_operation", args));
