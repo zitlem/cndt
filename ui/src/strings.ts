@@ -530,6 +530,7 @@ export const ui = {
   mmSize: (size: string[]) => `${size.join(" × ")} mm`,
   cm3: (value: string) => `${value} cm³`,
   needsRepair: (name: string, reason: string) => `${name}: needs repair. ${reason}`,
+  sketchTimelineTitle: (name: string) => `${name}: a sketch. Click to edit.`,
   featureTitle: (name: string, detail: string, fixed: boolean) => `${name}: ${detail}.${fixed ? "" : " Click to edit."}`,
   historyMarkerTitle: "Drag to see the part at an earlier point of its history",
   historyMarker: "History marker",

@@ -187,6 +187,8 @@ export class Viewer {
   private sketches = new THREE.Group();
   /** Reference meshes (decision 0018): shown beside the part, never part of it. */
   private references = new THREE.Group();
+  /** A draggable arrow for the tool in use (see setHandle). */
+  private handle: { group: THREE.Group; tip: THREE.Group; pick: THREE.Mesh; origin: THREE.Vector3; dir: THREE.Vector3; length: number } | null = null;
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -692,7 +694,115 @@ export class Viewer {
     this.controls.update();
   };
 
+  /**
+   * Shows an arrow from `origin` along `direction`, `length` long (negative
+   * points the other way), or none when `origin` is null. It keeps a steady
+   * size on screen. Drag it with `handleAt` and `handleDistance`.
+   */
+  setHandle(origin: [number, number, number] | null, direction: [number, number, number] = [0, 0, 1], length = 0): void {
+    if (this.handle) {
+      this.scene.remove(this.handle.group);
+      this.handle.group.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
+      });
+      this.handle = null;
+    }
+    if (origin) {
+      const o = new THREE.Vector3(...origin);
+      const dir = new THREE.Vector3(...direction).normalize();
+      const material = () => new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true });
+      const group = new THREE.Group();
+      const tip = new THREE.Group();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.6, 16), material());
+      cone.position.y = 0.8;
+      const pick = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
+      pick.position.y = 0.8;
+      tip.add(cone, pick);
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]),
+        new THREE.LineBasicMaterial({ color: 0xf59e0b, depthTest: false }),
+      );
+      group.add(line, tip);
+      group.renderOrder = 10;
+      cone.renderOrder = 10;
+      line.renderOrder = 10;
+      this.scene.add(group);
+      this.handle = { group, tip, pick, origin: o, dir, length };
+    }
+    this.placeHandle();
+    this.render();
+  }
+
+  /** Moves the shown arrow's tip to `length` along its direction. */
+  moveHandle(length: number): void {
+    if (!this.handle) return;
+    this.handle.length = length;
+    this.placeHandle();
+    this.render();
+  }
+
+  private placeHandle(): void {
+    const h = this.handle;
+    if (!h) return;
+    const size = Math.max(0.5, this.camera.position.distanceTo(this.controls.target) * 0.03);
+    const sign = h.length < 0 ? -1 : 1;
+    const dir = h.dir.clone().multiplyScalar(sign);
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    h.group.position.copy(h.origin);
+    h.group.quaternion.copy(quaternion);
+    // The shaft runs the full length; the head sits at the end at a fixed size.
+    h.group.scale.set(1, 1, 1);
+    const line = h.group.children[0] as THREE.Line;
+    line.scale.set(1, Math.abs(h.length), 1);
+    h.tip.position.set(0, Math.abs(h.length), 0);
+    h.tip.scale.setScalar(size);
+  }
+
+  /** Whether the arrow is under a point of the canvas. */
+  handleAt(clientX: number, clientY: number): boolean {
+    if (!this.handle) return false;
+    this.raycaster.setFromCamera(this.pointer(clientX, clientY), this.camera);
+    return this.raycaster.intersectObject(this.handle.pick)[0] !== undefined;
+  }
+
+  /** How far along the arrow's direction the pointer is: the nearest point of the arrow's line to the pointer's ray. */
+  handleDistance(clientX: number, clientY: number): number | null {
+    const h = this.handle;
+    if (!h) return null;
+    this.raycaster.setFromCamera(this.pointer(clientX, clientY), this.camera);
+    const { origin: ro, direction: r } = this.raycaster.ray;
+    const w = h.origin.clone().sub(ro);
+    const b = h.dir.dot(r);
+    const denominator = 1 - b * b;
+    if (denominator < 1e-6) return null; // looking along the arrow: cannot tell
+    return (b * r.dot(w) - h.dir.dot(w)) / denominator;
+  }
+
+  /** Stops or starts the camera following the mouse, while an arrow is dragged. */
+  set orbiting(on: boolean) {
+    this.controls.enabled = on;
+  }
+
+  private pointer(clientX: number, clientY: number): THREE.Vector2 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  }
+
+  /** The middle of a sketch's curves in model coordinates, or null for an empty sketch. */
+  sketchCentre(record: SketchRecord, frame: Frame): [number, number, number] | null {
+    const { segments } = sketchSegments(record);
+    if (segments.length === 0) return null;
+    const xs = segments.map((p) => p.x);
+    const ys = segments.map((p) => p.y);
+    const c = onFrame(frame, { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 });
+    return [c.x, c.y, c.z];
+  }
+
   private render(): void {
+    this.placeHandle();
     this.renderer.render(this.scene, this.camera);
     this.cube?.render(this.camera, this.controls.target);
   }
