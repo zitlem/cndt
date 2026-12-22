@@ -47,7 +47,12 @@ fn at(p: cndt_geom::Point3) -> String {
 
 /// Every collision the simulation found is a problem, which blocks posting
 /// without the override (docs/safety.md, gate 4).
-fn collision_problems(name: &str, hits: &[cndt_sim::Finding], problems: &mut Vec<String>) {
+fn collision_problems(
+    name: &str,
+    hits: &[cndt_sim::Finding],
+    fixtures: &[cndt_model::cam::Fixture],
+    problems: &mut Vec<String>,
+) {
     for hit in hits {
         let what = match hit.what {
             cndt_sim::Hit::Shank => {
@@ -59,10 +64,17 @@ fn collision_problems(name: &str, hits: &[cndt_sim::Finding], problems: &mut Vec
             cndt_sim::Hit::Fixture => {
                 "the tool hits the vise (a jaw, a parallel under the stock's clamped edge, or its floor)"
             }
+            cndt_sim::Hit::Solid(_) => "the tool hits a fixture",
             cndt_sim::Hit::Rapid | cndt_sim::Hit::Gouge => "a rapid move runs into the stock",
         };
+        // A solid is named, so the right clamp gets moved.
+        let named = match hit.what {
+            cndt_sim::Hit::Solid(index) => fixtures.get(index).map(|f| format!(" \"{}\"", f.name)),
+            _ => None,
+        };
+        let named = named.unwrap_or_default();
         problems.push(format!(
-            "{name}: {what}, {} deep, in {}, step {}, at {}.",
+            "{name}: {what}{named}, {} deep, in {}, step {}, at {}.",
             mm(hit.depth),
             hit.operation,
             hit.step,
@@ -308,7 +320,12 @@ impl Api {
                 Ok(sim) => {
                     let report = &sim.report;
                     minutes += report.cut_minutes;
-                    collision_problems(name, &report.collisions, &mut problems);
+                    collision_problems(
+                        name,
+                        &report.collisions,
+                        &entry.setup.fixtures,
+                        &mut problems,
+                    );
                     for gouge in &report.gouges {
                         review.push(format!(
                             "{name}: {} cuts {} below the model at {}.",
@@ -442,7 +459,7 @@ mod tests {
             depth: 3.0,
         };
         let mut problems = Vec::new();
-        collision_problems("Top", &[hit], &mut problems);
+        collision_problems("Top", &[hit], &[], &mut problems);
         assert_eq!(
             problems,
             [

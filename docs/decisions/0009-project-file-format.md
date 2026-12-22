@@ -236,3 +236,10 @@ A setup may carry `"body": id`, the feature that made the body it machines (deci
 
 - **Why a version bump:** a version 34 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 36
+
+A setup may carry `"fixtures"`, a list of `{"name", "x", "y", "top", "shape"}` with shape `box` (width, length) or `cylinder` (diameter) (decision 0038). It is left out when empty.
+
+- **Why a version bump:** a version 35 build refuses the unknown field as damaged, and must not open a file whose fixtures it would not check.
+- **Migration:** none needed.

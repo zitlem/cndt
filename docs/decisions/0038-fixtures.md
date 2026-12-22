@@ -23,3 +23,10 @@ A setup may hold a list of **fixtures** beside the vise. Each is a named box or 
 ## Consequences
 
 Real clamps are approximated; the user must enter shapes at least as large as the real ones, and the setup sheet lists them. Checks are only added, never relaxed. Setups without fixtures stay byte-identical.
+
+## As built (TODO D9)
+
+- `cam.add_fixture` and `cam.remove_fixture`. A fixture is given by the middle of its outline and the program Z of its top, and is solid from there down, which covers an overhanging clamp arm conservatively.
+- Each tool position is checked against the true outline, not the height map, so a fixture beyond the simulated grid is still checked.
+- Not checked, as for the vise: tool changes and returns home, which are not moves of the program.
+- The interface has no fields for fixtures yet.

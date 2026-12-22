@@ -385,6 +385,9 @@ pub struct SetupDef {
     /// touches its jaws (decision 0020). `None`: no fixture is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vise: Option<Vise>,
+    /// Clamps and plates beside the vise (decision 0038).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<Fixture>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -410,6 +413,79 @@ pub struct Vise {
     /// whole simulated area (decision 0020). `None`: no floor is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<f64>,
+}
+
+/// A clamp, step block or plate, in the setup's program coordinates, solid
+/// from its top down (decision 0038). Enter it at least as large as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    /// What it is called, unique in its setup.
+    pub name: String,
+    /// X of its middle.
+    pub x: f64,
+    /// Y of its middle.
+    pub y: f64,
+    /// Program Z of its top.
+    pub top: f64,
+    /// Its outline seen from the spindle.
+    pub shape: FixtureShape,
+}
+
+/// A fixture's outline.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FixtureShape {
+    /// A rectangle along X and Y.
+    Box {
+        /// Its size along X.
+        width: f64,
+        /// Its size along Y.
+        length: f64,
+    },
+    /// An upright cylinder.
+    Cylinder {
+        /// Across it.
+        diameter: f64,
+    },
+}
+
+impl Fixture {
+    /// Checks the values the editing commands must keep.
+    ///
+    /// # Errors
+    ///
+    /// The first broken rule, in words.
+    pub fn check(&self) -> Result<(), String> {
+        if self.name.trim().is_empty()
+            || self.name.len() > 60
+            || self.name.chars().any(char::is_control)
+        {
+            return Err(String::from(
+                "a fixture needs a name of at most 60 characters",
+            ));
+        }
+        if ![self.x, self.y, self.top]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 10_000.0)
+        {
+            return Err(format!(
+                "{}: its position must be within 10000 mm",
+                self.name
+            ));
+        }
+        let sizes = match self.shape {
+            FixtureShape::Box { width, length } => vec![width, length],
+            FixtureShape::Cylinder { diameter } => vec![diameter],
+        };
+        if !sizes
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0 && *v <= 10_000.0)
+        {
+            return Err(format!("{}: its sizes must be more than zero", self.name));
+        }
+        Ok(())
+    }
 }
 
 /// The program axis a vise's jaws run along.
@@ -562,6 +638,20 @@ pub enum CamEdit {
         /// The feature that made the body.
         body: Option<crate::FeatureId>,
     },
+    /// Adds a fixture to a setup.
+    AddFixture {
+        /// The setup.
+        setup: u32,
+        /// The fixture.
+        fixture: Fixture,
+    },
+    /// Removes a setup's fixture by name.
+    RemoveFixture {
+        /// The setup.
+        setup: u32,
+        /// Its name.
+        name: String,
+    },
     /// Sets or removes a setup's vise.
     SetVise {
         /// The setup.
@@ -629,6 +719,7 @@ impl Cam {
                         angle,
                         vise: None,
                         body: None,
+                        fixtures: Vec::new(),
                         operations: Vec::new(),
                     },
                 });
@@ -701,6 +792,32 @@ impl Cam {
                     return Err(format!("there is no tool {number}"));
                 }
             }
+            CamEdit::AddFixture { setup, fixture } => {
+                fixture.check()?;
+                let def = &mut self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?
+                    .setup;
+                if def.fixtures.iter().any(|f| f.name == fixture.name) {
+                    return Err(format!("there is already a fixture {:?}", fixture.name));
+                }
+                def.fixtures.push(fixture);
+            }
+            CamEdit::RemoveFixture { setup, name } => {
+                let def = &mut self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?
+                    .setup;
+                let before = def.fixtures.len();
+                def.fixtures.retain(|f| f.name != name);
+                if def.fixtures.len() == before {
+                    return Err(format!("there is no fixture {name:?}"));
+                }
+            }
             CamEdit::SetVise { setup, vise } => {
                 if let Some(vise) = &vise {
                     vise.check()?;
@@ -756,6 +873,9 @@ impl Cam {
                     ));
                 }
                 (_, None) => {}
+            }
+            for fixture in &def.fixtures {
+                fixture.check().map_err(|e| format!("{}: {e}", def.name))?;
             }
             if let Some(vise) = &entry.setup.vise {
                 vise.check()
