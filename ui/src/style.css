@@ -1949,3 +1949,10 @@ span.ribbon-label {
 .recent-list span {
   overflow-wrap: anywhere;
 }
+
+/* The sketch plane menu is opened from the scrolling ribbon: fixed, so the
+   ribbon cannot clip it. Its position is set when it opens. */
+#plane-menu {
+  position: fixed;
+  z-index: 50;
+}

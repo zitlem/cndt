@@ -25,3 +25,11 @@ Use **Rhai** (MIT or Apache-2.0), added to `cndt-post` only. This record is the 
 ## Consequences
 
 Shops learn a small language that is not Lua. Output now depends on the Rhai version, so it is pinned and every golden file must stay unchanged on upgrade.
+
+## As built (TODO D8)
+
+- A post's top-level `script` key holds the Rhai source. It may define `fn block(line)`, which returns the text to write in place of `line` (before block numbering), and `fn header()`, which returns an array of comment lines.
+- `header()` lines are **added** after the safety header. The safety header itself cannot be rewritten (docs/safety.md, gates 5 and 6), which is narrower than "header comments" above. The header of a post with a script also says so.
+- `block` must return exactly one non-empty line, so blocks cannot be added or removed. The first line, `%` lines and comments are not passed to it.
+- Floats are compiled out altogether (`no_float`), as are time and modules; `eval` and `sleep` are refused. Hashing uses a fixed seed.
+- `smartstring`, which Rhai needs, is MPL-2.0 or later; `MPL-2.0+` was added to the licence allow list beside `MPL-2.0`.

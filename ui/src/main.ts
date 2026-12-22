@@ -6,6 +6,7 @@
 
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
 import { iconButton } from "./widgets/iconButton";
+import { timelineOrder } from "./timelineorder";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -563,7 +564,7 @@ function renderBodyInfo(state: DocumentState): void {
 function renderFeatures(state: DocumentState): void {
   const features = state.document.features ?? [];
   ui.featureList.replaceChildren();
-  ui.noFeatures.hidden = features.length > 0;
+  ui.noFeatures.hidden = features.length > 0 || Object.keys(state.document.sketches ?? {}).length > 0;
   ui.extrudeButton.disabled = Object.keys(state.document.sketches ?? {}).length === 0;
   ui.revolveButton.disabled = ui.extrudeButton.disabled;
   ui.holeButton.disabled = !state.body;
@@ -578,8 +579,50 @@ function renderFeatures(state: DocumentState): void {
   ui.filletButton.disabled = !state.body;
   ui.shellButton.disabled = !state.body;
   const built = state.rollback ?? features.length;
-  for (const [index, { id, feature, suppressed }] of features.entries()) {
-    if (index === built) ui.featureList.append(rollbackMarker());
+  const order = timelineOrder(
+    Object.keys(state.document.sketches ?? {}).map(Number),
+    features.map((f) => ("sketch" in f.feature && typeof f.feature.sketch === "number" ? f.feature.sketch : null)),
+  );
+  let markerPlaced = false;
+  for (const [place, entry] of order.entries()) {
+    // The feature a sketch leads into; sketches after the last feature have none.
+    const next = order.slice(place).find((e) => e.kind === "feature");
+    const position = entry.kind === "feature" ? entry.index : (next?.index ?? null);
+    if (!markerPlaced && position !== null && position >= built) {
+      ui.featureList.append(rollbackMarker());
+      markerPlaced = true;
+    }
+    if (entry.kind === "sketch") {
+      const record = state.document.sketches?.[String(entry.id)];
+      if (!record) continue;
+      const item = globalThis.document.createElement("li");
+      item.classList.add("sketch-item");
+      item.classList.toggle("rolled", position !== null && position >= built);
+      item.title = text.sketchTimelineTitle(record.name);
+      item.setAttribute("aria-label", item.title);
+      item.tabIndex = 0;
+      const icon = globalThis.document.createElement("span");
+      icon.className = "icon";
+      const sketchIcon = ui.newSketch.querySelector("svg");
+      if (sketchIcon) icon.append(sketchIcon.cloneNode(true));
+      const label = globalThis.document.createElement("span");
+      label.className = "name";
+      label.textContent = record.name;
+      item.addEventListener("click", () => {
+        if (current) editSketch(entry.id, current);
+        updateSketchUi();
+      });
+      item.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") item.click();
+      });
+      item.append(icon, label);
+      ui.featureList.append(item);
+      continue;
+    }
+    const index = entry.index;
+    const entryFeature = features[index];
+    if (!entryFeature) continue;
+    const { id, feature, suppressed } = entryFeature;
     const status = state.feature_status[String(id)];
     const item = globalThis.document.createElement("li");
     const failed = status?.state === "failed";
@@ -647,7 +690,7 @@ function renderFeatures(state: DocumentState): void {
     item.classList.toggle("rolled", index >= built);
     ui.featureList.append(item);
   }
-  if (features.length > 0 && built === features.length) ui.featureList.append(rollbackMarker());
+  if (!markerPlaced && features.length > 0 && built === features.length) ui.featureList.append(rollbackMarker());
   for (const id of ["tl-start", "tl-back"]) element<HTMLButtonElement>(id).disabled = built === 0;
   for (const id of ["tl-forward", "tl-end"]) element<HTMLButtonElement>(id).disabled = built === features.length;
 }
@@ -1563,11 +1606,95 @@ function openExtrude(feature: number | null): void {
   ui.extrudeDialog.hidden = false;
   ui.extrudeDistance.focus();
   ui.extrudeDistance.select();
+  extrudeLive = { steps: 0, busy: false, again: false };
+  if (feature === null) {
+    // Like Fusion 360: the extrusion exists at once and follows the arrow and the fields.
+    guarded(startLiveExtrude)();
+  } else {
+    showExtrudeHandle();
+  }
 }
 
+/** The extrusion being shaped on screen: how many changes to undo on Cancel. */
+let extrudeLive: { steps: number; busy: boolean; again: boolean } | null = null;
+
+/** The distance and operation as typed, or null while the field is empty. */
+function extrudeValues(): { distance: number | string; operation: string } | null {
+  const typed = ui.extrudeDistance.value.trim();
+  if (typed === "") return null;
+  return { distance: Number.isFinite(Number(typed)) ? Number(typed) : typed, operation: ui.extrudeOperation.value };
+}
+
+async function startLiveExtrude(): Promise<void> {
+  const values = extrudeValues();
+  if (!extrudeLive || !values) return;
+  try {
+    const next = await execute("feature.extrude", { sketch: Number(ui.extrudeSketch.value), ...values });
+    extrudeLive.steps += 1;
+    const created = (next.document.features ?? []).at(-1);
+    editingFeature = created?.id ?? null;
+    render(next);
+    showExtrudeHandle();
+  } catch (error) {
+    closeExtrude();
+    throw error;
+  }
+}
+
+/** Sends the fields to the model; changes that arrive meanwhile are merged into one more send. */
+async function pushLiveExtrude(): Promise<void> {
+  const live = extrudeLive;
+  if (!live || editingFeature === null) return;
+  if (live.busy) {
+    live.again = true;
+    return;
+  }
+  live.busy = true;
+  try {
+    do {
+      live.again = false;
+      const values = extrudeValues();
+      if (!values || editingFeature === null) break;
+      const next = await execute("feature.edit_extrude", { feature: editingFeature, ...values });
+      live.steps += 1;
+      render(next);
+      showExtrudeHandle();
+    } while (live.again && extrudeLive === live);
+  } finally {
+    live.busy = false;
+  }
+}
+
+/** Puts the arrow at the middle of the sketch, as long as the distance. */
+function showExtrudeHandle(): void {
+  const id = ui.extrudeSketch.value;
+  const record = current?.document.sketches?.[id];
+  const status = current?.sketch_frames[id];
+  const distance = Number(ui.extrudeDistance.value);
+  if (!record || status?.state !== "ok") return viewer.setHandle(null);
+  const centre = viewer.sketchCentre(record, status.frame);
+  if (!centre) return viewer.setHandle(null);
+  viewer.setHandle(centre, status.frame.normal, Number.isFinite(distance) ? distance : 0);
+}
+
+/** Keeps the extrusion and closes the panel. */
 function closeExtrude(): void {
   ui.extrudeDialog.hidden = true;
   editingFeature = null;
+  extrudeLive = null;
+  viewer.setHandle(null);
+}
+
+/** Undoes every change made since the panel opened, then closes it. */
+async function cancelExtrude(): Promise<void> {
+  const steps = extrudeLive?.steps ?? 0;
+  // Let a send in flight finish, so its change is undone too.
+  while (extrudeLive?.busy) await new Promise((resolve) => setTimeout(resolve, 20));
+  const total = extrudeLive?.steps ?? steps;
+  closeExtrude();
+  let next: DocumentState | null = null;
+  for (let i = 0; i < total; i++) next = await request<DocumentState>({ method: "undo" });
+  if (next) render(next);
 }
 
 let editingRevolve: number | null = null;
@@ -1994,7 +2121,7 @@ ui.holeDialog.addEventListener("submit", (event) => {
     render(next);
   })();
 });
-element("extrude-cancel").addEventListener("click", closeExtrude);
+element("extrude-cancel").addEventListener("click", guarded(cancelExtrude));
 
 /** On a face, the normal points out of the part: a cut goes in (negative)
  * and a join goes out (positive). Switching the operation flips the sign
@@ -2008,26 +2135,68 @@ ui.extrudeOperation.addEventListener("change", () => {
   ui.extrudeDistance.value = String(ui.extrudeOperation.value === "cut" ? -distance : distance);
 });
 ui.extrudeDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeExtrude();
+  if (event.key === "Escape") guarded(cancelExtrude)();
 });
+// Every change to the fields is shown on the part at once.
+ui.extrudeDistance.addEventListener("input", () => {
+  const distance = Number(ui.extrudeDistance.value);
+  if (Number.isFinite(distance)) viewer.moveHandle(distance);
+  guarded(pushLiveExtrude)();
+});
+ui.extrudeOperation.addEventListener("change", () => guarded(pushLiveExtrude)());
+// Another sketch: start the extrusion again from it.
+ui.extrudeSketch.addEventListener("change", () => {
+  guarded(async () => {
+    if (editingFeature === null || !extrudeLive) return;
+    while (extrudeLive.busy) await new Promise((resolve) => setTimeout(resolve, 20));
+    const steps = extrudeLive.steps;
+    let next: DocumentState | null = null;
+    for (let i = 0; i < steps; i++) next = await request<DocumentState>({ method: "undo" });
+    if (next) render(next);
+    editingFeature = null;
+    extrudeLive = { steps: 0, busy: false, again: false };
+    await startLiveExtrude();
+  })();
+});
+// Drag the arrow in the view to set the distance.
+let draggingExtrude = false;
+// In the capture phase on the canvas's parent, so the camera controls never see the press.
+viewer.canvas.parentElement?.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (ui.extrudeDialog.hidden || event.target !== viewer.canvas || !viewer.handleAt(event.clientX, event.clientY)) return;
+    draggingExtrude = true;
+    viewer.canvas.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+  },
+  true,
+);
+viewer.canvas.addEventListener("pointermove", (event) => {
+  if (draggingExtrude) {
+    const t = viewer.handleDistance(event.clientX, event.clientY);
+    if (t === null) return;
+    // Steps of 0.5; hold Shift for fine control.
+    const distance = event.shiftKey ? Math.round(t * 100) / 100 : Math.round(t * 2) / 2;
+    ui.extrudeDistance.value = String(distance);
+    viewer.moveHandle(distance);
+    guarded(pushLiveExtrude)();
+  } else if (!ui.extrudeDialog.hidden) {
+    viewer.canvas.style.cursor = viewer.handleAt(event.clientX, event.clientY) ? "grab" : "";
+  }
+});
+for (const name of ["pointerup", "pointercancel"]) {
+  viewer.canvas.addEventListener(name, () => {
+    if (!draggingExtrude) return;
+    draggingExtrude = false;
+  });
+}
 ui.extrudeDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   guarded(async () => {
-    // A number, or an expression of the parameters.
-    const text = ui.extrudeDistance.value.trim();
-    const distance = Number.isFinite(Number(text)) && text !== "" ? Number(text) : text;
-    const operation = ui.extrudeOperation.value;
-    const next =
-      editingFeature === null
-        ? await execute("feature.extrude", {
-            sketch: Number(ui.extrudeSketch.value),
-            distance,
-            operation,
-          })
-        : await execute("feature.edit_extrude", { feature: editingFeature, distance, operation });
+    // Make sure the last typed value is in the part, then keep it.
+    await pushLiveExtrude();
+    while (extrudeLive?.busy) await new Promise((resolve) => setTimeout(resolve, 20));
     closeExtrude();
-  closeRevolve();
-    render(next);
   })();
 });
 
@@ -2059,6 +2228,14 @@ ui.newSketch.addEventListener("click", () => {
   const open = ui.planeMenu.hidden;
   ui.planeMenu.hidden = !open;
   ui.newSketch.setAttribute("aria-expanded", String(open));
+  if (open) {
+    // The ribbon scrolls and would clip the menu, so it is placed in window
+    // coordinates under the button and kept inside the window.
+    const box = ui.newSketch.getBoundingClientRect();
+    const menu = ui.planeMenu.getBoundingClientRect();
+    ui.planeMenu.style.top = `${box.bottom + 2}px`;
+    ui.planeMenu.style.left = `${Math.max(4, Math.min(box.left, window.innerWidth - menu.width - 4))}px`;
+  }
 });
 for (const button of ui.planeMenu.querySelectorAll<HTMLButtonElement>("[data-plane]")) {
   button.addEventListener(
