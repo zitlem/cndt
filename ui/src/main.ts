@@ -139,6 +139,8 @@ const ui = {
   circularCenter: element<HTMLSelectElement>("circular-center"),
   filletButton: element<HTMLButtonElement>("fillet"),
   shellButton: element<HTMLButtonElement>("shell"),
+  pressButton: element<HTMLButtonElement>("press-pull"),
+  deleteFacesButton: element<HTMLButtonElement>("delete-faces"),
   blendDialog: element<HTMLFormElement>("blend-dialog"),
   blendTitle: element<HTMLHeadingElement>("blend-title"),
   blendSizeLabel: element<HTMLSpanElement>("blend-size-label"),
@@ -605,6 +607,8 @@ function renderFeatures(state: DocumentState): void {
   );
   ui.filletButton.disabled = !state.body;
   ui.shellButton.disabled = !state.body;
+  ui.pressButton.disabled = !state.body;
+  ui.deleteFacesButton.disabled = !state.body;
   ui.combineButton.disabled = (state.bodies?.length ?? 0) < 2;
   const built = state.rollback ?? features.length;
   const order = timelineOrder(
@@ -688,7 +692,7 @@ function renderFeatures(state: DocumentState): void {
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
     } });
     item.addEventListener("click", () => {
-      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep") return; // nothing to edit: re-import to change it
+      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
       const picking = !ui.mirrorDialog.hidden && editingMirror === null;
       if (picking && mirrorPlanes(feature.type).length > 0) {
@@ -700,7 +704,7 @@ function renderFeatures(state: DocumentState): void {
       else if (feature.type === "hole") openHole(id);
       else if (feature.type === "extrude") openExtrude(id);
       else if (feature.type === "revolve") openRevolve(id);
-      else openBlend(feature.type, id);
+      else openBlend(feature.type === "press_pull" ? "press" : feature.type, id);
     });
     item.addEventListener("keydown", (event) => {
       if (event.key === "Enter") item.click();
@@ -1289,6 +1293,8 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     return text.circularDetail(feature.count, formatNumber(feature.angle), source);
   }
   if (feature.type === "fillet") return text.filletDetail(formatNumber(feature.radius));
+  if (feature.type === "press_pull") return text.pressDetail(formatNumber(feature.distance));
+  if (feature.type === "delete_faces") return text.deleteFacesDetail(feature.faces.length);
   if (feature.type === "shell") return text.shellDetail(formatNumber(feature.thickness), feature.faces.length);
   if (feature.type === "reference") {
     const triangles = id === undefined ? undefined : current?.references?.[String(id)]?.triangles;
@@ -1474,7 +1480,8 @@ function openCircular(feature: number | null): void {
 
 /** The chamfer or fillet being set up: which kind, the picked faces, and
  * the feature being edited (then no picking). */
-let blending: { kind: "chamfer" | "fillet" | "shell"; faces: number[]; edges: number[]; editing: number | null } | null =
+type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete";
+let blending: { kind: BlendKindUi; faces: number[]; edges: number[]; editing: number | null } | null =
   null;
 
 function syncBlend(): void {
@@ -1487,34 +1494,58 @@ function syncBlend(): void {
   ]
     .filter(Boolean)
     .join(text.and);
+  // Shells, press/pull and deletion pick faces only.
+  const facesOnly = blending.kind === "shell" || blending.kind === "press" || blending.kind === "delete";
+  const ask: Record<BlendKindUi, string> = {
+    chamfer: text.pickEdges,
+    fillet: text.pickEdges,
+    shell: text.pickShellFaces,
+    press: text.pickPressFace,
+    delete: text.pickDeleteFaces,
+  };
   ui.blendPicked.textContent =
     blending.editing !== null
-      ? blending.kind === "shell"
+      ? facesOnly
         ? text.facesStay
         : text.edgesStay
       : picked === ""
-        ? blending.kind === "shell"
-          ? text.pickShellFaces
-          : text.pickEdges
+        ? ask[blending.kind]
         : text.pickedMore(picked);
   viewer.highlightFaces(blending.faces);
   viewer.highlightEdges(blending.edges);
 }
 
-function openBlend(kind: "chamfer" | "fillet" | "shell", feature: number | null): void {
+function openBlend(kind: BlendKindUi, feature: number | null): void {
   if (!current) return;
   closeExtrude();
   closeRevolve();
   closeHole();
   const existing = current.document.features?.find((f) => f.id === feature)?.feature;
   blending = { kind, faces: [], edges: [], editing: feature };
-  const label = kind === "chamfer" ? text.chamfer : kind === "shell" ? text.shell : text.fillet;
-  ui.blendTitle.textContent = existing ? text.edit(existing.name) : label;
-  ui.blendSizeLabel.textContent =
-    kind === "chamfer" ? text.distanceMm : kind === "shell" ? text.wallThicknessMm : text.radiusMm;
+  const labels: Record<BlendKindUi, string> = {
+    chamfer: text.chamfer,
+    fillet: text.fillet,
+    shell: text.shell,
+    press: text.pressPull,
+    delete: text.deleteFaces,
+  };
+  const sizes: Record<BlendKindUi, string> = {
+    chamfer: text.distanceMm,
+    fillet: text.radiusMm,
+    shell: text.wallThicknessMm,
+    press: text.pressDistanceMm,
+    delete: "",
+  };
+  ui.blendTitle.textContent = existing ? text.edit(existing.name) : labels[kind];
+  ui.blendSizeLabel.textContent = sizes[kind];
+  // Deleting faces takes no number.
+  ui.blendSizeLabel.hidden = kind === "delete";
+  ui.blendSize.hidden = kind === "delete";
+  ui.blendSize.required = kind !== "delete";
   if (existing?.type === "chamfer") ui.blendSize.value = String(existing.distance);
   else if (existing?.type === "fillet") ui.blendSize.value = String(existing.radius);
   else if (existing?.type === "shell") ui.blendSize.value = String(existing.thickness);
+  else if (existing?.type === "press_pull") ui.blendSize.value = String(existing.distance);
   else ui.blendSize.value = kind === "chamfer" ? "0.5" : "2";
   viewer.canvas.style.cursor = feature === null ? "pointer" : "";
   ui.blendDialog.hidden = false;
@@ -2405,8 +2436,8 @@ element("sketch-on-face").addEventListener("click", () => {
 viewer.canvas.addEventListener("pointermove", (event) => {
   if (pickingFace) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
   else if (blending && blending.editing === null) {
-    // A shell leaves faces open: edges are not picked.
-    const edge = blending.kind === "shell" ? null : viewer.edgeAt(event.clientX, event.clientY);
+    // Only chamfers and fillets pick edges.
+    const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
     viewer.highlightEdges(blending.edges, edge);
     viewer.highlightFaces(blending.faces, edge === null ? viewer.faceAt(event.clientX, event.clientY) : null);
   }
@@ -2415,7 +2446,7 @@ viewer.canvas.addEventListener("pointermove", (event) => {
 viewer.canvas.addEventListener("click", (event) => {
   if (!blending || blending.editing !== null) return;
   // An edge near the pointer wins over the face under it.
-  const edge = blending.kind === "shell" ? null : viewer.edgeAt(event.clientX, event.clientY);
+  const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
   if (edge !== null) {
     blending.edges = blending.edges.includes(edge)
       ? blending.edges.filter((e) => e !== edge)
@@ -2432,6 +2463,8 @@ viewer.canvas.addEventListener("click", (event) => {
 
 ui.chamferButton.addEventListener("click", () => openBlend("chamfer", null));
 ui.shellButton.addEventListener("click", () => openBlend("shell", null));
+ui.pressButton.addEventListener("click", () => openBlend("press", null));
+ui.deleteFacesButton.addEventListener("click", () => openBlend("delete", null));
 element("cam-add-top").addEventListener(
   "click",
   guarded(async () => {
@@ -2825,7 +2858,25 @@ ui.blendDialog.addEventListener("submit", (event) => {
     if (!blending) return;
     const size = Number(ui.blendSize.value);
     let next: DocumentState;
-    if (blending.kind === "shell") {
+    if (blending.kind === "press" || blending.kind === "delete") {
+      if (blending.editing !== null) {
+        next = await execute("feature.edit_press_pull", { feature: blending.editing, distance: size });
+      } else {
+        const faces = blending.faces.map((f) => {
+          const name = uniqueFaceName(f);
+          if (!name) throw new Error(text.pickedFaceNoName);
+          return name;
+        });
+        const [face] = faces;
+        if (!face) throw new Error(text.pickOneFace);
+        if (blending.kind === "delete") {
+          next = await execute("feature.delete_faces", { faces });
+        } else {
+          if (faces.length > 1) throw new Error(text.pickJustOneFace);
+          next = await execute("feature.press_pull", { face, distance: size });
+        }
+      }
+    } else if (blending.kind === "shell") {
       if (blending.editing !== null) {
         next = await execute("feature.edit_shell", { feature: blending.editing, thickness: size });
       } else {
@@ -3595,6 +3646,9 @@ const commandButtons: Record<string, string> = {
   "feature.edit_blend": "chamfer",
   "feature.shell": "shell",
   "feature.edit_shell": "shell",
+  "feature.press_pull": "press-pull",
+  "feature.edit_press_pull": "press-pull",
+  "feature.delete_faces": "delete-faces",
   "feature.import": "insert-step",
   "sketch.create": "new-sketch",
   "sketch.add_slot": "tool-slot",

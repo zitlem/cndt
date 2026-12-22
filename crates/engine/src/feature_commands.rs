@@ -1113,6 +1113,171 @@ impl Command for EditBlend {
     }
 }
 
+/// Adds a press/pull at the end of the timeline (decision 0051).
+#[derive(Debug, Clone)]
+pub struct AddPressPull {
+    face: String,
+    distance: f64,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddPressPull {
+    /// Moves `face` by `distance` millimetres along its outward normal.
+    #[must_use]
+    pub const fn new(face: String, distance: f64, name: Option<String>) -> Self {
+        Self {
+            face,
+            distance,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddPressPull {
+    fn name(&self) -> &'static str {
+        "feature.press_pull"
+    }
+
+    fn label(&self) -> String {
+        String::from("Press/Pull")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("PressPull"));
+        self.created = Some(document.add_feature(Feature::PressPull {
+            name,
+            face: self.face.clone(),
+            distance: self.distance,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Adds a face deletion at the end of the timeline (decision 0051).
+#[derive(Debug, Clone)]
+pub struct AddDeleteFaces {
+    faces: Vec<String>,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddDeleteFaces {
+    /// Removes `faces`, letting their neighbours close the gap.
+    #[must_use]
+    pub const fn new(faces: Vec<String>, name: Option<String>) -> Self {
+        Self {
+            faces,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddDeleteFaces {
+    fn name(&self) -> &'static str {
+        "feature.delete_faces"
+    }
+
+    fn label(&self) -> String {
+        String::from("Delete faces")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("DeleteFaces"));
+        self.created = Some(document.add_feature(Feature::DeleteFaces {
+            name,
+            faces: self.faces.clone(),
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Changes a press/pull's distance.
+#[derive(Debug, Clone)]
+pub struct EditPressPull {
+    id: FeatureId,
+    distance: f64,
+    previous: Option<Feature>,
+}
+
+impl EditPressPull {
+    /// Gives press/pull feature `id` a new distance.
+    #[must_use]
+    pub const fn new(id: FeatureId, distance: f64) -> Self {
+        Self {
+            id,
+            distance,
+            previous: None,
+        }
+    }
+}
+
+impl Command for EditPressPull {
+    fn name(&self) -> &'static str {
+        "feature.edit_press_pull"
+    }
+
+    fn label(&self) -> String {
+        String::from("Edit press/pull")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let mut feature = document
+            .feature(self.id)
+            .cloned()
+            .ok_or(ModelError::UnknownFeature(self.id))?;
+        match &mut feature {
+            Feature::PressPull { distance, .. } => *distance = self.distance,
+            _ => {
+                return Err(ModelError::InvalidFeature(String::from(
+                    "that feature is not a press/pull",
+                ))
+                .into());
+            }
+        }
+        self.previous = Some(document.replace_feature(self.id, feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.replace_feature(self.id, previous)?;
+        Ok(())
+    }
+}
+
 /// Adds a shell at the end of the timeline (decision 0027).
 #[derive(Debug, Clone)]
 pub struct AddShell {

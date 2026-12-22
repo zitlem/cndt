@@ -182,6 +182,24 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_face_prism(
+        shape: *const ShapeHandle,
+        face: u32,
+        distance: f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
+    fn cndt_occt_defeature(
+        shape: *const ShapeHandle,
+        list: *const u32,
+        count: usize,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_translate(
         shape: *const ShapeHandle,
         dx: f64,
@@ -822,6 +840,70 @@ pub fn shell(shape: &Shape, open_faces: &[u32], thickness: f64) -> Result<Made, 
             open_faces.as_ptr(),
             open_faces.len(),
             thickness,
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
+/// The prism swept by flat face `face` along its outward normal by
+/// `distance`. History source 0 is the far face; `1 + n` the side swept from
+/// the edge shared with face `n`.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] if the face is not flat or the sweep fails.
+pub fn face_prism(shape: &Shape, face: u32, distance: f64) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; the out-pointers are valid locals; `err` is
+    // writable for `err.len()` bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_face_prism(
+            shape.ptr.as_ptr(),
+            face,
+            distance,
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
+/// Removes `faces` and extends their neighbours over the gap. History source
+/// `i` is input face `i`.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] if the neighbours cannot close the gap.
+pub fn defeature(shape: &Shape, faces: &[u32]) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `faces` holds `faces.len()` values; the
+    // out-pointers are valid locals; `err` is writable for `err.len()`
+    // bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_defeature(
+            shape.ptr.as_ptr(),
+            faces.as_ptr(),
+            faces.len(),
             &mut out,
             &mut history,
             err.as_mut_ptr().cast::<c_char>(),

@@ -16,6 +16,7 @@ use crate::{
     PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
     SetPattern, SketchEdit, SuppressFeature,
 };
+use crate::{AddDeleteFaces, AddPressPull, EditPressPull};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
@@ -549,6 +550,93 @@ impl Registry {
                         number(args, "thickness")?,
                         name,
                     )))
+                },
+            },
+            CommandSpec {
+                name: "feature.press_pull",
+                description: "Move a flat face out of the part, or into it.",
+                args: &[
+                    ArgSpec {
+                        name: "face",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "The flat face, by name.",
+                    },
+                    ArgSpec {
+                        name: "distance",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres along the face's outward normal; negative is inward.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next PressPullN.",
+                    },
+                ],
+                build: |args| {
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddPressPull::new(
+                        text(args, "face")?,
+                        number(args, "distance")?,
+                        name,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.edit_press_pull",
+                description: "Change a press/pull's distance.",
+                args: &[
+                    FEATURE,
+                    ArgSpec {
+                        name: "distance",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres; negative is inward.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditPressPull::new(
+                        FeatureId(id(args, "feature")?),
+                        number(args, "distance")?,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.delete_faces",
+                description: "Delete faces and let their neighbours close the gap, such as to remove a hole or a fillet.",
+                args: &[
+                    ArgSpec {
+                        name: "faces",
+                        kind: ArgKind::Faces,
+                        required: true,
+                        description: "The faces deleted, by name.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next DeleteFacesN.",
+                    },
+                ],
+                build: |args| {
+                    let faces: Vec<String> =
+                        serde_json::from_value(args.get("faces").cloned().unwrap_or_default())
+                            .map_err(|_| String::from("\"faces\" must be a list of face names"))?;
+                    if faces.is_empty() {
+                        return Err(String::from("give the \"faces\" to delete"));
+                    }
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddDeleteFaces::new(faces, name)))
                 },
             },
             CommandSpec {
@@ -3290,6 +3378,15 @@ mod tests {
                 json!({"faces": ["f0/end/4-5-6-7"], "thickness": 1.5}),
             ),
             ("feature.edit_shell", json!({"feature": 3, "thickness": 2})),
+            (
+                "feature.press_pull",
+                json!({"face": "f0/end/4-5-6-7", "distance": 2}),
+            ),
+            (
+                "feature.edit_press_pull",
+                json!({"feature": 4, "distance": 3}),
+            ),
+            ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),
             (
                 "cam.set_vise",
                 json!({"setup": 0, "grip": 6, "along": "y", "jaw": 20}),

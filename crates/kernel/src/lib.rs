@@ -294,6 +294,23 @@ pub trait Kernel: fmt::Debug + Send + Sync {
     /// for the part.
     fn shell(&self, body: &Body, open_faces: &[u32], thickness: f64) -> Result<Made, KernelError>;
 
+    /// The prism a flat face sweeps along its outward normal by `distance`
+    /// (into the part when negative). History source 0 is the far face;
+    /// `1 + n` is the side swept from the edge shared with face `n`.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] if the face is not flat.
+    fn face_prism(&self, body: &Body, face: u32, distance: f64) -> Result<Made, KernelError>;
+
+    /// Removes faces and extends their neighbours to close the gap. History
+    /// source `i` is input face `i`.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] if the neighbours cannot close it.
+    fn delete_faces(&self, body: &Body, faces: &[u32]) -> Result<Made, KernelError>;
+
     /// A copy of a body moved by `offset` millimetres. Its faces are
     /// numbered as the original's.
     ///
@@ -784,6 +801,18 @@ impl Kernel for OpenCascade {
 
     fn shell(&self, body: &Body, open_faces: &[u32], thickness: f64) -> Result<Made, KernelError> {
         cndt_occt_sys::shell(&body.0, open_faces, thickness)
+            .map(made)
+            .map_err(modelling)
+    }
+
+    fn face_prism(&self, body: &Body, face: u32, distance: f64) -> Result<Made, KernelError> {
+        cndt_occt_sys::face_prism(&body.0, face, distance)
+            .map(made)
+            .map_err(modelling)
+    }
+
+    fn delete_faces(&self, body: &Body, faces: &[u32]) -> Result<Made, KernelError> {
+        cndt_occt_sys::defeature(&body.0, faces)
             .map(made)
             .map_err(modelling)
     }

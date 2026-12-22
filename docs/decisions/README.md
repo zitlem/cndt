@@ -68,6 +68,7 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0041](0041-turning-mill-turn-and-backplot.md) | Mill, turn and mill-turn together, with backplot and conversion | Accepted |
 | [0042](0042-backplot-outside-programs.md) | Backplot of outside G-code programs | Accepted |
 | [0043](0043-mazatrol-format-source.md) | Where knowledge of the Mazatrol format may come from | Accepted |
+| [0051](0051-direct-edit.md) | Direct edit: press/pull and delete faces | Accepted |
 | [0050](0050-adaptive-clearing.md) | Adaptive clearing | Accepted |
 | [0049](0049-trochoidal-slotting.md) | Trochoidal slotting | Accepted |
 | [0048](0048-rest-machining.md) | Rest machining | Accepted |

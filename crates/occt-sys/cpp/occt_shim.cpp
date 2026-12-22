@@ -16,6 +16,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
@@ -1511,6 +1512,198 @@ int cndt_occt_shell(
         if (inner_walls == 0 || !(after.Mass() > 0.0) || !(after.Mass() < before.Mass())) {
             set_error(err, err_len, "the wall is thicker than the part allows");
             return kModelFailed;
+        }
+        auto made = std::make_unique<cndt_shape>();
+        made->shape = result;
+        *out = made.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// The prism swept by flat face `face` (face-map number) along its outward
+// normal by `distance` (into the part when negative).
+//
+// History sources: 0 is the face at the far end; `1 + n` is the side face
+// swept from the edge that `face` shares with input face `n`.
+int cndt_occt_face_prism(
+    const cndt_shape* shape,
+    std::uint32_t face,
+    double distance,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || out == nullptr || history == nullptr || !(distance != 0.0)) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        const int f = static_cast<int>(face) + 1;
+        if (f < 1 || f > inputs.Extent()) {
+            set_error(err, err_len, "no such face");
+            return kBadArgument;
+        }
+        const TopoDS_Face picked = TopoDS::Face(inputs(f));
+        const BRepAdaptor_Surface surface(picked);
+        if (surface.GetType() != GeomAbs_Plane) {
+            set_error(err, err_len, "only a flat face can be pushed or pulled");
+            return kModelFailed;
+        }
+        gp_Dir outward = surface.Plane().Axis().Direction();
+        // A left-handed plane's axis points the other way from its surface.
+        if (!surface.Plane().Direct()) {
+            outward.Reverse();
+        }
+        if (picked.Orientation() == TopAbs_REVERSED) {
+            outward.Reverse();
+        }
+        BRepPrimAPI_MakePrism prism(picked, gp_Vec(outward) * distance);
+        if (!prism.IsDone()) {
+            set_error(err, err_len, "the face could not be moved");
+            return kModelFailed;
+        }
+        TopoDS_Shape solid = prism.Shape();
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(solid, props);
+        if (props.Mass() < 0.0) {
+            solid.Reverse();
+        }
+        if (!is_valid_solid(solid, err, err_len)) {
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(solid, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        const int at_end = map.FindIndex(prism.LastShape());
+        if (at_end > 0) {
+            record->pairs.push_back(0);
+            record->pairs.push_back(static_cast<std::uint32_t>(at_end - 1));
+        }
+        TopTools_IndexedDataMapOfShapeListOfShape beside;
+        TopExp::MapShapesAndAncestors(shape->shape, TopAbs_EDGE, TopAbs_FACE, beside);
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(picked, TopAbs_EDGE, edges);
+        for (int e = 1; e <= edges.Extent(); ++e) {
+            const int at = beside.FindIndex(edges(e));
+            if (at == 0) {
+                continue;
+            }
+            for (const TopoDS_Shape& other : beside(at)) {
+                const int n = inputs.FindIndex(other);
+                if (n == 0 || n == f) {
+                    continue;
+                }
+                for (const std::uint32_t side : faces_of(prism.Generated(edges(e)), map)) {
+                    record->pairs.push_back(static_cast<std::uint32_t>(n));
+                    record->pairs.push_back(side);
+                }
+                break;
+            }
+        }
+        auto made = std::make_unique<cndt_shape>();
+        made->shape = solid;
+        *out = made.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// Removes the listed faces (face-map numbers) and extends their neighbours to
+// close the gap.
+//
+// History sources: input face `i` is `i`.
+int cndt_occt_defeature(
+    const cndt_shape* shape,
+    const std::uint32_t* list,
+    std::size_t count,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || list == nullptr || count == 0 || out == nullptr ||
+        history == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        TopTools_ListOfShape remove;
+        std::vector<int> removed;
+        for (std::size_t k = 0; k < count; ++k) {
+            const int f = static_cast<int>(list[k]) + 1;
+            if (f < 1 || f > inputs.Extent()) {
+                set_error(err, err_len, "no such face");
+                return kBadArgument;
+            }
+            remove.Append(inputs(f));
+            removed.push_back(f);
+        }
+        const char* refusal =
+            "those faces could not be removed: the faces around them cannot be extended to close the gap";
+        BRepAlgoAPI_Defeaturing algo;
+        algo.SetShape(shape->shape);
+        algo.AddFacesToRemove(remove);
+        algo.SetRunParallel(Standard_False);
+        algo.Build();
+        if (!algo.IsDone() || algo.HasErrors() || algo.HasWarnings()) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        const TopoDS_Shape result = algo.Shape();
+        if (!is_valid_solid(result, err, err_len)) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(result, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        for (int i = 1; i <= inputs.Extent(); ++i) {
+            const TopoDS_Shape& face = inputs(i);
+            std::vector<std::uint32_t> targets;
+            const int same = map.FindIndex(face);
+            if (same > 0) {
+                targets.push_back(static_cast<std::uint32_t>(same - 1));
+            } else if (!algo.IsDeleted(face)) {
+                targets = faces_of(algo.Modified(face), map);
+            }
+            for (const int r : removed) {
+                if (r == i && !targets.empty()) {
+                    set_error(err, err_len, refusal);
+                    return kModelFailed;
+                }
+            }
+            for (const std::uint32_t t : targets) {
+                record->pairs.push_back(static_cast<std::uint32_t>(i - 1));
+                record->pairs.push_back(t);
+            }
         }
         auto made = std::make_unique<cndt_shape>();
         made->shape = result;
