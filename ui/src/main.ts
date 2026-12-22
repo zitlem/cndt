@@ -985,7 +985,7 @@ function showReport(report: Verification): void {
 }
 
 /** The scrub controls under a setup whose toolpath is drawn: an operation and a move slider. */
-function scrubRow(path: Toolpath): HTMLElement {
+function scrubRow(path: Toolpath, onMove?: (segment: number) => void): HTMLElement {
   const row = globalThis.document.createElement("div");
   row.className = "scrub-row";
   row.title = text.scrubTitle;
@@ -1028,6 +1028,9 @@ function scrubRow(path: Toolpath): HTMLElement {
     scrubMoves = Number(slider.value) >= total ? null : Number(slider.value);
     label.textContent = text.scrubMoves(Number(slider.value), total);
     drawScrubbed();
+    if (onMove && Number(slider.value) > 0) {
+      onMove(operationRange(path, scrubOperation)[0] + Number(slider.value) - 1);
+    }
   });
   row.append(which, slider, label);
   return row;
@@ -2497,7 +2500,8 @@ element("backplot-open").addEventListener(
     if (!path) return;
     // A program that states neither G20 nor G21 is read in the chosen units.
     const inch = element<HTMLSelectElement>("backplot-units").value === "inch";
-    const report = await request<BackplotReport>({ method: "backplot", path, inch });
+    const macros = macroFolder();
+    const report = await request<BackplotReport>({ method: "backplot", path, inch, ...(macros ? { macros } : {}) });
     await showToolpath(null);
     shownPath = await backplotToolpath();
     scrubOperation = null;
@@ -2507,11 +2511,58 @@ element("backplot-open").addEventListener(
     element("backplot-title").textContent = path.split(/[/\\]/).pop() ?? path;
     const head = report.moves === 0 ? text.backplotNothing : report.incomplete ? text.backplotIncomplete : text.backplotComplete;
     element("backplot-notes").textContent = [head, ...report.notes.map((n) => text.backplotNote(n.line, n.text))].join("\n");
-    element("backplot-scrub").replaceChildren(scrubRow(shownPath));
+    element("backplot-source").hidden = true;
+    element("backplot-scrub").replaceChildren(scrubRow(shownPath, showBackplotLine));
     element("backplot-panel").hidden = false;
   }),
 );
 element("backplot-close").addEventListener("click", closeBackplot);
+
+type BackplotLine = { line: number; from: number; text: string[] };
+
+// Only the newest answer is shown when the slider runs ahead of them.
+let backplotLineAsked = 0;
+
+/** Shows the program around the line that drew the piece the slider is at. */
+function showBackplotLine(segment: number): void {
+  const asked = ++backplotLineAsked;
+  guarded(async () => {
+    const at = await request<BackplotLine>({ method: "backplot_line", segment });
+    if (asked !== backplotLineAsked) return;
+    const shown = element("backplot-source");
+    shown.textContent = at.text
+      .map((line, i) => `${at.from + i === at.line ? "▶" : " "} ${at.from + i}  ${line}`)
+      .join("\n");
+    shown.hidden = false;
+  })();
+}
+
+/** The shared macro folder is the user's, not the project's, so it stays with the app. */
+const MACRO_KEY = "cndt.macroFolder";
+
+function macroFolder(): string | null {
+  return globalThis.localStorage?.getItem(MACRO_KEY) ?? null;
+}
+
+function showMacroFolder(): void {
+  const folder = macroFolder();
+  element("backplot-macros").title = folder ? text.macroFolder(folder) : text.chooseMacroFolder;
+  element("backplot-macros-forget").hidden = folder === null;
+}
+
+element("backplot-macros").addEventListener(
+  "click",
+  guarded(async () => {
+    const folder = await open({ title: text.chooseMacroFolder, directory: true });
+    if (typeof folder === "string") globalThis.localStorage?.setItem(MACRO_KEY, folder);
+    showMacroFolder();
+  }),
+);
+element("backplot-macros-forget").addEventListener("click", () => {
+  globalThis.localStorage?.removeItem(MACRO_KEY);
+  showMacroFolder();
+});
+showMacroFolder();
 element("draw-what").addEventListener(
   "change",
   guarded(async () => {

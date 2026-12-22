@@ -67,6 +67,8 @@ impl Backplot {
         let mut out = Vec::new();
         let mut starts = Vec::new();
         let mut at: Option<Point3> = None;
+        // One source line for every move, in the order the moves stand.
+        let mut lines = self.lines.iter().copied();
         for operation in &self.program.operations {
             let first = out.len();
             for step in &operation.steps {
@@ -83,11 +85,17 @@ impl Backplot {
                     }
                     Step::Event(_) => continue,
                 };
+                let line = lines.next().unwrap_or(0);
                 match *motion {
                     Move::Rapid { to } | Move::Linear { to, .. } => {
                         if let Some(from) = at {
                             let rapid = matches!(motion, Move::Rapid { .. });
-                            out.push(Segment { rapid, from, to });
+                            out.push(Segment {
+                                rapid,
+                                from,
+                                to,
+                                line,
+                            });
                         }
                         at = Some(to);
                     }
@@ -98,7 +106,14 @@ impl Backplot {
                         ..
                     } => {
                         if let Some(from) = at {
-                            chords(&mut out, from, to, center, direction);
+                            for (from, to) in chords(from, to, center, direction) {
+                                out.push(Segment {
+                                    rapid: false,
+                                    from,
+                                    to,
+                                    line,
+                                });
+                            }
                         }
                         at = Some(to);
                     }
@@ -123,19 +138,19 @@ pub struct Segment {
     pub from: Point3,
     /// Where it ends.
     pub to: Point3,
+    /// The program line that moved it, counting from 1.
+    pub line: u32,
 }
 
-/// An XY arc (or helix) as chords.
-fn chords(out: &mut Vec<Segment>, from: Point3, to: Point3, c: Point3, direction: ArcDirection) {
-    let mut previous = from;
-    for next in arc_points(from, to, c, direction) {
-        out.push(Segment {
-            rapid: false,
-            from: previous,
-            to: next,
-        });
-        previous = next;
-    }
+/// An XY arc (or helix) as chords, each from one point to the next.
+fn chords(
+    from: Point3,
+    to: Point3,
+    c: Point3,
+    direction: ArcDirection,
+) -> impl Iterator<Item = (Point3, Point3)> {
+    let ends = arc_points(from, to, c, direction);
+    std::iter::once(from).chain(ends.clone()).zip(ends)
 }
 
 /// The ends of the straight pieces of an XY arc, 96 to the full circle, Z
