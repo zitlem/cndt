@@ -197,6 +197,12 @@ pub enum Request {
         #[serde(default)]
         macros: Option<PathBuf>,
     },
+    /// The program line behind a piece of the last backplot's drawing,
+    /// counting pieces from 0.
+    BackplotLine {
+        /// Which piece.
+        segment: usize,
+    },
     /// The verification report (decision 0016): the setups (all, in
     /// order, if left out) as one program through `post`, on `machine` if
     /// given, checked every way CNDT can: plans, machine limits, posting,
@@ -554,6 +560,9 @@ pub struct Api {
     verified: Option<(String, verify::Verification)>,
     /// The drawing of the last backplot, in the toolpath layout.
     backplot: Option<Vec<u8>>,
+    /// The program last backplotted and the line of each drawn piece, to
+    /// show the line as the drawing is played.
+    backplot_source: Option<(Vec<String>, Vec<u32>)>,
     /// The history marker: how many features are built, or all of them.
     /// A view of the past, not part of the document; any change to the
     /// document brings it back to the end.
@@ -793,6 +802,7 @@ impl Api {
             revision: 0,
             simulated: None,
             backplot: None,
+            backplot_source: None,
             control: cndt_sim::Control::new(),
             rollback: None,
             verified: None,
@@ -1409,6 +1419,7 @@ impl Api {
             ApiError::new("io", format!("could not read {}: {e}", path.display()))
         };
         self.backplot = None;
+        self.backplot_source = None;
         if std::fs::metadata(path).map_err(io)?.len() > BACKPLOT_LIMIT {
             return Err(ApiError::new(
                 "backplot",
@@ -1441,6 +1452,13 @@ impl Api {
             })
             .collect();
         self.backplot = Some(encode_toolpath(&drawn, &starts)?);
+        self.backplot_source = Some((
+            String::from_utf8_lossy(&content)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            segments.iter().map(|s| s.line).collect(),
+        ));
         let notes: Vec<Value> = plot
             .notes
             .iter()
@@ -1454,6 +1472,25 @@ impl Api {
             "incomplete": plot.incomplete(),
             "notes": notes,
         }))
+    }
+
+    /// The program line that drew piece `segment` of the last backplot, with
+    /// a few lines either side.
+    fn backplot_line(&self, segment: usize) -> Result<Value, ApiError> {
+        const AROUND: usize = 3;
+        let none = || ApiError::new("backplot", "no program has been read");
+        let (text, lines) = self.backplot_source.as_ref().ok_or_else(none)?;
+        let line = lines
+            .get(segment)
+            .and_then(|line| usize::try_from(*line).ok())
+            .ok_or_else(|| ApiError::new("backplot", "the drawing has no such move"))?;
+        let from = line.saturating_sub(AROUND).max(1);
+        let around: Vec<&String> = text
+            .iter()
+            .skip(from - 1)
+            .take(line + AROUND + 1 - from)
+            .collect();
+        Ok(serde_json::json!({ "line": line, "from": from, "text": around }))
     }
 
     /// The drawing of the last backplot, in program coordinates, in the
@@ -1814,6 +1851,12 @@ impl Api {
                         "grid": report.grid,
                         }))
                     }
+                    Err(error) => failure(error),
+                };
+            }
+            Request::BackplotLine { segment } => {
+                return match self.backplot_line(segment) {
+                    Ok(value) => success(value),
                     Err(error) => failure(error),
                 };
             }
@@ -2266,6 +2309,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_mesh", &["path", "name"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
+    ("backplot_line", &["segment"]),
     ("post_source", &["post"]),
     ("post_preview", &["definition", "setup", "setups"]),
     ("read_post", &["path"]),

@@ -169,8 +169,8 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [!] **L9 Turning and mill-turn** (decision 0041, developed together with milling): lathe setups, core operations,
       posts, simulation.
 - [~] **M1 Backplot outside G-code** (decision 0042). Done: Mazak milling (PR #118), XZ and YZ arcs, a shared
-      macro folder; G31 is listed as not drawn, which is right. Left: rotary moves, playback with line
-      highlighting, lathe, Integrex.
+      macro folder, the program line shown as the drawing is scrubbed; G31 is listed as not drawn, which is
+      right. Left: rotary moves, lathe, Integrex.
 - [!] **M2 Conversion between machines** (decision 0041; needs M1 and its own record).
 - [!] **M3 G-code to Mazatrol, all units** (decisions 0041, 0043): needs a fresh clean-room session and files saved at
       the owner's controls.

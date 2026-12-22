@@ -18,6 +18,16 @@ fn an_outside_program_is_read_and_drawn() {
     assert_eq!(reply["result"]["moves"], 1);
     assert_eq!(reply["result"]["incomplete"], false);
     assert!(api.backplot_toolpath().unwrap().starts_with(b"CNDTTPH2"));
+    // The only drawn piece is the feed move on line 4.
+    let mut line = |segment: u32| -> serde_json::Value {
+        let request = serde_json::json!({"method": "backplot_line", "segment": segment});
+        serde_json::from_str(&api.handle_json(&request.to_string())).unwrap()
+    };
+    let shown = line(0);
+    assert_eq!(shown["result"]["line"], 4, "{shown}");
+    assert_eq!(shown["result"]["from"], 1);
+    assert_eq!(shown["result"]["text"][3], "G1 Z-1. F100");
+    assert_eq!(line(1)["ok"], false);
 }
 
 #[test]
