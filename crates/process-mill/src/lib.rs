@@ -1317,6 +1317,56 @@ fn floor_open(
     Ok(())
 }
 
+/// Refuses a floor with material standing on it: the pocket's paths are
+/// made from its outer boundary alone and would cut straight through. Each
+/// inner boundary is looked at just inside itself: material there above the
+/// floor is an island, none is a hole going down.
+fn no_island(
+    kernel: &dyn cndt_kernel::Kernel,
+    body: &cndt_kernel::Body,
+    setup: &Setup,
+    face: u32,
+    depth: f64,
+) -> Result<(), CamError> {
+    // Growing the face moves its outer loop out and shrinks its holes.
+    let loops = kernel
+        .face_loops(body, face, ISLAND_PROBE)
+        .map_err(|e| CamError::Contour(e.to_string()))?;
+    let points = |l: &[cndt_kernel::OutlineSegment]| -> Vec<Point3> {
+        l.iter()
+            .map(|s| match s {
+                cndt_kernel::OutlineSegment::Line { start, .. }
+                | cndt_kernel::OutlineSegment::Arc { start, .. } => setup.program_point(*start),
+            })
+            .collect()
+    };
+    // The outer loop is the one whose box is largest.
+    let area = |l: &Vec<Point3>| {
+        let span = |f: fn(&Point3) -> f64| {
+            let (lo, hi) = l
+                .iter()
+                .map(f)
+                .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            hi - lo
+        };
+        span(|p| p.x) * span(|p| p.y) + span(|p| p.x) + span(|p| p.y)
+    };
+    let mut loops: Vec<Vec<Point3>> = loops.iter().map(|l| points(l)).collect();
+    loops.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    for inner in loops.iter().skip(1) {
+        floor_open(kernel, body, setup, inner, depth).map_err(|_| {
+            CamError::Contour(String::from(
+                "an island stands on the pocket's floor, and pocketing round one is not \
+                 supported yet",
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// How far inside an inner boundary the floor is looked at, in millimetres.
+const ISLAND_PROBE: f64 = 0.05;
+
 /// A floor shaped as a slot (two straight sides joined by two half-circle
 /// ends of the same radius): the centres of its ends and its width, in
 /// program coordinates.
@@ -2006,6 +2056,7 @@ fn pocket(
     if depth.is_nan() || depth <= 1e-6 {
         return Err(bad(String::from("the pocket's floor is not below Z0")));
     }
+    no_island(kernel, body, setup, index, depth)?;
     if let Some(step) = trochoidal {
         if finish > 0.0 || after.is_some() {
             return Err(bad(String::from(
