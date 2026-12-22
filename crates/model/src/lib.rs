@@ -627,7 +627,7 @@ impl Document {
         let by: Vec<String> = self
             .features
             .iter()
-            .filter(|e| e.feature.sketch() == Some(id))
+            .filter(|e| e.feature.sketches().contains(&id))
             .map(|e| e.feature.name().to_owned())
             .collect();
         if !by.is_empty() {
@@ -811,26 +811,27 @@ impl Document {
                     }
                 }
             }
-            let face = entry
-                .feature
-                .sketch()
-                .and_then(|sketch| self.sketches.get(&sketch))
-                .and_then(|record| match &record.plane {
-                    Plane::Face(face) => Some(face.as_str()),
-                    _ => None,
-                });
-            let maker = face
-                .and_then(|face| face.strip_prefix('f'))
-                .and_then(|rest| rest.split('/').next())
-                .and_then(|digits| digits.parse::<u32>().ok())
-                .map(FeatureId);
-            if let Some(maker) = maker
-                && let Some(maker_at) = position(maker).filter(|&p| p >= at)
-            {
-                let maker_name = order[maker_at].feature.name();
-                return Err(ModelError::InvalidFeature(format!(
-                    "{name} is sketched on a face of {maker_name}, so {maker_name} must stay before it"
-                )));
+            for sketch in entry.feature.sketches() {
+                let face = self
+                    .sketches
+                    .get(&sketch)
+                    .and_then(|record| match &record.plane {
+                        Plane::Face(face) => Some(face.as_str()),
+                        _ => None,
+                    });
+                let maker = face
+                    .and_then(|face| face.strip_prefix('f'))
+                    .and_then(|rest| rest.split('/').next())
+                    .and_then(|digits| digits.parse::<u32>().ok())
+                    .map(FeatureId);
+                if let Some(maker) = maker
+                    && let Some(maker_at) = position(maker).filter(|&p| p >= at)
+                {
+                    let maker_name = order[maker_at].feature.name();
+                    return Err(ModelError::InvalidFeature(format!(
+                        "{name} is sketched on a face of {maker_name}, so {maker_name} must stay before it"
+                    )));
+                }
             }
         }
         Ok(())
@@ -875,11 +876,13 @@ impl Document {
                 }
             }
         }
-        match feature.sketch() {
-            Some(sketch) if !self.sketches.contains_key(&sketch) => {
-                Err(ModelError::UnknownSketch(sketch))
-            }
-            _ => Ok(()),
+        match feature
+            .sketches()
+            .into_iter()
+            .find(|sketch| !self.sketches.contains_key(sketch))
+        {
+            Some(sketch) => Err(ModelError::UnknownSketch(sketch)),
+            None => Ok(()),
         }
     }
 

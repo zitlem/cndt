@@ -107,6 +107,18 @@ pub enum Feature {
         /// Join or cut.
         operation: Operation,
     },
+    /// A solid through closed outlines of two or more sketches, in order
+    /// (decision 0046).
+    Loft {
+        /// Shown in the timeline, such as `Loft1`.
+        name: String,
+        /// The sketches, first to last.
+        sketches: Vec<SketchId>,
+        /// The region of each, by name.
+        profiles: Vec<ProfileKey>,
+        /// Join or cut.
+        operation: Operation,
+    },
     /// Sweeps sketch profiles along the sketch plane's normal.
     Extrude {
         /// Shown in the timeline, such as `Extrude1`.
@@ -469,6 +481,7 @@ impl Feature {
         match self {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
+            | Self::Loft { name, .. }
             | Self::Combine { name, .. }
             | Self::Hole { name, .. }
             | Self::Chamfer { name, .. }
@@ -508,11 +521,12 @@ impl Feature {
 
     /// The sketch it uses, if any.
     #[must_use]
-    pub const fn sketch(&self) -> Option<SketchId> {
+    pub fn sketch(&self) -> Option<SketchId> {
         match self {
             Self::Extrude { sketch, .. }
             | Self::Revolve { sketch, .. }
             | Self::Hole { sketch, .. } => Some(*sketch),
+            Self::Loft { sketches, .. } => sketches.first().copied(),
             Self::Chamfer { .. }
             | Self::Fillet { .. }
             | Self::Pattern { .. }
@@ -522,6 +536,15 @@ impl Feature {
             | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
+        }
+    }
+
+    /// Every sketch it uses.
+    #[must_use]
+    pub fn sketches(&self) -> Vec<SketchId> {
+        match self {
+            Self::Loft { sketches, .. } => sketches.clone(),
+            _ => self.sketch().into_iter().collect(),
         }
     }
 
@@ -574,6 +597,20 @@ impl Feature {
                 }
                 if profiles.is_empty() {
                     return Err(String::from("pick at least one profile to extrude"));
+                }
+                Ok(())
+            }
+            Self::Loft {
+                sketches, profiles, ..
+            } => {
+                let distinct: BTreeSet<&SketchId> = sketches.iter().collect();
+                if sketches.len() < 2 || distinct.len() != sketches.len() {
+                    return Err(String::from(
+                        "a loft goes through two or more different sketches",
+                    ));
+                }
+                if profiles.len() != sketches.len() {
+                    return Err(String::from("a loft takes one profile from each sketch"));
                 }
                 Ok(())
             }
@@ -1282,6 +1319,78 @@ fn extrude_tool(
         });
     }
     tool.ok_or_else(|| String::from("pick at least one profile to extrude"))
+}
+
+/// Builds a loft's body and its face names: the sides after the first
+/// sketch's curves, the ends after their outlines.
+fn loft_tool(
+    document: &Document,
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    feature: &Feature,
+    part: Option<&(Body, Names)>,
+) -> Result<(Body, Names), String> {
+    let Feature::Loft {
+        sketches, profiles, ..
+    } = feature
+    else {
+        return Err(String::from("not a loft"));
+    };
+    let mut sections = Vec::new();
+    let mut origins = Vec::new();
+    for (index, (sketch, key)) in sketches.iter().zip(profiles).enumerate() {
+        let record = document
+            .sketch(*sketch)
+            .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
+        let frame = resolve(document, &record.plane, part, kernel)
+            .map_err(|reason| format!("{} cannot be placed: {reason}", record.name))?;
+        check_projections(record, &frame, part, kernel)?;
+        let found = record.sketch.profiles();
+        let profile = found
+            .get(key)
+            .ok_or_else(|| format!("the outline it uses is no longer closed in {}", record.name))?;
+        if !profile.holes.is_empty() {
+            return Err(format!(
+                "the outline in {} has openings, which a loft cannot go through",
+                record.name
+            ));
+        }
+        let curves = loop_curves(&record.sketch, &frame, &profile.outer)?;
+        if index == 0 {
+            origins.extend(curves.iter().map(|(_, e)| *e));
+        }
+        sections.push((
+            curves.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+            frame.normal,
+        ));
+    }
+    let n = u32::try_from(origins.len()).unwrap_or(u32::MAX);
+    let made = kernel
+        .loft(&sections)
+        .map_err(|e| format!("the loft failed: {e}"))?;
+    let (Some(start), Some(end)) = (profiles.first(), profiles.last()) else {
+        return Err(String::from("a loft needs two sketches"));
+    };
+    let names = carry(&made, &|source| {
+        let origin = if source < n {
+            FaceOrigin::Side {
+                curve: *origins.get(source as usize)?,
+            }
+        } else if source == n {
+            FaceOrigin::Start {
+                profile: start.clone(),
+            }
+        } else {
+            FaceOrigin::End {
+                profile: end.clone(),
+            }
+        };
+        Some(BTreeSet::from([FaceName {
+            feature: id,
+            origin,
+        }]))
+    });
+    Ok((made.body, names))
 }
 
 /// The axis in sketch coordinates: a point on it and its direction.
@@ -2435,6 +2544,11 @@ pub fn rebuild_to_with(
                 Feature::Extrude { operation, .. } => {
                     let (tool, names) =
                         extrude_tool(document, kernel, entry.id, &entry.feature, &frame)?;
+                    (tool, names, *operation)
+                }
+                Feature::Loft { operation, .. } => {
+                    let (tool, names) =
+                        loft_tool(document, kernel, entry.id, &entry.feature, part.as_ref())?;
                     (tool, names, *operation)
                 }
                 Feature::Revolve { operation, .. } => {
@@ -3723,5 +3837,63 @@ mod tests {
             // Both bodies are left as they were.
             assert_eq!(r.others.len(), 1);
         }
+    }
+
+    /// A square of side `a` at Z0 and one of side `b` on a plane `h` above,
+    /// both centred on the axis, lofted.
+    fn lofted(a: f64, b: f64, h: f64) -> (Document, FeatureId, SketchId) {
+        let mut d = Document::new("Loft");
+        let low = d.add_sketch("Low", Plane::Xy).unwrap();
+        d.edit_sketch(low, |s| Ok(rectangle(s, -a / 2.0, -a / 2.0, a, a)))
+            .unwrap();
+        let plane = d
+            .add_reference(Reference::WorkPlane {
+                name: "Up".into(),
+                base: OriginPlane::Xy,
+                offset: h,
+            })
+            .unwrap();
+        let high = d.add_sketch("High", Plane::Work(plane)).unwrap();
+        d.edit_sketch(high, |s| Ok(rectangle(s, -b / 2.0, -b / 2.0, b, b)))
+            .unwrap();
+        let profiles = [low, high]
+            .iter()
+            .flat_map(|s| default_profiles(&d.sketch(*s).unwrap().sketch))
+            .collect();
+        let id = d
+            .add_feature(Feature::Loft {
+                name: "Loft1".into(),
+                sketches: vec![low, high],
+                profiles,
+                operation: Operation::Join,
+            })
+            .unwrap();
+        (d, id, high)
+    }
+
+    #[test]
+    fn a_loft_between_two_squares_is_a_frustum_with_every_face_named() {
+        let (mut d, id, high) = lofted(20.0, 10.0, 12.0);
+        let r = rebuild(&d, &OpenCascade);
+        assert_eq!(
+            r.status.get(&id),
+            Some(&FeatureStatus::Ok),
+            "{:?}",
+            r.status
+        );
+        // h/3 (A1 + A2 + sqrt(A1 A2))
+        let v = r.properties.unwrap().volume;
+        assert!(
+            (v - 12.0 / 3.0 * (400.0 + 100.0 + 200.0)).abs() < 1e-6,
+            "{v}"
+        );
+        assert_eq!(r.faces.len(), 6);
+        assert!(
+            r.faces.iter().all(|names| !names.is_empty()),
+            "{:?}",
+            r.faces
+        );
+        // Neither sketch may be deleted from under it.
+        assert!(d.remove_sketch(high).is_err());
     }
 }

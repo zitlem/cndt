@@ -82,6 +82,17 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_loft(
+        curves: *const RawCurve,
+        curve_count: usize,
+        section_sizes: *const u32,
+        section_count: usize,
+        normals: *const f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_revolve_profile(
         curves: *const RawCurve,
         curve_count: usize,
@@ -471,6 +482,54 @@ pub fn extrude(loops: &[Vec<Curve>], normal: [f64; 3], distance: f64) -> Result<
             sizes.len(),
             normal.as_ptr(),
             distance,
+            &mut shape,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(shape, history) }
+}
+
+/// Lofts a solid through planar sections, one closed loop each with its
+/// plane's normal, in order.
+///
+/// History sources: curve `i` of the first section for the face it starts,
+/// `n` for the first cap and `n + 1` for the last.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] with a reason when no valid solid results.
+pub fn loft(sections: &[(Vec<Curve>, [f64; 3])]) -> Result<Made, OcctError> {
+    let curves: Vec<RawCurve> = sections
+        .iter()
+        .flat_map(|(l, _)| l)
+        .map(|c| c.raw())
+        .collect();
+    let sizes: Vec<u32> = sections
+        .iter()
+        .map(|(l, _)| u32::try_from(l.len()).unwrap_or(u32::MAX))
+        .collect();
+    let normals: Vec<f64> = sections.iter().flat_map(|(_, n)| *n).collect();
+    let mut shape: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `curves` and `sizes` are live arrays of the stated lengths and
+    // `normals` holds three numbers per section, with layouts matching the C
+    // declarations. The out-pointers are valid locals. `err` is writable for
+    // `err.len()` bytes. The shim catches every C++ exception.
+    let code = unsafe {
+        cndt_occt_loft(
+            curves.as_ptr(),
+            curves.len(),
+            sizes.as_ptr(),
+            sizes.len(),
+            normals.as_ptr(),
             &mut shape,
             &mut history,
             err.as_mut_ptr().cast::<c_char>(),

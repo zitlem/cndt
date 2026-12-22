@@ -125,6 +125,79 @@ impl Command for AddExtrude {
     }
 }
 
+/// Adds a loft through sketches at the end of the timeline (decision 0046).
+#[derive(Debug, Clone)]
+pub struct AddLoft {
+    sketches: Vec<SketchId>,
+    operation: Operation,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddLoft {
+    /// Lofts the one outline of each sketch, in order.
+    #[must_use]
+    pub const fn new(sketches: Vec<SketchId>, operation: Operation, name: Option<String>) -> Self {
+        Self {
+            sketches,
+            operation,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddLoft {
+    fn name(&self) -> &'static str {
+        "feature.loft"
+    }
+
+    fn label(&self) -> String {
+        String::from("Loft")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let mut profiles = Vec::new();
+        for sketch in &self.sketches {
+            let record = document
+                .sketch(*sketch)
+                .ok_or(ModelError::UnknownSketch(*sketch))?;
+            let found = default_profiles(&record.sketch);
+            let [one] = found.as_slice() else {
+                return Err(ModelError::InvalidFeature(format!(
+                    "{} must have exactly one closed outline to loft through",
+                    record.name
+                ))
+                .into());
+            };
+            profiles.push(one.clone());
+        }
+        let name = match &self.name {
+            Some(name) => name.clone(),
+            None => document.next_feature_name("Loft"),
+        };
+        self.created = Some(document.add_feature(Feature::Loft {
+            name,
+            sketches: self.sketches.clone(),
+            profiles,
+            operation: self.operation,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
 /// Adds a combine of bodies at the end of the timeline (decision 0036).
 #[derive(Debug, Clone)]
 pub struct AddCombine {

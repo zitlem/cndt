@@ -250,3 +250,10 @@ A tool's kind may be `{"type": "thread_mill", "pitch": mm}` (decision 0045).
 
 - **Why a version bump:** a version 36 build refuses the unknown kind as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 38
+
+A feature may be `{"type": "loft", "name": ..., "sketches": [id], "profiles": [...], "operation": ...}` (decision 0046).
+
+- **Why a version bump:** a version 37 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
