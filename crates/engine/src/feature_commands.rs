@@ -3,9 +3,9 @@
 
 use cndt_model::sketch::{EntityId, Geometry, ProfileKey};
 use cndt_model::{
-    BodyChoice, Document, EdgeTarget, Feature, FeatureEntry, FeatureId, HoleSpec, ImportData,
-    ImportFormat, MirrorPlane, ModelError, Operation, ReferenceId, RevolveAxis, SketchId,
-    default_profiles,
+    BodyChoice, CombineOperation, Document, EdgeTarget, Feature, FeatureEntry, FeatureId, HoleSpec,
+    ImportData, ImportFormat, MirrorPlane, ModelError, Operation, ReferenceId, RevolveAxis,
+    SketchId, default_profiles,
 };
 
 use crate::{Command, CommandError};
@@ -115,6 +115,80 @@ impl Command for AddExtrude {
             body: self.body,
         };
         self.created = Some(document.add_feature(feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Adds a combine of bodies at the end of the timeline (decision 0036).
+#[derive(Debug, Clone)]
+pub struct AddCombine {
+    target: FeatureId,
+    tools: Vec<FeatureId>,
+    operation: CombineOperation,
+    keep_tools: bool,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddCombine {
+    /// Puts the `tools` bodies to the `target` body.
+    #[must_use]
+    pub const fn new(
+        target: FeatureId,
+        tools: Vec<FeatureId>,
+        operation: CombineOperation,
+        keep_tools: bool,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            target,
+            tools,
+            operation,
+            keep_tools,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddCombine {
+    fn name(&self) -> &'static str {
+        "feature.combine"
+    }
+
+    fn label(&self) -> String {
+        String::from("Combine")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        for body in std::iter::once(&self.target).chain(&self.tools) {
+            if document.feature(*body).is_none() {
+                return Err(ModelError::UnknownFeature(*body).into());
+            }
+        }
+        let name = match &self.name {
+            Some(name) => name.clone(),
+            None => document.next_feature_name("Combine"),
+        };
+        self.created = Some(document.add_feature(Feature::Combine {
+            name,
+            target: self.target,
+            tools: self.tools.clone(),
+            operation: self.operation,
+            keep_tools: self.keep_tools,
+        })?);
         Ok(())
     }
 

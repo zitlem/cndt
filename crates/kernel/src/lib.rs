@@ -404,6 +404,8 @@ pub enum BooleanOp {
     Fuse,
     /// The first minus the second.
     Cut,
+    /// What the two share.
+    Common,
 }
 
 /// A file format solids are exchanged in.
@@ -743,6 +745,7 @@ impl Kernel for OpenCascade {
         let op = match op {
             BooleanOp::Fuse => cndt_occt_sys::BooleanOp::Fuse,
             BooleanOp::Cut => cndt_occt_sys::BooleanOp::Cut,
+            BooleanOp::Common => cndt_occt_sys::BooleanOp::Common,
         };
         cndt_occt_sys::boolean(&a.0, &b.0, op)
             .map(made)

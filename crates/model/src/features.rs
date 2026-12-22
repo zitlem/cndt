@@ -59,6 +59,18 @@ pub enum RevolveAxis {
     },
 }
 
+/// How a combine puts bodies together (decision 0036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CombineOperation {
+    /// Everything either has.
+    Join,
+    /// The target without the tools.
+    Cut,
+    /// What the target and each tool share.
+    Intersect,
+}
+
 /// Which body an extrude adds to or cuts (decision 0036). A body is named
 /// by the feature that made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +125,20 @@ pub enum Feature {
         /// Which body; without it, the part's first.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<BodyChoice>,
+    },
+    /// Joins, cuts or intersects bodies (decision 0036).
+    Combine {
+        /// Shown in the timeline, such as `Combine1`.
+        name: String,
+        /// The body changed, by the feature that made it.
+        target: FeatureId,
+        /// The bodies put to it.
+        tools: Vec<FeatureId>,
+        /// What to do.
+        operation: CombineOperation,
+        /// Whether the tool bodies stay; otherwise they are used up.
+        #[serde(default)]
+        keep_tools: bool,
     },
     /// Drills holes at sketch points, into the part along the sketch's
     /// normal: simple, counterbored, and tapped (decision 0010).
@@ -443,6 +469,7 @@ impl Feature {
         match self {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
+            | Self::Combine { name, .. }
             | Self::Hole { name, .. }
             | Self::Chamfer { name, .. }
             | Self::Pattern { name, .. }
@@ -492,6 +519,7 @@ impl Feature {
             | Self::CircularPattern { .. }
             | Self::Mirror { .. }
             | Self::Shell { .. }
+            | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
         }
@@ -546,6 +574,16 @@ impl Feature {
                 }
                 if profiles.is_empty() {
                     return Err(String::from("pick at least one profile to extrude"));
+                }
+                Ok(())
+            }
+            Self::Combine { target, tools, .. } => {
+                if tools.is_empty() {
+                    return Err(String::from("pick at least one tool body"));
+                }
+                let distinct: BTreeSet<&FeatureId> = tools.iter().collect();
+                if distinct.len() != tools.len() || tools.contains(target) {
+                    return Err(String::from("name each tool body once, and not the target"));
                 }
                 Ok(())
             }
@@ -1473,6 +1511,53 @@ fn combine(
     Ok((made.body, names))
 }
 
+/// Does a combine on the list of bodies: the target is replaced by the
+/// result, and the tools are taken out unless kept. A kept tool shares face
+/// names with the result; names are looked up within one body.
+fn combine_bodies(
+    kernel: &dyn Kernel,
+    bodies: &mut Vec<(FeatureId, Body, Names)>,
+    target: FeatureId,
+    tools: &[FeatureId],
+    operation: CombineOperation,
+    keep_tools: bool,
+) -> Result<(), String> {
+    let find = |id: FeatureId| {
+        bodies
+            .iter()
+            .find(|b| b.0 == id)
+            .ok_or_else(|| format!("the body it names ({id}) does not exist at this point"))
+    };
+    let start = find(target)?;
+    let mut result = (start.1.clone(), start.2.clone());
+    let op = match operation {
+        CombineOperation::Join => BooleanOp::Fuse,
+        CombineOperation::Cut => BooleanOp::Cut,
+        CombineOperation::Intersect => BooleanOp::Common,
+    };
+    for id in tools {
+        let tool = find(*id)?;
+        result = combine(kernel, &result.0, &result.1, &tool.1, &tool.2, op)?;
+    }
+    let solids = kernel
+        .properties(&result.0)
+        .map_err(|e| e.to_string())?
+        .solids;
+    if solids != 1 {
+        return Err(format!(
+            "the result falls apart into {solids} separate solids"
+        ));
+    }
+    for body in bodies.iter_mut().filter(|b| b.0 == target) {
+        body.1 = result.0.clone();
+        body.2.clone_from(&result.1);
+    }
+    if !keep_tools {
+        bodies.retain(|b| !tools.contains(&b.0));
+    }
+    Ok(())
+}
+
 /// How far a through hole must reach: past any point of the part.
 fn reach(kernel: &dyn Kernel, part: &Body) -> f64 {
     kernel.properties(part).map_or(10_000.0, |p| {
@@ -2274,6 +2359,29 @@ pub fn rebuild_to_with(
                         circular_pattern_tool(document, kernel, entry.id, &entry.feature, &tools)?;
                     return apply_tool(kernel, part.as_ref(), &tool, &names, operation).map(Some);
                 }
+                if let Feature::Combine {
+                    target,
+                    tools: with,
+                    operation,
+                    keep_tools,
+                    ..
+                } = &entry.feature
+                {
+                    let mut bodies: Vec<(FeatureId, Body, Names)> = Vec::new();
+                    if let (Some(id), Some((body, names))) = (first, part.as_ref()) {
+                        bodies.push((id, body.clone(), names.clone()));
+                    }
+                    bodies.extend(others.iter().cloned());
+                    combine_bodies(kernel, &mut bodies, *target, with, *operation, *keep_tools)?;
+                    let next = bodies.remove(0);
+                    if first != Some(next.0) {
+                        // What patterns repeat is no longer on the first body.
+                        elsewhere.extend(tools.keys().copied());
+                        first = Some(next.0);
+                    }
+                    others = bodies;
+                    return Ok(Some((next.1, next.2)));
+                }
                 if let Feature::Shell { .. } = &entry.feature {
                     let (body, names) = part.as_ref().ok_or_else(|| {
                         String::from("there is no body to hollow yet; add an extrude first")
@@ -2348,6 +2456,7 @@ pub fn rebuild_to_with(
                 | Feature::CircularPattern { .. }
                 | Feature::Mirror { .. }
                 | Feature::Shell { .. }
+                | Feature::Combine { .. }
                 | Feature::Import { .. }
                 | Feature::Reference { .. } => {
                     return Err(String::from("this feature has no sketch"));
@@ -3544,5 +3653,75 @@ mod tests {
             r.status.get(&notch),
             Some(FeatureStatus::Failed { .. })
         ));
+    }
+
+    /// The block and a second body, a cube of side `size` at `x`.
+    fn two_bodies(x: f64) -> (Document, FeatureId) {
+        let (mut d, _, _) = block();
+        let side = d.add_sketch("Side", Plane::Xy).unwrap();
+        d.edit_sketch(side, |s| Ok(rectangle(s, x, 0.0, 10.0, 10.0)))
+            .unwrap();
+        let profiles = default_profiles(&d.sketch(side).unwrap().sketch);
+        let mut second = extrude("Second", side, profiles, 20.0, Operation::Join);
+        let Feature::Extrude { body, .. } = &mut second else {
+            unreachable!()
+        };
+        *body = Some(BodyChoice::New);
+        let id = d.add_feature(second).unwrap();
+        (d, id)
+    }
+
+    fn combined(x: f64, operation: CombineOperation, keep_tools: bool) -> (Rebuilt, FeatureId) {
+        let (mut d, second) = two_bodies(x);
+        let id = d
+            .add_feature(Feature::Combine {
+                name: "Combine1".into(),
+                target: FeatureId(0),
+                tools: vec![second],
+                operation,
+                keep_tools,
+            })
+            .unwrap();
+        (rebuild(&d, &OpenCascade), id)
+    }
+
+    #[test]
+    fn combine_joins_cuts_and_intersects() {
+        // The cube overlaps the 96 x 56 x 20 block by half.
+        let block = 96.0 * 56.0 * 20.0;
+        for (operation, volume) in [
+            (CombineOperation::Join, block + 1000.0),
+            (CombineOperation::Cut, block - 1000.0),
+            (CombineOperation::Intersect, 1000.0),
+        ] {
+            let (r, id) = combined(91.0, operation, false);
+            assert_eq!(
+                r.status.get(&id),
+                Some(&FeatureStatus::Ok),
+                "{:?}",
+                r.status
+            );
+            let v = r.properties.unwrap().volume;
+            assert!((v - volume).abs() < 1e-6, "{operation:?}: {v}");
+            assert!(r.others.is_empty());
+        }
+        let (r, _) = combined(91.0, CombineOperation::Cut, true);
+        assert_eq!(r.others.len(), 1);
+    }
+
+    #[test]
+    fn a_combine_that_cannot_give_one_solid_says_why() {
+        for (operation, word) in [
+            (CombineOperation::Join, "separate solids"),
+            (CombineOperation::Intersect, "overlap"),
+        ] {
+            let (r, id) = combined(200.0, operation, false);
+            let Some(FeatureStatus::Failed { reason }) = r.status.get(&id) else {
+                panic!("{:?}", r.status)
+            };
+            assert!(reason.contains(word), "{reason}");
+            // Both bodies are left as they were.
+            assert_eq!(r.others.len(), 1);
+        }
     }
 }
