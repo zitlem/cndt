@@ -68,6 +68,7 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0041](0041-turning-mill-turn-and-backplot.md) | Mill, turn and mill-turn together, with backplot and conversion | Accepted |
 | [0042](0042-backplot-outside-programs.md) | Backplot of outside G-code programs | Accepted |
 | [0043](0043-mazatrol-format-source.md) | Where knowledge of the Mazatrol format may come from | Accepted |
+| [0049](0049-trochoidal-slotting.md) | Trochoidal slotting | Accepted |
 | [0048](0048-rest-machining.md) | Rest machining | Accepted |
 | [0047](0047-sweep.md) | Sweep along a sketch path | Accepted |
 | [0046](0046-loft.md) | Loft through sketch outlines | Accepted |

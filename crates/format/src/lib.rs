@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = 41;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -531,6 +531,28 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain B angles or setups turned about Y",
+            manifest.schema_version
+        )));
+    }
+    // Version 40 knew nothing of trochoidal slotting.
+    if manifest.schema_version < 41
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Pocket {
+                        trochoidal: true,
+                        ..
+                    } | cndt_model::cam::OperationDef::Pocket { step: Some(_), .. }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain trochoidal slotting",
             manifest.schema_version
         )));
     }
@@ -1703,6 +1725,8 @@ mod tests {
                     tool: None,
                     finish: None,
                     rest: true,
+                    trochoidal: false,
+                    step: None,
                 },
             })
             .unwrap();
@@ -1712,6 +1736,42 @@ mod tests {
         let v39 = raw_zip(&[(MANIFEST, &manifest(39)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v39)).unwrap_err();
         assert!(error.to_string().contains("rest machining"), "{error}");
+    }
+
+    #[test]
+    fn trochoidal_slotting_needs_version_41() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Trochoidal");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Pocket {
+                    floor: String::from("f1/end/e0"),
+                    tool: None,
+                    finish: None,
+                    rest: false,
+                    trochoidal: true,
+                    step: None,
+                },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v40 = raw_zip(&[(MANIFEST, &manifest(40)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v40)).unwrap_err();
+        assert!(error.to_string().contains("trochoidal"), "{error}");
     }
 
     #[test]
@@ -1737,6 +1797,8 @@ mod tests {
                     tool: None,
                     finish: Some(0.2),
                     rest: false,
+                    trochoidal: false,
+                    step: None,
                 },
             })
             .unwrap();

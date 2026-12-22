@@ -1189,6 +1189,18 @@ impl Registry {
                         description: "For pocket: cut only what the earlier pocket on this floor could not reach, with a smaller end mill.",
                     },
                     ArgSpec {
+                        name: "trochoidal",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For pocket: clear a slot wider than the cutter by circles advancing along it.",
+                    },
+                    ArgSpec {
+                        name: "step",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For trochoidal: mm each circle advances; by default a tenth of the cutter.",
+                    },
+                    ArgSpec {
                         name: "tool",
                         kind: ArgKind::Id,
                         required: false,
@@ -1228,6 +1240,9 @@ impl Registry {
                             },
                             finish: optional_number(args, "finish")?,
                             rest: args.contains_key("rest") && boolean(args, "rest")?,
+                            trochoidal: args.contains_key("trochoidal")
+                                && boolean(args, "trochoidal")?,
+                            step: optional_number(args, "step")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
                             face: text(args, "face")?,

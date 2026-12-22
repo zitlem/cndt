@@ -175,3 +175,42 @@ fn a_cutting_move_posted_as_a_rapid_is_a_problem() {
         "{problems}"
     );
 }
+
+#[test]
+fn a_wide_slot_is_cleared_by_advancing_circles() {
+    let mut s = block(9.0, None);
+    // Replace the plain pocket with a trochoidal one.
+    s.exec("cam.remove_operation", json!({"setup": 0, "operation": 1}));
+    let state = s.call(json!({"method": "state"}))["result"].clone();
+    let floor = state["body"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|names| names.as_array().unwrap().iter())
+        .filter_map(Value::as_str)
+        .find(|name| name.starts_with("f1/end/"))
+        .unwrap()
+        .to_owned();
+    s.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "pocket", "floor": floor, "trochoidal": true}),
+    );
+    let reply = s.call(
+        json!({"method": "post", "post": "mazak-smoothg", "machine": "mazak-hcn-5000", "setup": 0}),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    check_golden("trochoidal-slot-mazak-smoothg", gcode);
+    // The largest end mill that leaves room in 9 mm is the 6 mm, tool 12:
+    // circles of 1.5 mm radius, 0.6 mm apart over 30 mm, after the helix.
+    assert!(gcode.contains("TROCHOIDAL SLOT 9 MM"), "{gcode}");
+    let arcs = gcode.lines().filter(|l| l.contains("G3 ")).count();
+    assert!(arcs >= 102, "{arcs}\n{gcode}");
+    let verify = s.call(json!({"method": "verify", "post": "mazak-smoothg", "setups": [0]}));
+    assert_eq!(verify["ok"], true, "{verify}");
+    let problems = verify["result"]["problems"].to_string();
+    assert!(
+        !problems.contains("rapid") && !problems.contains("gouge"),
+        "{problems}"
+    );
+}
