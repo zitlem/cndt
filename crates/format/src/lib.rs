@@ -68,7 +68,8 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 32: spline end tangent constraints (decision 0034).
 /// - 33: extrudes that start or name a body (decision 0036).
 /// - 34: combine features (decision 0036).
-pub const SCHEMA_VERSION: u32 = 34;
+/// - 35: the body a setup machines (decision 0036).
+pub const SCHEMA_VERSION: u32 = 35;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";

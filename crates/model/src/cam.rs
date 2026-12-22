@@ -377,6 +377,10 @@ pub struct SetupDef {
     /// model Y to bring its face to the spindle (decision 0032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// The body it machines, by the feature that made it (decision 0036).
+    /// Without it, the only body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<crate::FeatureId>,
     /// The vise holding the part, so the simulation can check that no tool
     /// touches its jaws (decision 0020). `None`: no fixture is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,6 +555,13 @@ pub enum CamEdit {
     },
     /// Removes a tool.
     RemoveTool(u32),
+    /// Chooses the body a setup machines, or `None` for the only one.
+    SetBody {
+        /// The setup.
+        setup: u32,
+        /// The feature that made the body.
+        body: Option<crate::FeatureId>,
+    },
     /// Sets or removes a setup's vise.
     SetVise {
         /// The setup.
@@ -617,10 +628,19 @@ impl Cam {
                         index,
                         angle,
                         vise: None,
+                        body: None,
                         operations: Vec::new(),
                     },
                 });
                 return Ok(Some(id));
+            }
+            CamEdit::SetBody { setup, body } => {
+                self.setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?
+                    .setup
+                    .body = body;
             }
             CamEdit::RemoveSetup(id) => {
                 let before = self.setups.len();

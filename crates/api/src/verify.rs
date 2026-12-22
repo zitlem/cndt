@@ -154,6 +154,14 @@ impl Api {
         }
         let mut problems = Vec::new();
         let mut review = Vec::new();
+        let ignored = self.rebuilt.others.len();
+        if ignored > 0 {
+            review.push(format!(
+                "The part has {} bodies. Only the one each setup chose is planned and simulated; \
+                 collisions with the other {ignored} are not checked.",
+                ignored + 1
+            ));
+        }
         let mut sections = String::new();
         let mut minutes = 0.0;
 
