@@ -164,7 +164,8 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
 - [x] **L5 Siemens post** (Phase 4), unverified.
 - [x] **L7 Loft** (decision 0046).
-- [ ] **L6 Sweep**, **L8 direct edit** (Phase 4).
+- [x] **L6 Sweep** (decision 0047).
+- [ ] **L8 direct edit** (Phase 4).
 - [!] **L9 Turning and mill-turn** (decision 0041, developed together with milling): lathe setups, core operations,
       posts, simulation.
 - [~] **M1 Backplot outside G-code** (decision 0042). First slice, Mazak milling: PR #118. Then a shared macro

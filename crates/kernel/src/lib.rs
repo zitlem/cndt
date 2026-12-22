@@ -108,6 +108,20 @@ pub trait Kernel: fmt::Debug + Send + Sync {
         distance: f64,
     ) -> Result<Made, KernelError>;
 
+    /// Sweeps a planar region (loops as for [`Kernel::extrude`]) along a
+    /// path of curves in running order.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] when no valid solid results.
+    fn sweep(
+        &self,
+        loops: &[Vec<Curve>],
+        normal: [f64; 3],
+        path: &[Curve],
+        path_normal: [f64; 3],
+    ) -> Result<Made, KernelError>;
+
     /// Lofts a solid through planar sections, one closed loop each with its
     /// plane's normal, in order. The history numbers the first section's
     /// curves, then the first and last caps.
@@ -562,6 +576,19 @@ impl Kernel for OpenCascade {
         distance: f64,
     ) -> Result<Made, KernelError> {
         cndt_occt_sys::extrude(&occt_loops(loops), normal, distance)
+            .map(made)
+            .map_err(modelling)
+    }
+
+    fn sweep(
+        &self,
+        loops: &[Vec<Curve>],
+        normal: [f64; 3],
+        path: &[Curve],
+        path_normal: [f64; 3],
+    ) -> Result<Made, KernelError> {
+        let along: Vec<_> = occt_loops(&[path.to_vec()]).into_iter().flatten().collect();
+        cndt_occt_sys::sweep(&occt_loops(loops), normal, &along, path_normal)
             .map(made)
             .map_err(modelling)
     }

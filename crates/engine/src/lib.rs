@@ -25,8 +25,9 @@ use cndt_model::{Document, ModelError};
 pub use commands::{RemoveParameter, RenameDocument, SetParameter};
 pub use feature_commands::{
     AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddLoft, AddReference, AddRevolve,
-    AddShell, BlendKind, DeleteFeature, EditBlend, EditCam, EditExtrude, EditHole, EditRevolve,
-    EditShell, Grid, MoveFeature, SetCircularPattern, SetMirror, SetPattern, SuppressFeature,
+    AddShell, AddSweep, BlendKind, DeleteFeature, EditBlend, EditCam, EditExtrude, EditHole,
+    EditRevolve, EditShell, Grid, MoveFeature, SetCircularPattern, SetMirror, SetPattern,
+    SuppressFeature,
 };
 pub use registry::{ArgKind, ArgSpec, CommandSpec, Registry};
 pub use session::Session;

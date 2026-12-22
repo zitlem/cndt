@@ -72,7 +72,8 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 36: fixtures in a setup (decision 0038).
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
-pub const SCHEMA_VERSION: u32 = 38;
+/// - 39: sweep features (decision 0047).
+pub const SCHEMA_VERSION: u32 = 39;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";

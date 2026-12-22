@@ -257,3 +257,10 @@ A feature may be `{"type": "loft", "name": ..., "sketches": [id], "profiles": [.
 
 - **Why a version bump:** a version 37 build refuses the unknown feature as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 39
+
+A feature may be `{"type": "sweep", "name": ..., "sketch": id, "profiles": [...], "path": id, "operation": ...}` (decision 0047).
+
+- **Why a version bump:** a version 38 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

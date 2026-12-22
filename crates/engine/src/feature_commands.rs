@@ -125,6 +125,84 @@ impl Command for AddExtrude {
     }
 }
 
+/// Adds a sweep at the end of the timeline (decision 0047).
+#[derive(Debug, Clone)]
+pub struct AddSweep {
+    sketch: SketchId,
+    path: SketchId,
+    operation: Operation,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddSweep {
+    /// Sweeps the one outline of `sketch` along the path drawn in `path`.
+    #[must_use]
+    pub const fn new(
+        sketch: SketchId,
+        path: SketchId,
+        operation: Operation,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            sketch,
+            path,
+            operation,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddSweep {
+    fn name(&self) -> &'static str {
+        "feature.sweep"
+    }
+
+    fn label(&self) -> String {
+        String::from("Sweep")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let record = document
+            .sketch(self.sketch)
+            .ok_or(ModelError::UnknownSketch(self.sketch))?;
+        let found = default_profiles(&record.sketch);
+        let [one] = found.as_slice() else {
+            return Err(ModelError::InvalidFeature(format!(
+                "{} must have exactly one closed outline to sweep",
+                record.name
+            ))
+            .into());
+        };
+        let profiles = vec![one.clone()];
+        let name = match &self.name {
+            Some(name) => name.clone(),
+            None => document.next_feature_name("Sweep"),
+        };
+        self.created = Some(document.add_feature(Feature::Sweep {
+            name,
+            sketch: self.sketch,
+            profiles,
+            path: self.path,
+            operation: self.operation,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
 /// Adds a loft through sketches at the end of the timeline (decision 0046).
 #[derive(Debug, Clone)]
 pub struct AddLoft {
