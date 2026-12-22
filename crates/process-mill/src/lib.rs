@@ -12,6 +12,7 @@
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
 mod adaptive;
+mod surface;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -2549,6 +2550,237 @@ fn pocket(
     })
 }
 
+/// Default spacing of surfacing passes, as a fraction of the cutter, and the
+/// widest allowed.
+const SURFACE_STEPOVER: f64 = 0.1;
+const SURFACE_STEPOVER_MOST: f64 = 0.25;
+/// The most a surfacing level takes, as a fraction of the cutter.
+const SURFACE_DEPTH_PER_PASS: f64 = 0.25;
+/// The spacing of the part's sampled heights, in millimetres, and the most
+/// samples.
+const SURFACE_SAMPLE: f64 = 0.1;
+const SURFACE_SAMPLES_MOST: usize = 1_500_000;
+
+/// Parallel passes along X with a ball end mill over the part's box, level
+/// by level, so that no pass takes more than a level from the stock above
+/// the part (decision 0052).
+fn surface_op(
+    rebuilt: &Rebuilt,
+    kernel: &dyn cndt_kernel::Kernel,
+    setup: &Setup,
+    library: &ToolLibrary,
+    tool: Option<u32>,
+    stepover: Option<f64>,
+    raw_top: Option<f64>,
+) -> Result<Operation, CamError> {
+    let bad = |reason: String| CamError::Contour(reason);
+    let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
+    let ball = |t: &Tool| t.kind == ToolKind::BallMill;
+    let (number, cutter) = match tool {
+        Some(n) => library
+            .tools
+            .get(&n)
+            .filter(|t| ball(t))
+            .map(|t| (n, t))
+            .ok_or_else(|| bad(format!("tool {n} is not a ball end mill")))?,
+        None => library
+            .tools
+            .iter()
+            .filter(|(_, t)| ball(t))
+            .max_by(|a, b| a.1.diameter.total_cmp(&b.1.diameter).then(b.0.cmp(a.0)))
+            .map(|(n, t)| (*n, t))
+            .ok_or_else(|| CamError::NoTool(String::from("ball end mill: add one to the tools")))?,
+    };
+    let r = cutter.diameter / 2.0;
+    let stepover = stepover.unwrap_or(cutter.diameter * SURFACE_STEPOVER);
+    let most = cutter.diameter * SURFACE_STEPOVER_MOST;
+    if !(stepover.is_finite() && stepover >= 0.05 && stepover <= most) {
+        return Err(bad(format!(
+            "the stepover must be from 0.05 to {} mm, not {stepover}",
+            round3(most)
+        )));
+    }
+    // The part's box as the program sees it.
+    let bounds = kernel
+        .properties(body)
+        .map_err(|e| bad(e.to_string()))?
+        .bounds;
+    let (lo, hi) = (bounds.min, bounds.max);
+    let corners = [
+        setup.program_point(Point3::new(lo.x, lo.y, lo.z)),
+        setup.program_point(Point3::new(hi.x, hi.y, hi.z)),
+        setup.program_point(Point3::new(lo.x, hi.y, lo.z)),
+        setup.program_point(Point3::new(hi.x, lo.y, hi.z)),
+    ];
+    let span = |f: fn(&Point3) -> f64| {
+        corners
+            .iter()
+            .map(f)
+            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    let ((x0, x1), (y0, y1)) = (span(|p| p.x), span(|p| p.y));
+    let count = |width: f64| (width / SURFACE_SAMPLE.min(r / 20.0)).ceil() as usize + 1;
+    let (nx, ny) = (count(x1 - x0), count(y1 - y0));
+    if nx < 2 || ny < 2 || nx.saturating_mul(ny) > SURFACE_SAMPLES_MOST {
+        return Err(bad(String::from(
+            "the part is too large or too thin to surface with this cutter",
+        )));
+    }
+    let step = [(x1 - x0) / (nx - 1) as f64, (y1 - y0) / (ny - 1) as f64];
+    let at_x = |i: usize| x0 + step[0] * i as f64;
+    let at_y = |j: usize| y0 + step[1] * j as f64;
+    // Sample just inside the box, where its walls still count.
+    let inward = |v: f64, lo: f64, hi: f64| v.clamp(lo + 1e-4, hi - 1e-4);
+    let points: Vec<[f64; 2]> = (0..ny)
+        .flat_map(|j| (0..nx).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let p = setup.model_point(Point3::new(
+                inward(at_x(i), x0, x1),
+                inward(at_y(j), y0, y1),
+                0.0,
+            ));
+            [p.x, p.y]
+        })
+        .collect();
+    let hits = kernel
+        .heights(body, &points, setup.facing() > 0.0)
+        .map_err(|e| bad(e.to_string()))?;
+    let heights: Vec<Option<f64>> = hits
+        .iter()
+        .zip(&points)
+        .map(|(hit, [x, y])| hit.map(|z| setup.program_point(Point3::new(*x, *y, z)).z))
+        .collect();
+    let (floor, high) = heights
+        .iter()
+        .flatten()
+        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    if high < floor {
+        return Err(bad(String::from("the part cannot be seen from this side")));
+    }
+    let field = surface::Field {
+        nx,
+        ny,
+        step,
+        z: heights.iter().map(|h| h.unwrap_or(floor)).collect(),
+    };
+    let footprint = field.footprint(r);
+    let stride = ((stepover / step[1]).floor() as usize).max(1);
+    let mut rows: Vec<usize> = (0..ny).step_by(stride).collect();
+    if rows.last() != Some(&(ny - 1)) {
+        rows.push(ny - 1);
+    }
+    // Rounded up, never down into the part.
+    let up = |v: f64| (v * 1000.0 - 1e-6).ceil() / 1000.0;
+    let drops: Vec<Vec<f64>> = rows
+        .iter()
+        .map(|&j| {
+            (0..nx)
+                .map(|i| up(field.drop(i, j, &footprint, high)))
+                .collect()
+        })
+        .collect();
+    let lowest = drops.iter().flatten().copied().fold(f64::MAX, f64::min);
+    let top = raw_top.unwrap_or(0.0).max(high).max(0.0);
+    let passes = ((top - lowest) / (cutter.diameter * SURFACE_DEPTH_PER_PASS))
+        .ceil()
+        .max(1.0) as usize;
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let ramp_feed = cutter.feed / 2.0;
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    let mut above = top;
+    let mut moves = 0_usize;
+    for k in 1..=passes {
+        let level = top - (top - lowest) * k as f64 / passes as f64;
+        for (n, (&j, drop)) in rows.iter().zip(&drops).enumerate() {
+            let y = round3(at_y(j));
+            // The stretches with something left after the level above.
+            let mut runs: Vec<Vec<[f64; 2]>> = Vec::new();
+            let mut open = false;
+            for (i, &d) in drop.iter().enumerate() {
+                if d < above - 1e-6 {
+                    let p = [at_x(i), d.max(up(level))];
+                    match runs.last_mut() {
+                        Some(run) if open => run.push(p),
+                        _ => runs.push(vec![p]),
+                    }
+                    open = true;
+                } else {
+                    open = false;
+                }
+            }
+            // Back and forth.
+            if n % 2 == 1 {
+                runs.reverse();
+                runs.iter_mut().for_each(|run| run.reverse());
+            }
+            for run in runs {
+                let forward = run
+                    .first()
+                    .zip(run.last())
+                    .is_none_or(|(a, b)| a[0] <= b[0]);
+                let kept = if forward {
+                    surface::simplify(&run)
+                } else {
+                    let mut ordered = run;
+                    ordered.reverse();
+                    let mut kept = surface::simplify(&ordered);
+                    kept.reverse();
+                    kept
+                };
+                let Some(&[x, z]) = kept.first() else {
+                    continue;
+                };
+                let at = |x: f64, z: f64| Point3::new(round3(x), y, z);
+                steps.push(Step::Move(Move::Rapid { to: at(x, safe) }));
+                steps.push(Step::Move(Move::Rapid {
+                    to: at(x, round3(top + 0.5)),
+                }));
+                steps.push(Step::Move(Move::Linear {
+                    to: at(x, up(z)),
+                    feed: ramp_feed,
+                }));
+                for &[x, z] in kept.iter().skip(1) {
+                    steps.push(Step::Move(Move::Linear {
+                        to: at(x, up(z)),
+                        feed: cutter.feed,
+                    }));
+                }
+                moves += kept.len();
+                if let Some(&[x, _]) = kept.last() {
+                    steps.push(Step::Move(Move::Rapid { to: at(x, safe) }));
+                }
+            }
+        }
+        above = level;
+        if moves > 200_000 {
+            return Err(bad(String::from(
+                "surfacing this would take over 200000 moves: use a larger stepover or cutter",
+            )));
+        }
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: format!("Surface {} mm stepover", round3(stepover)),
+        steps,
+    })
+}
+
 /// How far below a chamfer the 90° tool's tip goes, so it never rubs.
 const CHAMFER_TIP_CLEARANCE: f64 = 1.0;
 
@@ -3112,7 +3344,8 @@ pub fn detect(
     }
     let same = |a: &OperationDef, b: &OperationDef| match (a, b) {
         (OperationDef::Face { .. }, OperationDef::Face { .. })
-        | (OperationDef::Holes, OperationDef::Holes) => true,
+        | (OperationDef::Holes, OperationDef::Holes)
+        | (OperationDef::Surface { .. }, OperationDef::Surface { .. }) => true,
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,
@@ -3422,6 +3655,17 @@ fn plan_entry(
             } => {
                 program.operations.push(contour(
                     document, rebuilt, kernel, &setup, &library, face, tool, depth,
+                )?);
+            }
+            OperationDef::Surface { tool, stepover } => {
+                program.operations.push(surface_op(
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    tool,
+                    stepover,
+                    raw_top(document, &setup, faced),
                 )?);
             }
             OperationDef::Face { tool } => {
