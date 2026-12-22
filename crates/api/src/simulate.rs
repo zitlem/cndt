@@ -78,6 +78,23 @@ pub(crate) fn cam_error(error: cndt_process_mill::CamError) -> ApiError {
 /// The colour classes of the simulated stock mesh, as its "faces".
 pub const STOCK_CLASSES: u32 = 4;
 
+/// A fixture as the simulation checks it.
+fn solid(fixture: &cndt_model::cam::Fixture) -> cndt_sim::Solid {
+    let (x, y, top) = (fixture.x, fixture.y, fixture.top);
+    match fixture.shape {
+        cndt_model::cam::FixtureShape::Box { width, length } => cndt_sim::Solid::Box {
+            min: [x - width / 2.0, y - length / 2.0],
+            max: [x + width / 2.0, y + length / 2.0],
+            top,
+        },
+        cndt_model::cam::FixtureShape::Cylinder { diameter } => cndt_sim::Solid::Cylinder {
+            centre: [x, y],
+            radius: diameter / 2.0,
+            top,
+        },
+    }
+}
+
 impl Api {
     /// Simulates one setup and reports collisions, gouges, material left
     /// and cutting time. The setups in `after` (by default, those before it
@@ -406,7 +423,15 @@ impl Api {
                 (*number, whole)
             })
             .collect::<BTreeMap<_, _>>();
+        let solids = document
+            .cam()
+            .setups
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.setup.fixtures.iter().map(solid).collect())
+            .unwrap_or_default();
         let input = cndt_sim::Setup {
+            solids,
             grid,
             heights,
             floors,

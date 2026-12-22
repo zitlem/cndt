@@ -1743,6 +1743,8 @@ impl Command for EditCam {
             E::SetTool { .. } => "Set tool",
             E::RemoveTool(_) => "Delete tool",
             E::SetBody { .. } => "Choose setup body",
+            E::AddFixture { .. } => "Add fixture",
+            E::RemoveFixture { .. } => "Delete fixture",
             E::SetVise { vise: Some(_), .. } => "Set vise",
             E::SetVise { vise: None, .. } => "Remove vise",
         })

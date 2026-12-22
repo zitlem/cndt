@@ -58,7 +58,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 - [x] **D8 Post script hook in Rhai** (decision 0037, which approves the dependency). Done: block rewrite works;
       each limit and each forbidden access refuses with a message; golden files unchanged; `cargo xtask licenses`
       and `ci` exit 0.
-- [ ] **D9 Fixtures: boxes and cylinders in a setup** (decision 0038). Done: a test per shape where a tool entering
+- [x] **D9 Fixtures: boxes and cylinders in a setup** (decision 0038). Done: a test per shape where a tool entering
       it blocks posting, failing without the code; setup sheet lists them; setups without fixtures byte-identical.
 - [ ] **D10 Installers**: turn on Tauri bundling for the three systems with OpenCascade included, built by CI on a
       tag. Signing needs the owner's certificates. Done: each artifact starts on a machine without OpenCascade.

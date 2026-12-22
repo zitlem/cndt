@@ -144,6 +144,9 @@ pub enum Hit {
     Fixture,
     /// A cut went below the finished part.
     Gouge,
+    /// Some part of the tool entered one of the setup's solids, such as a
+    /// clamp, by its place in [`Setup::solids`] (decision 0038).
+    Solid(usize),
 }
 
 /// A grid of square cells in the setup's XY plane. Cell `(i, j)` has its
@@ -232,6 +235,59 @@ pub struct Setup {
     /// vise jaw: nothing of the tool may come down to it. Empty when there
     /// is no fixture; otherwise one per cell, `None` where there is none.
     pub fixture: Vec<Option<f64>>,
+    /// Clamps and plates, checked against their true outlines, on or off
+    /// the grid (decision 0038).
+    pub solids: Vec<Solid>,
+}
+
+/// A fixture seen from the spindle: its outline, solid from `top` down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Solid {
+    /// A rectangle along X and Y.
+    Box {
+        /// The smaller X and Y.
+        min: [f64; 2],
+        /// The larger X and Y.
+        max: [f64; 2],
+        /// Its top.
+        top: f64,
+    },
+    /// An upright cylinder.
+    Cylinder {
+        /// Where its axis is.
+        centre: [f64; 2],
+        /// Its radius.
+        radius: f64,
+        /// Its top.
+        top: f64,
+    },
+}
+
+impl Solid {
+    /// The top, and the point of the outline nearest to `(x, y)` with its
+    /// distance.
+    fn nearest(self, x: f64, y: f64) -> (f64, [f64; 2], f64) {
+        match self {
+            Self::Box { min, max, top } => {
+                let q = [x.clamp(min[0], max[0]), y.clamp(min[1], max[1])];
+                (top, q, (x - q[0]).hypot(y - q[1]))
+            }
+            Self::Cylinder {
+                centre,
+                radius,
+                top,
+            } => {
+                let (dx, dy) = (x - centre[0], y - centre[1]);
+                let d = dx.hypot(dy);
+                if d <= radius {
+                    (top, [x, y], 0.0)
+                } else {
+                    let k = radius / d;
+                    (top, [centre[0] + dx * k, centre[1] + dy * k], d - radius)
+                }
+            }
+        }
+    }
 }
 
 impl Setup {
@@ -244,6 +300,7 @@ impl Setup {
             floors: vec![bottom; grid.len()],
             part,
             fixture: Vec::new(),
+            solids: Vec::new(),
         }
     }
 }
@@ -489,6 +546,29 @@ struct At<'a> {
     step: usize,
 }
 
+/// How far from its axis any part of a tool reaches.
+fn reach(whole: Tool) -> f64 {
+    let cutter = whole.cutter.radius();
+    let shank = whole.shank_diameter.max(cutter * 2.0) / 2.0;
+    (whole.holder_diameter / 2.0).max(shank)
+}
+
+/// The underside of a tool with its tip at `p`, at a distance `d` from its
+/// axis, or `None` beyond it.
+fn underside(whole: Tool, p: Point3, d: f64) -> Option<f64> {
+    let cutter = whole.cutter.radius();
+    let shank = whole.shank_diameter.max(cutter * 2.0) / 2.0;
+    if d <= cutter {
+        Some(p.z + whole.cutter.lift(d))
+    } else if d <= shank {
+        Some(p.z + whole.flute_length)
+    } else if d <= reach(whole) {
+        Some(p.z + whole.stickout)
+    } else {
+        None
+    }
+}
+
 impl At<'_> {
     fn finding(&self, what: Hit, at: Point3, depth: f64) -> Finding {
         Finding {
@@ -676,11 +756,14 @@ impl Sim<'_> {
         // before the last have already lowered it.
         let mut before_move: BTreeMap<usize, f64> = BTreeMap::new();
         let mut fixture: Option<(Point3, f64)> = None;
+        // The deepest entry into each solid on this move.
+        let mut entered: BTreeMap<usize, (Point3, f64)> = BTreeMap::new();
         for p in points {
             // Before this point cuts: whatever stands above the flutes, or
             // under the holder, is hit by a part that cannot cut.
             self.check_assembly(whole, *p, &mut touched);
             self.check_fixture(whole, *p, &mut fixture);
+            self.check_solids(whole, *p, &mut entered);
             let range = |lo: f64, hi: f64, origin: f64, count: usize| {
                 let first = ((lo - origin) / grid.cell).floor().max(0.0) as usize;
                 let last = (((hi - origin) / grid.cell).ceil().max(0.0) as usize).min(count);
@@ -725,6 +808,19 @@ impl Sim<'_> {
                 None => self.collisions.push(finding),
             }
         }
+        // One finding per operation and solid: its deepest.
+        for (index, (point, depth)) in entered {
+            let finding = at.finding(Hit::Solid(index), point, depth);
+            match self
+                .collisions
+                .iter_mut()
+                .find(|c| c.what == finding.what && c.operation == finding.operation)
+            {
+                Some(known) if known.depth >= depth => {}
+                Some(known) => *known = finding,
+                None => self.collisions.push(finding),
+            }
+        }
         for (hit, touch) in [Hit::Shank, Hit::Holder].into_iter().zip(touched) {
             if let Some((point, depth)) = touch {
                 self.collisions.push(at.finding(hit, point, depth));
@@ -746,6 +842,22 @@ impl Sim<'_> {
         }
     }
 
+    /// Whether any part of the tool, with its tip at `p`, enters a solid;
+    /// keeps the deepest touch of each. The underside only rises away from
+    /// the axis, so the solid's nearest point decides.
+    fn check_solids(&self, whole: Tool, p: Point3, touch: &mut BTreeMap<usize, (Point3, f64)>) {
+        for (index, solid) in self.setup.solids.iter().enumerate() {
+            let (top, q, d) = solid.nearest(p.x, p.y);
+            let Some(bottom) = underside(whole, p, d) else {
+                continue;
+            };
+            let depth = top - bottom;
+            if depth > TOLERANCE && touch.get(&index).is_none_or(|(_, known)| depth > *known) {
+                touch.insert(index, (Point3::new(q[0], q[1], bottom), depth));
+            }
+        }
+    }
+
     /// Whether any part of the tool, with its tip at `p`, comes down onto
     /// the fixture; keeps the deepest touch. The tool's underside at a
     /// distance `d` from its axis: the cutter's profile within its radius,
@@ -756,20 +868,7 @@ impl Sim<'_> {
             return;
         }
         let grid = self.setup.grid;
-        let cutter = whole.cutter.radius();
-        let shank = whole.shank_diameter.max(cutter * 2.0) / 2.0;
-        let holder = (whole.holder_diameter / 2.0).max(shank);
-        let underside = |d: f64| {
-            if d <= cutter {
-                Some(p.z + whole.cutter.lift(d))
-            } else if d <= shank {
-                Some(p.z + whole.flute_length)
-            } else if d <= holder {
-                Some(p.z + whole.stickout)
-            } else {
-                None
-            }
-        };
+        let holder = reach(whole);
         let span = |lo: f64, hi: f64, origin: f64, count: usize| {
             let first = ((lo - origin) / grid.cell).floor().max(0.0) as usize;
             let last = (((hi - origin) / grid.cell).ceil().max(0.0) as usize).min(count);
@@ -782,7 +881,7 @@ impl Sim<'_> {
                 let Some(top) = self.setup.fixture[j * grid.nx + i] else {
                     continue;
                 };
-                let Some(bottom) = underside((cx - p.x).hypot(cy - p.y)) else {
+                let Some(bottom) = underside(whole, p, (cx - p.x).hypot(cy - p.y)) else {
                     continue;
                 };
                 let depth = top - bottom;
@@ -1313,6 +1412,56 @@ mod tests {
             "{}",
             report.rapid_length
         );
+    }
+
+    #[test]
+    fn a_tool_entering_a_box_or_a_cylinder_is_found_on_or_off_the_grid() {
+        let tool = tools(ToolShape::Flat { diameter: 4.0 });
+        // The tool runs along Y = 10 at Z = -1; each solid tops out at Z0.
+        let path = program(vec![rapid(-20.0, 10.0, -1.0), cut(-10.0, 10.0, -1.0)]);
+        for solid in [
+            Solid::Box {
+                min: [-16.0, 11.0],
+                max: [-14.0, 30.0],
+                top: 0.0,
+            },
+            Solid::Cylinder {
+                centre: [-15.0, 14.0],
+                radius: 3.0,
+                top: 0.0,
+            },
+        ] {
+            let mut setup = block();
+            setup.solids = vec![solid];
+            let report = simulate(&path, &tool, &setup).unwrap();
+            let hit = report
+                .collisions
+                .iter()
+                .find(|c| c.what == Hit::Solid(0))
+                .unwrap_or_else(|| panic!("no hit: {report:?}"));
+            assert!((hit.depth - 1.0).abs() < 1e-9, "{hit:?}");
+        }
+        // Just out of the tool's reach, and level with the tip: no hit.
+        for solid in [
+            Solid::Box {
+                min: [-16.0, 40.0],
+                max: [-14.0, 50.0],
+                top: 0.0,
+            },
+            Solid::Box {
+                min: [-16.0, 11.0],
+                max: [-14.0, 30.0],
+                top: -1.0,
+            },
+        ] {
+            let mut setup = block();
+            setup.solids = vec![solid];
+            let report = simulate(&path, &tool, &setup).unwrap();
+            assert!(
+                !report.collisions.iter().any(|c| c.what == Hit::Solid(0)),
+                "{report:?}"
+            );
+        }
     }
 
     #[test]

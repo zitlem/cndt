@@ -926,6 +926,132 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.add_fixture",
+                description: "Add a clamp or plate to a setup, in program coordinates. The simulation checks every tool against it; enter it at least as large as it is.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "Unique in the setup.",
+                    },
+                    ArgSpec {
+                        name: "x",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "X of its middle.",
+                    },
+                    ArgSpec {
+                        name: "y",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Y of its middle.",
+                    },
+                    ArgSpec {
+                        name: "top",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Program Z of its top.",
+                    },
+                    ArgSpec {
+                        name: "width",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For a box: size along X.",
+                    },
+                    ArgSpec {
+                        name: "length",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For a box: size along Y.",
+                    },
+                    ArgSpec {
+                        name: "diameter",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For a cylinder.",
+                    },
+                    ArgSpec {
+                        name: "shape",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "box or cylinder.",
+                    },
+                ],
+                build: |args| {
+                    let setup = id(args, "setup")?;
+                    let name = text(args, "name")?;
+                    let (x, y) = (number(args, "x")?, number(args, "y")?);
+                    let top = number(args, "top")?;
+                    let width = optional_number(args, "width")?;
+                    let length = optional_number(args, "length")?;
+                    let diameter = optional_number(args, "diameter")?;
+                    let shape = match (text(args, "shape")?.as_str(), width, length, diameter) {
+                        ("box", Some(width), Some(length), None) => {
+                            cndt_model::cam::FixtureShape::Box { width, length }
+                        }
+                        ("cylinder", None, None, Some(diameter)) => {
+                            cndt_model::cam::FixtureShape::Cylinder { diameter }
+                        }
+                        ("box", ..) => {
+                            return Err(String::from("a box takes \"width\" and \"length\""));
+                        }
+                        ("cylinder", ..) => {
+                            return Err(String::from("a cylinder takes \"diameter\""));
+                        }
+                        (other, ..) => {
+                            return Err(format!("unknown shape {other:?}; use box or cylinder"));
+                        }
+                    };
+                    cam(
+                        "cam.add_fixture",
+                        cndt_model::cam::CamEdit::AddFixture {
+                            setup,
+                            fixture: cndt_model::cam::Fixture {
+                                name,
+                                x,
+                                y,
+                                top,
+                                shape,
+                            },
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.remove_fixture",
+                description: "Delete a setup's fixture.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "The fixture's name.",
+                    },
+                ],
+                build: |args| {
+                    cam(
+                        "cam.remove_fixture",
+                        cndt_model::cam::CamEdit::RemoveFixture {
+                            setup: id(args, "setup")?,
+                            name: text(args, "name")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.remove_setup",
                 description: "Delete a setup and its operations.",
                 args: &[ArgSpec {
@@ -2976,6 +3102,11 @@ mod tests {
             ("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 3})),
             ("cam.add_setup", json!({"side": "top"})),
             ("cam.set_setup_body", json!({"setup": 0, "body": 0})),
+            (
+                "cam.add_fixture",
+                json!({"setup": 0, "name": "clamp", "shape": "cylinder", "x": 0, "y": 0, "top": 5, "diameter": 10}),
+            ),
+            ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
             ("cam.remove_setup", json!({"setup": 0})),
             (
                 "cam.add_operation",

@@ -69,7 +69,8 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 33: extrudes that start or name a body (decision 0036).
 /// - 34: combine features (decision 0036).
 /// - 35: the body a setup machines (decision 0036).
-pub const SCHEMA_VERSION: u32 = 35;
+/// - 36: fixtures in a setup (decision 0038).
+pub const SCHEMA_VERSION: u32 = 36;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";

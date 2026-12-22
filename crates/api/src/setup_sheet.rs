@@ -165,7 +165,13 @@ impl Api {
                 &mut body,
                 "Vise",
                 &def.vise.map_or_else(
-                    || String::from("none entered: no fixture was checked"),
+                    || {
+                        String::from(if def.fixtures.is_empty() {
+                            "none entered: no fixture was checked"
+                        } else {
+                            "none entered"
+                        })
+                    },
                     |v| {
                         format!(
                             "jaws on the {}, gripping {} mm of the stock from its bottom up, {} mm thick, \
@@ -186,6 +192,31 @@ impl Api {
                     },
                 ),
             );
+            for fixture in &def.fixtures {
+                let shape = match fixture.shape {
+                    cndt_model::cam::FixtureShape::Box { width, length } => {
+                        format!(
+                            "box {} mm along X by {} mm along Y",
+                            num(width),
+                            num(length)
+                        )
+                    }
+                    cndt_model::cam::FixtureShape::Cylinder { diameter } => {
+                        format!("cylinder {} mm across", num(diameter))
+                    }
+                };
+                fact(
+                    &mut body,
+                    "Fixture",
+                    &format!(
+                        "{}: {shape}, middle at X{} Y{}, top at Z{}; every tool was checked against it",
+                        fixture.name,
+                        num(fixture.x),
+                        num(fixture.y),
+                        num(fixture.top)
+                    ),
+                );
+            }
             fact(
                 &mut body,
                 "Where zero is",
