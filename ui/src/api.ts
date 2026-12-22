@@ -169,6 +169,7 @@ export interface Cam {
       work_offset: number;
       flip_about?: "x" | "y";
       index?: number;
+      body?: number;
       vise?: { grip: number; along?: "y"; jaw: number; body?: number };
       operations: { id: number; operation: CamOperation }[];
     };
@@ -198,6 +199,8 @@ export interface DocumentState {
   feature_status: Record<string, FeatureStatus>;
   sketch_frames: Record<string, FrameStatus>;
   body: BodyView | null;
+  /** Every body, when there are several (decision 0036). */
+  bodies?: import("./bodies").BodyInfo[];
   body_revision: number;
   /** Operations whose toolpath was planned and whose design changed since. */
   stale_operations: number[];
@@ -323,6 +326,16 @@ export async function stepPreview(path: string): Promise<Mesh> {
 export async function bodyMesh(): Promise<Mesh> {
   try {
     return decodeMesh(await invoke<ArrayBuffer>("body_mesh"));
+  } catch (error) {
+    if (error instanceof ApiFailure) throw error;
+    throw new ApiFailure("kernel", String(error));
+  }
+}
+
+/** A body after the first, by the feature that made it. */
+export async function otherBodyMesh(feature: number): Promise<Mesh> {
+  try {
+    return decodeMesh(await invoke<ArrayBuffer>("other_body_mesh", { feature }));
   } catch (error) {
     if (error instanceof ApiFailure) throw error;
     throw new ApiFailure("kernel", String(error));

@@ -51,7 +51,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
       byte-identical. Done: tests for two bodies, naming across an edit, file round trip; `cargo xtask ci` exits 0.
 - [x] **A4b Combine** (0036, slice 2): join, cut, intersect, keep tools; an empty or split result explains itself.
 - [x] **A4c A setup machines one body** (0036, slice 3); the report says which bodies are ignored.
-- [ ] **A4d Bodies and combine in the interface** (0036, slice 4).
+- [x] **A4d Bodies and combine in the interface** (0036, slice 4).
 
 ## D. Platform items the spec lists for v1.0
 

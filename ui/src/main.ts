@@ -7,6 +7,7 @@
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
 import { iconButton } from "./widgets/iconButton";
 import { timelineOrder } from "./timelineorder";
+import { combineArgs, extrudeBodyChoices } from "./bodies";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -22,6 +23,7 @@ import {
   type CamOperation,
   execute,
   type Parameter,
+  otherBodyMesh,
   request,
   state,
   type ProjectThumbnail,
@@ -83,6 +85,16 @@ const ui = {
   extrudeSketch: element<HTMLSelectElement>("extrude-sketch"),
   extrudeDistance: element<HTMLInputElement>("extrude-distance"),
   extrudeOperation: element<HTMLSelectElement>("extrude-operation"),
+  extrudeBody: element<HTMLSelectElement>("extrude-body"),
+  extrudeBodyRow: element<HTMLElement>("extrude-body-row"),
+  combineButton: element<HTMLButtonElement>("combine"),
+  combineDialog: element<HTMLFormElement>("combine-dialog"),
+  combineTarget: element<HTMLSelectElement>("combine-target"),
+  combineTools: element<HTMLFieldSetElement>("combine-tools"),
+  combineOperation: element<HTMLSelectElement>("combine-operation"),
+  combineKeep: element<HTMLInputElement>("combine-keep"),
+  combineCancel: element<HTMLButtonElement>("combine-cancel"),
+  bodyList: element<HTMLUListElement>("body-list"),
   revolveButton: element<HTMLButtonElement>("revolve"),
   revolveDialog: element<HTMLFormElement>("revolve-dialog"),
   revolveTitle: element<HTMLHeadingElement>("revolve-title"),
@@ -521,6 +533,7 @@ async function showBody(state: DocumentState): Promise<void> {
     viewer.setEdges(edges);
     // Keep the camera where it is once a part is on screen.
     viewer.show(mesh, bodyShown);
+    viewer.setOtherBodies(await Promise.all((state.bodies ?? []).slice(1).map((b) => otherBodyMesh(b.feature))));
     simulatedSetup = null;
     bodyShown = true;
     // A drawn toolpath follows the part.
@@ -531,7 +544,21 @@ async function showBody(state: DocumentState): Promise<void> {
   }
 }
 
+/** The names and sizes of several bodies, under the first one's figures. */
+function renderBodyList(state: DocumentState): void {
+  const bodies = state.bodies ?? [];
+  ui.bodyList.hidden = bodies.length === 0;
+  ui.bodyList.replaceChildren(
+    ...bodies.map((b) => {
+      const item = globalThis.document.createElement("li");
+      item.textContent = text.bodyRow(text.bodyName(b.name), formatNumber(Number((b.volume / 1000).toFixed(3))));
+      return item;
+    }),
+  );
+}
+
 function renderBodyInfo(state: DocumentState): void {
+  renderBodyList(state);
   const body = state.body;
   if (!body) {
     if (!ui.modelNote.hidden) return; // a STEP preview is showing
@@ -578,6 +605,7 @@ function renderFeatures(state: DocumentState): void {
   );
   ui.filletButton.disabled = !state.body;
   ui.shellButton.disabled = !state.body;
+  ui.combineButton.disabled = (state.bodies?.length ?? 0) < 2;
   const built = state.rollback ?? features.length;
   const order = timelineOrder(
     Object.keys(state.document.sketches ?? {}).map(Number),
@@ -1201,6 +1229,20 @@ function renderSetups(state: DocumentState): void {
     along.addEventListener("change", applyVise);
     body.addEventListener("change", applyVise);
     viseRow.append(text.viseLabel, vise, along, body);
+    // Which body this setup machines, once there are several (decision 0036).
+    const bodies = state.bodies ?? [];
+    if (bodies.length > 1) {
+      const choice = globalThis.document.createElement("select");
+      choice.append(new Option(text.chooseBody, ""), ...bodies.map((b) => new Option(text.bodyName(b.name), String(b.feature))));
+      choice.value = setup.body === undefined ? "" : String(setup.body);
+      choice.addEventListener("change", () => {
+        const picked = choice.value === "" ? {} : { body: Number(choice.value) };
+        guarded(async () => render(await execute("cam.set_setup_body", { setup: id, ...picked })))();
+      });
+      const bodyRow = globalThis.document.createElement("label");
+      bodyRow.append(text.setupBody, choice);
+      item.append(bodyRow);
+    }
     item.append(head, ops);
     if (shownSetup === id && shownPath) item.append(scrubRow(shownPath));
     item.append(row, viseRow);
@@ -1590,6 +1632,16 @@ function openExtrude(feature: number | null): void {
     }),
   );
   const existing = current.document.features?.find((f) => f.id === feature)?.feature;
+  // The body is chosen when the extrude is made; editing keeps it.
+  ui.extrudeBodyRow.hidden = feature !== null || (current.document.features?.length ?? 0) === 0;
+  const bodies = current.bodies ?? [];
+  ui.extrudeBody.replaceChildren(
+    ...extrudeBodyChoices(bodies).map((value) => {
+      const later = bodies.find((b) => String(b.feature) === value);
+      return new Option(later ? text.bodyName(later.name) : value === "new" ? text.newBody : text.firstBody, value);
+    }),
+  );
+  ui.extrudeOperation.disabled = false;
   if (existing?.type === "extrude") {
     ui.extrudeTitle.textContent = text.edit(existing.name);
     ui.extrudeSketch.value = String(existing.sketch);
@@ -1630,7 +1682,8 @@ async function startLiveExtrude(): Promise<void> {
   const values = extrudeValues();
   if (!extrudeLive || !values) return;
   try {
-    const next = await execute("feature.extrude", { sketch: Number(ui.extrudeSketch.value), ...values });
+    const body = !ui.extrudeBodyRow.hidden && ui.extrudeBody.value !== "" ? { body: ui.extrudeBody.value } : {};
+    const next = await execute("feature.extrude", { sketch: Number(ui.extrudeSketch.value), ...values, ...body });
     extrudeLive.steps += 1;
     const created = (next.document.features ?? []).at(-1);
     editingFeature = created?.id ?? null;
@@ -2146,7 +2199,8 @@ ui.extrudeDistance.addEventListener("input", () => {
 });
 ui.extrudeOperation.addEventListener("change", () => guarded(pushLiveExtrude)());
 // Another sketch: start the extrusion again from it.
-ui.extrudeSketch.addEventListener("change", () => {
+/** Takes the live extrusion back and makes it again, as after a new sketch or body. */
+function restartLiveExtrude(): void {
   guarded(async () => {
     if (editingFeature === null || !extrudeLive) return;
     while (extrudeLive.busy) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -2157,6 +2211,58 @@ ui.extrudeSketch.addEventListener("change", () => {
     editingFeature = null;
     extrudeLive = { steps: 0, busy: false, again: false };
     await startLiveExtrude();
+  })();
+}
+ui.extrudeSketch.addEventListener("change", restartLiveExtrude);
+ui.extrudeBody.addEventListener("change", () => {
+  // A cut cannot start a body.
+  const fresh = ui.extrudeBody.value === "new";
+  if (fresh) ui.extrudeOperation.value = "join";
+  ui.extrudeOperation.disabled = fresh;
+  restartLiveExtrude();
+});
+function closeCombine(): void {
+  ui.combineDialog.hidden = true;
+}
+ui.combineButton.addEventListener("click", () => {
+  const bodies = current?.bodies ?? [];
+  ui.combineTarget.replaceChildren(...bodies.map((b) => new Option(text.bodyName(b.name), String(b.feature))));
+  ui.combineTools.querySelectorAll("label").forEach((label) => label.remove());
+  for (const b of bodies.slice(1)) {
+    const box = globalThis.document.createElement("input");
+    box.type = "checkbox";
+    box.value = String(b.feature);
+    box.checked = true;
+    const label = globalThis.document.createElement("label");
+    label.append(box, ` ${text.bodyName(b.name)}`);
+    ui.combineTools.append(label);
+  }
+  // Any body can be a tool, the first included, once another is the target.
+  const first = bodies[0];
+  if (first) {
+    const box = globalThis.document.createElement("input");
+    box.type = "checkbox";
+    box.value = String(first.feature);
+    const label = globalThis.document.createElement("label");
+    label.append(box, ` ${text.bodyName(first.name)}`);
+    ui.combineTools.append(label);
+  }
+  ui.combineDialog.hidden = false;
+  ui.combineTarget.focus();
+});
+ui.combineCancel.addEventListener("click", closeCombine);
+ui.combineDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeCombine();
+});
+ui.combineDialog.addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const tools = [...ui.combineTools.querySelectorAll<HTMLInputElement>("input:checked")].map((b) => Number(b.value));
+    const args = combineArgs(ui.combineTarget.value, tools, ui.combineOperation.value, ui.combineKeep.checked);
+    if (typeof args === "string") throw new ApiFailure("bad_request", text.combineNeedsTools);
+    const next = await execute("feature.combine", args);
+    closeCombine();
+    render(next);
   })();
 });
 // Drag the arrow in the view to set the distance.
