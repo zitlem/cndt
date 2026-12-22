@@ -62,3 +62,8 @@ disallowed_methods = "deny"
 # do not depend on the optimisation level.
 [profile.dev.package.cndt-sim]
 opt-level = 3
+
+# Adaptive clearing walks a grid of millions of points; unoptimised it takes
+# a minute where optimised it takes a second.
+[profile.dev.package.cndt-process-mill]
+opt-level = 2

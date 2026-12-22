@@ -818,6 +818,7 @@ function operationText(op: CamOperation): string {
       return text.opContour;
     case "pocket":
       if (op.trochoidal) return text.opTrochoidal;
+      if (op.adaptive) return text.opAdaptive;
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
@@ -832,6 +833,7 @@ const pickPrompts: Record<string, string> = {
   pocket: text.pickPocket,
   rest: text.pickRestPocket,
   trochoidal: text.pickTrochoidal,
+  adaptive: text.pickAdaptive,
   chamfer: text.pickChamfer,
 };
 
@@ -1118,6 +1120,7 @@ function renderSetups(state: DocumentState): void {
       ["pocket", text.addPocket],
       ["rest", text.addRestPocket],
       ["trochoidal", text.addTrochoidal],
+      ["adaptive", text.addAdaptive],
       ["holes", text.addHoles],
       ["chamfer", text.addChamfer],
     ]) {
@@ -2699,13 +2702,15 @@ viewer.canvas.addEventListener("click", (event) => {
     if (!name) throw new Error(text.faceNoName);
     const rest = pick.type === "rest";
     const trochoidal = pick.type === "trochoidal";
+    const adaptive = pick.type === "adaptive";
     const args: Record<string, unknown> = {
       setup: pick.setup,
-      type: rest || trochoidal ? "pocket" : pick.type,
+      type: rest || trochoidal || adaptive ? "pocket" : pick.type,
     };
     if (trochoidal) args["trochoidal"] = true;
+    if (adaptive) args["adaptive"] = true;
     if (rest) args["rest"] = true;
-    if (pick.type === "pocket" || rest || trochoidal) args["floor"] = name;
+    if (pick.type === "pocket" || rest || trochoidal || adaptive) args["floor"] = name;
     else args["face"] = name;
     if (pick.type === "chamfer") args["width"] = 0.5;
     render(await execute("cam.add_operation", args));

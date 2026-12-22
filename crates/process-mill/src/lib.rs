@@ -11,6 +11,8 @@
 //!
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
+mod adaptive;
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1611,6 +1613,183 @@ struct PocketOptions {
     /// Trochoidal slotting, with each circle's advance if given (decision
     /// 0049).
     trochoidal: Option<Option<f64>>,
+    /// Adaptive clearing, with the width to take if given (decision 0050).
+    adaptive: Option<Option<f64>>,
+}
+
+/// Default width adaptive clearing takes, as a fraction of the cutter, and
+/// the most that may be asked for.
+const ADAPTIVE_STEP: f64 = 0.15;
+const ADAPTIVE_STEP_MOST: f64 = 0.3;
+/// The most of a pocket adaptive clearing may leave for the lap round the
+/// wall, and the most that may stay standing after it.
+const ADAPTIVE_LEFT: f64 = 0.02;
+const ADAPTIVE_UNREACHED: f64 = 0.002;
+/// Spacing of the points standing for an arc of the wall's path.
+const ADAPTIVE_ARC_SPACING: f64 = 0.2;
+
+/// Clears a pocket adaptively (decision 0050): a helix, then runs that hold
+/// the width taken near `engagement`, then one lap round the wall, at each
+/// level of at most one diameter.
+#[allow(clippy::too_many_arguments)]
+fn adaptive_op(
+    number: u32,
+    cutter: &Tool,
+    rebuilt_body: &cndt_kernel::Body,
+    kernel: &dyn cndt_kernel::Kernel,
+    setup: &Setup,
+    face: u32,
+    engagement: f64,
+    depth: f64,
+    raw_top: Option<f64>,
+) -> Result<Operation, CamError> {
+    let bad = |reason: &str| CamError::Contour(reason.to_owned());
+    let r = cutter.diameter / 2.0;
+    let wall = inner_loop(kernel, rebuilt_body, setup, face, r)
+        .ok_or_else(|| bad("the cutter does not fit the pocket"))?;
+    // The wall's path as a polygon, and where each of its pieces starts.
+    let mut polygon = Vec::new();
+    let mut starts = Vec::new();
+    for piece in &wall {
+        starts.push(polygon.len());
+        let n = match piece {
+            Piece::Line { .. } => 1,
+            Piece::Arc { .. } => {
+                (piece_length(piece) / ADAPTIVE_ARC_SPACING).ceil().max(8.0) as usize
+            }
+        };
+        for k in 0..n {
+            let p = piece.point_at(k as f64 / n as f64);
+            // Rounded, so the last bits of a platform's sine cannot move
+            // a wall across a grid point.
+            polygon.push([round3(p.x), round3(p.y)]);
+        }
+    }
+    let plan = adaptive::plan(&polygon, r, engagement).map_err(bad)?;
+    if plan.left > ADAPTIVE_LEFT || plan.unreached > ADAPTIVE_UNREACHED {
+        return Err(bad(
+            "adaptive clearing cannot reach all of this pocket with this cutter: \
+             pocket it the plain way",
+        ));
+    }
+    // The lap starts where the cutter can be fed straight down.
+    let first = starts
+        .iter()
+        .position(|&i| plan.clear.get(i) == Some(&true))
+        .ok_or_else(|| bad("the lap round the wall has nowhere clear to start"))?;
+    let [cx, cy] = plan.center;
+    let samples: Vec<Point3> = plan
+        .runs
+        .iter()
+        .flatten()
+        .chain([&plan.center])
+        .map(|p| Point3::new(p[0], p[1], 0.0))
+        .collect();
+    floor_open(kernel, rebuilt_body, setup, &samples, depth)?;
+    let top = raw_top.unwrap_or(0.0).max(0.0);
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let passes = ((depth / (cutter.diameter * TROCHOID_DEPTH_PER_PASS)).ceil() as usize).max(1);
+    let ramp_feed = cutter.feed / 2.0;
+    let at = |x: f64, y: f64, z: f64| Point3::new(round3(x), round3(y), round3(z));
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    let half = |x: f64, z: f64, feed: f64| {
+        Step::Move(Move::Arc {
+            to: at(x, cy, z),
+            center: at(cx, cy, z),
+            direction: ArcDirection::CounterClockwise,
+            feed,
+        })
+    };
+    let (east, west) = (cx + plan.radius, cx - plan.radius);
+    let per_turn = std::f64::consts::TAU * plan.radius * RAMP_DEGREES.to_radians().tan();
+    let mut above = top;
+    for k in 1..=passes {
+        let z = -depth * k as f64 / passes as f64;
+        steps.push(Step::Move(Move::Rapid {
+            to: at(east, cy, safe),
+        }));
+        steps.push(Step::Move(Move::Rapid {
+            to: at(east, cy, top + 0.5),
+        }));
+        steps.push(Step::Move(Move::Linear {
+            to: at(east, cy, above),
+            feed: ramp_feed,
+        }));
+        let turns = ((above - z) / per_turn).ceil().max(1.0) as usize;
+        let drop = (above - z) / turns as f64;
+        for t in 0..turns {
+            let from = above - drop * t as f64;
+            steps.push(half(west, from - drop / 2.0, ramp_feed));
+            steps.push(half(east, from - drop, ramp_feed));
+        }
+        steps.push(half(west, z, cutter.feed));
+        steps.push(half(east, z, cutter.feed));
+        for (i, run) in plan.runs.iter().enumerate() {
+            let Some(&[x, y]) = run.first() else { continue };
+            // The first run goes on from the helix; the rest are reached
+            // over the top and fed down in cleared space.
+            if i > 0 || (x - east).hypot(y - cy) > 1e-6 {
+                steps.push(Step::Move(Move::Rapid { to: at(x, y, safe) }));
+                steps.push(Step::Move(Move::Rapid {
+                    to: at(x, y, top + 0.5),
+                }));
+                steps.push(Step::Move(Move::Linear {
+                    to: at(x, y, z),
+                    feed: ramp_feed,
+                }));
+            }
+            for &[x, y] in run.iter().skip(1) {
+                steps.push(Step::Move(Move::Linear {
+                    to: at(x, y, z),
+                    feed: cutter.feed,
+                }));
+            }
+            let end = run.last().copied().unwrap_or([x, y]);
+            steps.push(Step::Move(Move::Rapid {
+                to: at(end[0], end[1], safe),
+            }));
+        }
+        if let Some(start) = wall.get(first).map(|p| p.point_at(0.0)) {
+            steps.push(Step::Move(Move::Rapid {
+                to: at(start.x, start.y, safe),
+            }));
+            steps.push(Step::Move(Move::Rapid {
+                to: at(start.x, start.y, top + 0.5),
+            }));
+            steps.push(Step::Move(Move::Linear {
+                to: at(start.x, start.y, z),
+                feed: ramp_feed,
+            }));
+            for piece in wall.iter().cycle().skip(first).take(wall.len()) {
+                steps.push(Step::Move(piece_move(piece, z, cutter.feed)));
+            }
+            steps.push(Step::Move(Move::Rapid {
+                to: at(start.x, start.y, safe),
+            }));
+        }
+        above = z;
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: format!("Adaptive pocket {} mm deep", round3(depth)),
+        steps,
+    })
 }
 
 /// Default advance of a trochoidal circle, as a fraction of the cutter.
@@ -2035,6 +2214,7 @@ fn pocket(
         raw_top,
         after,
         trochoidal,
+        adaptive,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
@@ -2057,6 +2237,11 @@ fn pocket(
         return Err(bad(String::from("the pocket's floor is not below Z0")));
     }
     no_island(kernel, body, setup, index, depth)?;
+    if adaptive.is_some() && (trochoidal.is_some() || after.is_some()) {
+        return Err(bad(String::from(
+            "a pocket is adaptive, trochoidal or rest machining, one of them",
+        )));
+    }
     if let Some(step) = trochoidal {
         if finish > 0.0 || after.is_some() {
             return Err(bad(String::from(
@@ -2106,6 +2291,7 @@ fn pocket(
     // one width (decision 0031), unless a finishing allowance asks for a
     // separate lap.
     if after.is_none()
+        && adaptive.is_none()
         && finish <= 0.0
         && let Some((a, b, width)) = slot_centreline(kernel, body, setup, index)
     {
@@ -2182,6 +2368,24 @@ fn pocket(
         }
         return rest_op(
             number, cutter, previous, body, kernel, setup, index, depth, raw_top,
+        );
+    }
+    if let Some(engagement) = adaptive {
+        if finish > 0.0 {
+            return Err(bad(String::from(
+                "adaptive clearing takes no finishing allowance yet",
+            )));
+        }
+        let engagement = engagement.unwrap_or(cutter.diameter * ADAPTIVE_STEP);
+        let most = cutter.diameter * ADAPTIVE_STEP_MOST;
+        if !(engagement.is_finite() && engagement >= 0.1 && engagement <= most) {
+            return Err(bad(format!(
+                "the width adaptive clearing takes must be from 0.1 to {} mm, not {engagement}",
+                round3(most)
+            )));
+        }
+        return adaptive_op(
+            number, cutter, body, kernel, setup, index, engagement, depth, raw_top,
         );
     }
     let r = cutter.diameter / 2.0;
@@ -2846,6 +3050,7 @@ pub fn detect(
                 finish: None,
                 rest: false,
                 trochoidal: false,
+                adaptive: false,
                 step: None,
             }),
             Err(e) => notes.push(format!("no pocket at {floor}: {e}")),
@@ -3161,8 +3366,14 @@ fn plan_entry(
                 finish,
                 rest,
                 trochoidal,
+                adaptive,
                 step,
             } => {
+                if step.is_some() && !(trochoidal || adaptive) {
+                    return Err(CamError::Contour(String::from(
+                        "a step is only for trochoidal or adaptive clearing",
+                    )));
+                }
                 let after = if rest {
                     Some(match pocketed.get(floor.as_str()) {
                         Some(Some(diameter)) => *diameter,
@@ -3192,6 +3403,7 @@ fn plan_entry(
                         raw_top: raw_top(document, &setup, faced),
                         after,
                         trochoidal: trochoidal.then_some(step),
+                        adaptive: adaptive.then_some(step),
                     },
                 )?;
                 let used = planned.steps.iter().find_map(|step| match step {
@@ -4382,6 +4594,7 @@ mod tests {
                 finish: None,
                 rest: false,
                 trochoidal: false,
+                adaptive: false,
                 step: None,
             },
         })
@@ -4508,6 +4721,7 @@ mod tests {
             finish: None,
             rest: false,
             trochoidal: false,
+            adaptive: false,
             step: None,
         })
         .unwrap_err();
@@ -4522,6 +4736,7 @@ mod tests {
             finish: None,
             rest: false,
             trochoidal: false,
+            adaptive: false,
             step: None,
         })
         .unwrap_err();

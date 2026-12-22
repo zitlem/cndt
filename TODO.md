@@ -161,7 +161,7 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 
 - [x] **L1 Thread milling** (Phase 4).
 - [x] **L2 Rest machining** (Phase 4, decision 0048).
-- [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting** (done, decision 0049).
+- [x] **L3 Adaptive clearing** (Phase 4, decision 0050), then **L4 trochoidal slotting** (done, decision 0049).
 - [x] **L5 Siemens post** (Phase 4), unverified.
 - [x] **L7 Loft** (decision 0046).
 - [x] **L6 Sweep** (decision 0047).
