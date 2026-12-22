@@ -116,6 +116,8 @@ export type Feature =
   | { type: "chamfer"; name: string; edges: EdgeTarget[]; distance: number }
   | { type: "fillet"; name: string; edges: EdgeTarget[]; radius: number }
   | { type: "shell"; name: string; faces: string[]; thickness: number }
+  | { type: "press_pull"; name: string; face: string; distance: number }
+  | { type: "delete_faces"; name: string; faces: string[] }
   | { type: "reference"; name: string; source: string; bytes: number; hash: string }
   | {
       type: "import";

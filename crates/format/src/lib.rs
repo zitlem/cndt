@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 43;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -329,6 +329,20 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 26 && document.features().iter().any(|e| e.suppressed) {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain suppressed features",
+            manifest.schema_version
+        )));
+    }
+    // Version 42 knew nothing of direct edits.
+    if manifest.schema_version < 43
+        && document.features().iter().any(|e| {
+            matches!(
+                e.feature,
+                cndt_model::Feature::PressPull { .. } | cndt_model::Feature::DeleteFaces { .. }
+            )
+        })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain press/pull or deleted faces",
             manifest.schema_version
         )));
     }
@@ -1831,6 +1845,24 @@ mod tests {
         let v41 = raw_zip(&[(MANIFEST, &manifest(41)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v41)).unwrap_err();
         assert!(error.to_string().contains("adaptive"), "{error}");
+    }
+
+    #[test]
+    fn direct_edits_need_version_43() {
+        let mut document = Document::new("Direct");
+        document
+            .add_feature(cndt_model::Feature::PressPull {
+                name: String::from("PressPull1"),
+                face: String::from("f0/end/1"),
+                distance: 2.0,
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v42 = raw_zip(&[(MANIFEST, &manifest(42)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v42)).unwrap_err();
+        assert!(error.to_string().contains("press/pull"), "{error}");
     }
 
     #[test]

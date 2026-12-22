@@ -245,6 +245,22 @@ pub enum Feature {
         /// The wall's thickness in millimetres.
         thickness: f64,
     },
+    /// Moves a flat face out of the part, or into it (decision 0051).
+    PressPull {
+        /// Shown in the timeline, such as `PressPull1`.
+        name: String,
+        /// The face moved, by name.
+        face: String,
+        /// Millimetres along the face's outward normal; negative is inward.
+        distance: f64,
+    },
+    /// Removes faces and lets their neighbours close the gap (decision 0051).
+    DeleteFaces {
+        /// Shown in the timeline, such as `DeleteFaces1`.
+        name: String,
+        /// The faces removed, by name.
+        faces: Vec<String>,
+    },
     /// Rounds edges.
     Fillet {
         /// Shown in the timeline, such as `Fillet1`.
@@ -504,6 +520,8 @@ impl Feature {
             | Self::CircularPattern { name, .. }
             | Self::Mirror { name, .. }
             | Self::Shell { name, .. }
+            | Self::PressPull { name, .. }
+            | Self::DeleteFaces { name, .. }
             | Self::Fillet { name, .. }
             | Self::Import { name, .. }
             | Self::Reference { name, .. } => name,
@@ -549,6 +567,8 @@ impl Feature {
             | Self::CircularPattern { .. }
             | Self::Mirror { .. }
             | Self::Shell { .. }
+            | Self::PressPull { .. }
+            | Self::DeleteFaces { .. }
             | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
@@ -751,6 +771,29 @@ impl Feature {
                 }
                 Ok(())
             }
+            Self::PressPull { face, distance, .. } => {
+                if !(distance.is_finite() && distance.abs() >= 0.001) {
+                    return Err(format!(
+                        "the distance must be at least 0.001 mm either way, not {distance}"
+                    ));
+                }
+                if face.is_empty() || face.len() > 200 || face.chars().any(char::is_control) {
+                    return Err(String::from("a face is named by a damaged face name"));
+                }
+                Ok(())
+            }
+            Self::DeleteFaces { faces, .. } => {
+                if faces.is_empty() {
+                    return Err(String::from("pick at least one face to delete"));
+                }
+                if faces
+                    .iter()
+                    .any(|t| t.is_empty() || t.len() > 200 || t.chars().any(char::is_control))
+                {
+                    return Err(String::from("a face is named by a damaged face name"));
+                }
+                Ok(())
+            }
             Self::Chamfer {
                 edges,
                 distance: size,
@@ -828,6 +871,11 @@ pub enum FaceOrigin {
     Blend {
         /// The two faces' names, in order.
         between: (String, String),
+    },
+    /// A side face made by pushing or pulling a face (decision 0051).
+    Pushed {
+        /// The name of the face beside the edge it was swept from.
+        of: String,
     },
     /// The inner wall a shell made behind a face, named by that face.
     Inner {
@@ -915,6 +963,7 @@ impl fmt::Display for FaceName {
                 write!(f, "f{}/at{},{}/{original}", self.feature.0, at.0, at.1)
             }
             FaceOrigin::Inner { of } => write!(f, "f{}/inner/{of}", self.feature.0),
+            FaceOrigin::Pushed { of } => write!(f, "f{}/pushed/{of}", self.feature.0),
             FaceOrigin::Blend { between } => {
                 write!(f, "f{}/blend/{}+{}", self.feature.0, between.0, between.1)
             }
@@ -2321,6 +2370,74 @@ fn shell_feature(
     Ok((made.body, carried))
 }
 
+/// Pushes or pulls a face, or deletes faces (decision 0051). A moved face
+/// keeps its name, so what refers to it follows it.
+fn direct_edit(
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    feature: &Feature,
+    body: &Body,
+    names: &Names,
+) -> Result<(Body, Names), String> {
+    match feature {
+        Feature::PressPull { face, distance, .. } => {
+            let index = unique_face(names, face)?;
+            let prism = kernel
+                .face_prism(body, index, *distance)
+                .map_err(|e| e.to_string())?;
+            let tool = carry(&prism, &|source| {
+                if source == 0 {
+                    names.get(index as usize).cloned()
+                } else {
+                    let beside = names.get((source - 1) as usize)?.iter().next()?;
+                    Some(BTreeSet::from([FaceName {
+                        feature: id,
+                        origin: FaceOrigin::Pushed {
+                            of: beside.to_string(),
+                        },
+                    }]))
+                }
+            });
+            let operation = if *distance > 0.0 {
+                Operation::Join
+            } else {
+                Operation::Cut
+            };
+            // The moved face's old place is inside what is joined or cut, so
+            // only the far end still answers to its name.
+            let mut before = names.clone();
+            if let Some(slot) = before.get_mut(index as usize) {
+                slot.clear();
+            }
+            let part = (body.clone(), before);
+            let made = apply_tool(kernel, Some(&part), &prism.body, &tool, operation)?;
+            let solids = kernel
+                .properties(&made.0)
+                .map_err(|e| e.to_string())?
+                .solids;
+            if solids != 1 {
+                return Err(String::from(
+                    "moving the face that far would leave the part in pieces",
+                ));
+            }
+            Ok(made)
+        }
+        Feature::DeleteFaces { faces, .. } => {
+            let mut picked: BTreeSet<u32> = BTreeSet::new();
+            for token in faces {
+                picked.insert(unique_face(names, token)?);
+            }
+            let picked: Vec<u32> = picked.into_iter().collect();
+            let made = kernel
+                .delete_faces(body, &picked)
+                .map_err(|e| e.to_string())?;
+            let carried = carry(&made, &|source| names.get(source as usize).cloned());
+            Ok((made.body, carried))
+        }
+        _ => Err(String::from("not a direct edit")),
+    }
+}
+
 /// What an extrude or hole added or removed, kept for patterns.
 struct Tool {
     body: Body,
@@ -2761,6 +2878,15 @@ pub fn rebuild_to_with(
                     })?;
                     return shell_feature(kernel, entry.id, &entry.feature, body, names).map(Some);
                 }
+                if matches!(
+                    entry.feature,
+                    Feature::PressPull { .. } | Feature::DeleteFaces { .. }
+                ) {
+                    let (body, names) = part.as_ref().ok_or_else(|| {
+                        String::from("there is no body to edit yet; add an extrude first")
+                    })?;
+                    return direct_edit(kernel, entry.id, &entry.feature, body, names).map(Some);
+                }
                 // Chamfers and fillets work on the part itself.
                 let (body, names) = part.as_ref().ok_or_else(|| {
                     String::from("there is no body to blend yet; add an extrude first")
@@ -2845,6 +2971,8 @@ pub fn rebuild_to_with(
                 | Feature::CircularPattern { .. }
                 | Feature::Mirror { .. }
                 | Feature::Shell { .. }
+                | Feature::PressPull { .. }
+                | Feature::DeleteFaces { .. }
                 | Feature::Combine { .. }
                 | Feature::Import { .. }
                 | Feature::Reference { .. } => {

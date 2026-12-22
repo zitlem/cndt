@@ -285,3 +285,10 @@ A pocket operation may carry `"adaptive": true` (decision 0050). It is left out 
 
 - **Why a version bump:** a version 41 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 43
+
+A feature may be `{"type": "press_pull", "name", "face", "distance"}` or `{"type": "delete_faces", "name", "faces"}` (decision 0051).
+
+- **Why a version bump:** a version 42 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
