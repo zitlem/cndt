@@ -41,6 +41,11 @@ pub enum ToolShape {
         /// Diameter in millimetres.
         diameter: f64,
     },
+    /// A ball end mill: a half sphere at the tip, then straight.
+    Ball {
+        /// Diameter in millimetres.
+        diameter: f64,
+    },
     /// Pointed: drills (118°), spot drills and chamfer mills (90°). A cone
     /// up to the full diameter, then straight.
     Cone {
@@ -54,7 +59,9 @@ pub enum ToolShape {
 impl ToolShape {
     fn radius(self) -> f64 {
         match self {
-            Self::Flat { diameter } | Self::Cone { diameter, .. } => diameter / 2.0,
+            Self::Flat { diameter } | Self::Ball { diameter } | Self::Cone { diameter, .. } => {
+                diameter / 2.0
+            }
         }
     }
 
@@ -63,6 +70,11 @@ impl ToolShape {
     fn lift(self, d: f64) -> f64 {
         match self {
             Self::Flat { .. } => 0.0,
+            Self::Ball { diameter } => {
+                let r = diameter / 2.0;
+                let d = d.min(r);
+                r - (r * r - d * d).sqrt()
+            }
             Self::Cone { angle, .. } => d / (angle.to_radians() / 2.0).tan(),
         }
     }
@@ -72,13 +84,15 @@ impl ToolShape {
     fn spacing(self, cell: f64) -> f64 {
         match self {
             Self::Flat { diameter } => (4.0 * diameter * 0.005).sqrt().max(cell / 2.0),
-            Self::Cone { .. } => cell / 2.0,
+            Self::Ball { .. } | Self::Cone { .. } => cell / 2.0,
         }
     }
 
     fn check(self) -> bool {
         match self {
-            Self::Flat { diameter } => diameter.is_finite() && diameter > 0.0,
+            Self::Flat { diameter } | Self::Ball { diameter } => {
+                diameter.is_finite() && diameter > 0.0
+            }
             Self::Cone { diameter, angle } => {
                 diameter.is_finite() && diameter > 0.0 && angle > 0.0 && angle < 180.0
             }

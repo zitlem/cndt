@@ -292,3 +292,10 @@ A feature may be `{"type": "press_pull", "name", "face", "distance"}` or `{"type
 
 - **Why a version bump:** a version 42 build refuses the unknown feature as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 44
+
+A tool's kind may be `{"type": "ball_mill"}`, and an operation `{"type": "surface", "tool", "stepover"}` (decision 0052).
+
+- **Why a version bump:** a version 43 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

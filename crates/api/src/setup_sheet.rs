@@ -53,6 +53,7 @@ fn kind_name(kind: &ToolKind) -> String {
         ToolKind::ThreadMill { pitch } => format!("thread mill, {pitch} mm pitch"),
         ToolKind::Reamer => String::from("reamer"),
         ToolKind::EndMill => String::from("end mill"),
+        ToolKind::BallMill => String::from("ball end mill"),
         ToolKind::FaceMill => String::from("face mill"),
         ToolKind::ChamferMill => String::from("chamfer mill"),
     }

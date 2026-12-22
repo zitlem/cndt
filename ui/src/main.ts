@@ -826,6 +826,8 @@ function operationText(op: CamOperation): string {
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
+    case "surface":
+      return text.opSurface;
     case "chamfer":
       return text.opChamfer(formatNumber(op.width));
   }
@@ -1120,6 +1122,7 @@ function renderSetups(state: DocumentState): void {
     const kind = globalThis.document.createElement("select");
     for (const [value, label] of [
       ["face", text.addFace],
+      ["surface", text.addSurface],
       ["contour", text.addContour],
       ["pocket", text.addPocket],
       ["rest", text.addRestPocket],

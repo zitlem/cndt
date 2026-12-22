@@ -85,6 +85,7 @@ fn tool_of(operation: &OperationDef) -> Option<u32> {
         OperationDef::Contour { tool, .. }
         | OperationDef::Pocket { tool, .. }
         | OperationDef::Chamfer { tool, .. }
+        | OperationDef::Surface { tool, .. }
         | OperationDef::Face { tool } => *tool,
     }
 }

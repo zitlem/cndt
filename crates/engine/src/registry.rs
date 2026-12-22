@@ -1238,7 +1238,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.add_operation",
-                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle).",
+                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill).",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1250,7 +1250,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes or chamfer",
+                        description: "face, contour, pocket, holes, chamfer or surface",
                     },
                     ArgSpec {
                         name: "width",
@@ -1289,6 +1289,12 @@ impl Registry {
                         description: "For pocket: adaptive clearing, holding the width the cutter takes.",
                     },
                     ArgSpec {
+                        name: "stepover",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For surface: mm between passes (default a tenth of the cutter).",
+                    },
+                    ArgSpec {
                         name: "step",
                         kind: ArgKind::Number,
                         required: false,
@@ -1316,6 +1322,14 @@ impl Registry {
                 build: |args| {
                     let operation = match text(args, "type")?.as_str() {
                         "holes" => cndt_model::cam::OperationDef::Holes,
+                        "surface" => cndt_model::cam::OperationDef::Surface {
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            stepover: optional_number(args, "stepover")?,
+                        },
                         "chamfer" => cndt_model::cam::OperationDef::Chamfer {
                             face: text(args, "face")?,
                             width: number(args, "width")?,
@@ -1446,7 +1460,7 @@ impl Registry {
                         name: "kind",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, face_mill or chamfer_mill.",
+                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill or chamfer_mill.",
                     },
                     ArgSpec {
                         name: "thread",
@@ -2911,11 +2925,12 @@ fn tool_kind(args: &Map<String, Value>) -> Result<cndt_model::cam::ToolKind, Str
         },
         "reamer" => K::Reamer,
         "end_mill" => K::EndMill,
+        "ball_mill" => K::BallMill,
         "face_mill" => K::FaceMill,
         "chamfer_mill" => K::ChamferMill,
         other => {
             return Err(format!(
-                "unknown tool kind {other:?}; use spot_drill, drill, tap, reamer, end_mill, face_mill or chamfer_mill"
+                "unknown tool kind {other:?}; use spot_drill, drill, tap, reamer, end_mill, ball_mill, face_mill or chamfer_mill"
             ));
         }
     })

@@ -30,6 +30,8 @@ pub enum ToolKind {
     Reamer,
     /// A flat end mill.
     EndMill,
+    /// A ball end mill, for 3D surfacing (decision 0052).
+    BallMill,
     /// A face mill.
     FaceMill,
     /// A 90° chamfer mill.
@@ -104,7 +106,7 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
         // An arbor-mounted cutter: short teeth, a body narrower than the
         // teeth, then the arbor.
         ToolKind::FaceMill => (6.0, 45.0, d * 0.8, (d.max(40.0), 40.0)),
-        ToolKind::EndMill => {
+        ToolKind::EndMill | ToolKind::BallMill => {
             let flute = (2.5 * d).max(8.0);
             (flute, flute + 1.5 * d + 10.0, d, holder(d))
         }
@@ -361,6 +363,17 @@ pub enum OperationDef {
         /// The tool; by default the library's first chamfer mill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
+    },
+    /// Finishes the part's surface from the spindle's side with a ball end
+    /// mill in parallel passes, stepping down in shallow levels (decision
+    /// 0052).
+    Surface {
+        /// The ball end mill; by default the library's largest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+        /// Millimetres between passes; by default a tenth of the cutter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stepover: Option<f64>,
     },
     /// Faces the stock down to the part's face on the side machined.
     Face {

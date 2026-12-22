@@ -174,7 +174,7 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [!] **M2 Conversion between machines** (decision 0041; needs M1 and its own record).
 - [!] **M3 G-code to Mazatrol, all units** (decisions 0041, 0043): needs a fresh clean-room session and files saved at
       the owner's controls.
-- [ ] **L10 3D milling** (Phase 6).
+- [x] **L10 3D milling** (Phase 6, decision 0052: parallel surfacing with a ball end mill only; no roughing, waterline or pencil passes).
 - [ ] **L11 Wire EDM** (Phase 7).
 - [ ] **L12 Expansion** (Phase 8): multi-axis and angled stock, web version, assemblies, plugin API.
 
