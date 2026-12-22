@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 cndt-cam-core.workspace = true
 cndt-geom.workspace = true
+rhai.workspace = true
 serde.workspace = true
 toml.workspace = true
 

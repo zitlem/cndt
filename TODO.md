@@ -55,7 +55,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
 
 ## D. Platform items the spec lists for v1.0
 
-- [ ] **D8 Post script hook in Rhai** (decision 0037, which approves the dependency). Done: block rewrite works;
+- [x] **D8 Post script hook in Rhai** (decision 0037, which approves the dependency). Done: block rewrite works;
       each limit and each forbidden access refuses with a message; golden files unchanged; `cargo xtask licenses`
       and `ci` exit 0.
 - [ ] **D9 Fixtures: boxes and cylinders in a setup** (decision 0038). Done: a test per shape where a tool entering

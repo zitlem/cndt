@@ -28,6 +28,9 @@ cndt-sketch = { path = "crates/sketch" }
 
 # External crates. Each must be AGPL-3.0 compatible; `cargo xtask licenses`
 # checks every crate in the dependency tree.
+# Post script hooks (decision 0037). Pinned: output depends on the version.
+# No clock, modules or floats, and no random hashing (rule 9).
+rhai = { version = "=1.27.0", default-features = false, features = ["std", "no_time", "no_module", "no_float", "no_custom_syntax"] }
 serde = { version = "1", features = ["derive"] }
 # Exact float parsing: a saved project must reopen bit for bit (rule 9).
 serde_json = { version = "1", features = ["float_roundtrip"] }
