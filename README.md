@@ -70,3 +70,7 @@ It is a public project and is meant to stay that way. Contributors keep their ow
 What you make with CNDT is yours. G-code, part files, and the post-processors, machine definitions and tool libraries you write for your own shop are not covered by this license.
 
 CNDT is an independent project. It is not affiliated with, endorsed by, or derived from any commercial CAD/CAM product.
+
+## Installers
+
+A `v*` tag builds a dmg (macOS), an NSIS installer (Windows) and an AppImage (Linux) with OpenCascade inside, kept as build artifacts. They are unsigned. The AppImage needs the system's graphics libraries (`libEGL`, `libGL`) and FUSE, which desktop distributions have.

@@ -112,7 +112,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfuse2
+          # The graphics libraries every desktop has; an AppImage leaves them
+          # to the system, since they belong to the video driver.
+          sudo apt-get install -y libfuse2 libegl1 libgl1
           app=$(find installer -name '*.AppImage' | head -1)
           chmod +x "$app"
           "$app" --self-check
