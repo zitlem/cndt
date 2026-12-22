@@ -350,8 +350,9 @@ impl Reader {
                         _ => Mode::Arc(ArcDirection::CounterClockwise),
                     };
                 }
-                "20" => self.metric = false,
-                "21" => self.metric = true,
+                // G70 and G71 are the Siemens words for G20 and G21.
+                "20" | "70" => self.metric = false,
+                "21" | "71" => self.metric = true,
                 "91" => {
                     // Only a bare G91 before a G90 is harmless; any move in
                     // it is refused below.
@@ -405,7 +406,10 @@ impl Reader {
                 description: String::new(),
             }));
         }
-        if let Some(feed) = f {
+        // With G4 alone, F is a Siemens dwell time, not a feed.
+        if let Some(feed) = f
+            && !(g("4") && axes.iter().all(Option::is_none))
+        {
             self.feed = Some(feed);
         }
         if let Some(rpm) = s {

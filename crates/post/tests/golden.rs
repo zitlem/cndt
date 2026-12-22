@@ -258,6 +258,27 @@ fn linuxcnc_mill_matches_golden() {
 }
 
 #[test]
+fn siemens_mill_matches_golden() {
+    check_golden("siemens-mill");
+}
+
+#[test]
+fn a_siemens_program_refuses_g58_and_reads_back() {
+    let mut program = sample();
+    program.work_offset = 5;
+    let error = load("siemens-mill").run(&program, APP_VERSION).unwrap_err();
+    assert!(
+        error.to_string().contains("G58 is not a work offset"),
+        "{error}"
+    );
+    program.work_offset = 4;
+    let post = load("siemens-mill");
+    let output = post.run(&program, APP_VERSION).unwrap();
+    let back = post.read_back(&output).unwrap();
+    assert_eq!(back.work_offset, 4);
+}
+
+#[test]
 fn canned_cycles_match_golden() {
     compare("fanuc-mill", "fanuc-mill-cycles", &cycles(true));
     compare("haas-mill", "haas-mill-cycles", &cycles(true));

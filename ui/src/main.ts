@@ -903,6 +903,7 @@ const TARGETS: Target[] = [
   { key: "fanuc-mill", label: text.targetNames["fanuc-mill"], post: "fanuc-mill" },
   { key: "haas-mill", label: text.targetNames["haas-mill"], post: "haas-mill" },
   { key: "linuxcnc-mill", label: text.targetNames["linuxcnc-mill"], post: "linuxcnc-mill" },
+  { key: "siemens-mill", label: text.targetNames["siemens-mill"], post: "siemens-mill" },
   { key: "mazak-smoothg", label: text.targetNames["mazak-smoothg"], post: "mazak-smoothg" },
   { key: "grbl", label: text.targetNames.grbl, post: "grbl" },
 ];

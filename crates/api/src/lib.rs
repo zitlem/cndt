@@ -127,7 +127,7 @@ pub enum Request {
     /// post. Replies `{gcode, notes}`; with `path`, also writes the G-code
     /// there.
     Post {
-        /// `fanuc-mill`, `haas-mill`, `linuxcnc-mill`, `mazak-smoothg` or
+        /// `fanuc-mill`, `haas-mill`, `linuxcnc-mill`, `siemens-mill`, `mazak-smoothg` or
         /// `grbl`. Not needed with `definition`.
         #[serde(default)]
         post: String,
@@ -579,6 +579,10 @@ const SHIPPED_POSTS: &[(&str, &str)] = &[
     (
         "linuxcnc-mill",
         include_str!("../../../posts/linuxcnc-mill.toml"),
+    ),
+    (
+        "siemens-mill",
+        include_str!("../../../posts/siemens-mill.toml"),
     ),
     (
         "mazak-smoothg",
