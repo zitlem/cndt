@@ -163,3 +163,23 @@ fn rest_machining_says_why_it_cannot() {
     let reply = s.post();
     assert!(reply.to_string().contains("smaller than"), "{reply}");
 }
+
+#[test]
+fn adaptive_clearing_posts_and_verifies_as_cleanly_as_a_plain_pocket() {
+    let (mut s, floor) = pocketed();
+    s.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "pocket", "floor": floor, "adaptive": true}),
+    );
+    let reply = s.post();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    check_golden("adaptive-pocket-mazak-smoothg", gcode);
+    assert!(gcode.contains("ADAPTIVE POCKET 5 MM DEEP"), "{gcode}");
+    // Nothing runs into stock or cuts into the part.
+    let problems = s.problems();
+    assert!(problems.is_empty(), "{problems:?}");
+    let verify = s.call(json!({"method": "verify", "post": "mazak-smoothg", "setups": [0]}));
+    let review = verify["result"]["review"].to_string();
+    assert!(!review.contains("below the model"), "{review}");
+}

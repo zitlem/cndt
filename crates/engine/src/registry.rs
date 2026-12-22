@@ -1195,10 +1195,16 @@ impl Registry {
                         description: "For pocket: clear a slot wider than the cutter by circles advancing along it.",
                     },
                     ArgSpec {
+                        name: "adaptive",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For pocket: adaptive clearing, holding the width the cutter takes.",
+                    },
+                    ArgSpec {
                         name: "step",
                         kind: ArgKind::Number,
                         required: false,
-                        description: "For trochoidal: mm each circle advances; by default a tenth of the cutter.",
+                        description: "For trochoidal: mm each circle advances (default a tenth of the cutter); for adaptive: mm of width taken (default 0.15 of the cutter).",
                     },
                     ArgSpec {
                         name: "tool",
@@ -1242,6 +1248,7 @@ impl Registry {
                             rest: args.contains_key("rest") && boolean(args, "rest")?,
                             trochoidal: args.contains_key("trochoidal")
                                 && boolean(args, "trochoidal")?,
+                            adaptive: args.contains_key("adaptive") && boolean(args, "adaptive")?,
                             step: optional_number(args, "step")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {

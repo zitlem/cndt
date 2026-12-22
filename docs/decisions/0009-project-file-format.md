@@ -278,3 +278,10 @@ A pocket operation may carry `"trochoidal": true` and a `"step"` (decision 0049)
 
 - **Why a version bump:** a version 40 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 42
+
+A pocket operation may carry `"adaptive": true` (decision 0050). It is left out when false.
+
+- **Why a version bump:** a version 41 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

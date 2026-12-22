@@ -341,8 +341,13 @@ pub enum OperationDef {
         /// cutter by circles that advance along it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         trochoidal: bool,
-        /// Millimetres each trochoidal circle advances; by default a tenth
-        /// of the cutter.
+        /// Adaptive clearing (decision 0050): hold the width of material
+        /// the cutter takes near `step`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        adaptive: bool,
+        /// Millimetres each trochoidal circle advances (by default a tenth
+        /// of the cutter), or the width adaptive clearing takes (by default
+        /// 0.15 of it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<f64>,
     },
