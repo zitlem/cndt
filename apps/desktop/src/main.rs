@@ -182,7 +182,40 @@ fn new_state() -> AppState {
     }
 }
 
+/// Builds a small solid and reports whether that worked, without opening a
+/// window: the installers' check that every library came with them
+/// (decision 0008, TODO D10).
+fn self_check() -> Result<(), String> {
+    let mut api = Api::new();
+    let requests = [
+        r#"{"method":"execute","command":"sketch.create","args":{"plane":"xy"}}"#,
+        r#"{"method":"execute","command":"sketch.add_rectangle","args":{"sketch":0,"from":{"x":0,"y":0},"to":{"x":10,"y":10}}}"#,
+        r#"{"method":"execute","command":"feature.extrude","args":{"sketch":0,"distance":5}}"#,
+    ];
+    for request in requests {
+        let reply = api.handle_json(request);
+        if !reply.contains("\"ok\":true") {
+            return Err(reply);
+        }
+    }
+    let mesh = api.body_mesh().map_err(|error| error.message)?;
+    if mesh.is_empty() {
+        return Err(String::from("the solid has no mesh"));
+    }
+    Ok(())
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--self-check") {
+        match self_check() {
+            Ok(()) => println!("self-check passed"),
+            Err(error) => {
+                eprintln!("self-check failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(new_state())
