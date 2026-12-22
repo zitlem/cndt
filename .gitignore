@@ -40,3 +40,4 @@ CLAUDE.local.md
 # Test scratch output (golden files themselves are committed)
 *.actual
 /tmp/
+apps/desktop/tauri.release.conf.json

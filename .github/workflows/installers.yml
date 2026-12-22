@@ -1,0 +1,136 @@
+# Installers for the three systems with OpenCascade inside (TODO D10).
+# Built on a version tag. Nothing is signed or released: the files are kept
+# as build artifacts for the owner to sign and publish.
+name: Installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - packaging/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install Tauri's Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev libfuse2 patchelf
+
+      # From conda-forge on every system, macOS too: its libraries can be
+      # moved, which Homebrew's cannot.
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: occt
+          create-args: occt=7.9.3
+          init-shell: bash
+          cache-environment: true
+
+      - name: Point the build at OpenCascade
+        run: |
+          prefix="$(cygpath -m "$CONDA_PREFIX" 2>/dev/null || echo "$CONDA_PREFIX")"
+          echo "PREFIX_DIR=$prefix" >> "$GITHUB_ENV"
+          echo "OCCT_DIR=$prefix" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$prefix/lib" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,@executable_path/../Frameworks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Build the interface
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+
+      # A first build, so the libraries the program needs can be listed.
+      - name: Build the program
+        run: cargo build --release --locked -p cndt-desktop --features tauri/custom-protocol
+
+      - name: List what the installer must carry
+        run: python3 packaging/prepare.py || python packaging/prepare.py
+
+      - name: Package
+        working-directory: apps/desktop
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then export LD_LIBRARY_PATH="$PREFIX_DIR/lib"; fi
+          ../../ui/node_modules/.bin/tauri build --config tauri.release.conf.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  # A fresh machine with no OpenCascade: the installed program must build a
+  # solid, which it cannot without its libraries.
+  check:
+    name: check (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ runner.os }}
+          path: installer
+
+      - name: Run the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2
+          app=$(find installer -name '*.AppImage' | head -1)
+          chmod +x "$app"
+          "$app" --self-check
+
+      - name: Install from the disk image and run
+        if: runner.os == 'macOS'
+        run: |
+          test ! -e /opt/homebrew/opt/opencascade
+          hdiutil attach "$(find installer -name '*.dmg' | head -1)" -mountpoint /Volumes/cndt
+          cp -R /Volumes/cndt/CNDT.app "$RUNNER_TEMP/"
+          "$RUNNER_TEMP/CNDT.app/Contents/MacOS/cndt-desktop" --self-check
+
+      - name: Install silently and run
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem installer -Recurse -Filter *.exe | Select-Object -First 1).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\CNDT" -Filter cndt-desktop.exe
+          $run = Start-Process $exe.FullName -ArgumentList '--self-check' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "self-check failed with $($run.ExitCode)" }
