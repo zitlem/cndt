@@ -271,3 +271,10 @@ A pocket operation may carry `"rest": true` (decision 0048). It is left out when
 
 - **Why a version bump:** a version 39 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 41
+
+A pocket operation may carry `"trochoidal": true` and a `"step"` (decision 0049). Both are left out when unset.
+
+- **Why a version bump:** a version 40 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

@@ -1558,6 +1558,131 @@ struct PocketOptions {
     /// For rest machining: the diameter of the end mill that cleared the
     /// pocket before (decision 0048).
     after: Option<f64>,
+    /// Trochoidal slotting, with each circle's advance if given (decision
+    /// 0049).
+    trochoidal: Option<Option<f64>>,
+}
+
+/// Default advance of a trochoidal circle, as a fraction of the cutter.
+const TROCHOID_STEP: f64 = 0.1;
+/// Depth per trochoidal level, as a fraction of the cutter.
+const TROCHOID_DEPTH_PER_PASS: f64 = 1.0;
+/// The least room between a trochoidal cutter and each slot's width.
+const TROCHOID_CLEARANCE: f64 = 0.2;
+
+/// Clears a slot wider than the cutter from the end `a` to the end `b` by
+/// full circles that advance along it, each level entered by a 3° helix in
+/// the round end (decision 0049). The cutter is at least half the slot's
+/// width, so neither the helix nor a circle leaves a core.
+#[allow(clippy::too_many_arguments)]
+fn trochoid_op(
+    number: u32,
+    cutter: &Tool,
+    setup: &Setup,
+    a: Point3,
+    b: Point3,
+    width: f64,
+    step: f64,
+    depth: f64,
+    raw_top: Option<f64>,
+) -> Operation {
+    let length = (b.x - a.x).hypot(b.y - a.y);
+    let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
+    let radius = width / 2.0 - cutter.diameter / 2.0;
+    // The points of a circle about the centre `d` along the slot: to the
+    // right of travel, and to the left.
+    let side = |d: f64, turn: f64, z: f64| {
+        Point3::new(
+            round3(a.x + ux * d + uy * radius * turn),
+            round3(a.y + uy * d - ux * radius * turn),
+            round3(z),
+        )
+    };
+    let centre =
+        |d: f64, z: f64| Point3::new(round3(a.x + ux * d), round3(a.y + uy * d), round3(z));
+    let top = raw_top.unwrap_or(0.0).max(0.0);
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let passes = ((depth / (cutter.diameter * TROCHOID_DEPTH_PER_PASS)).ceil() as usize).max(1);
+    let advances = (length / step).ceil().max(1.0) as usize;
+    let ramp_feed = cutter.feed / 2.0;
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    // Half a turn anticlockwise (climb milling inside the slot).
+    let half = |to: Point3, d: f64, z: f64, feed: f64| {
+        Step::Move(Move::Arc {
+            to,
+            center: centre(d, z),
+            direction: ArcDirection::CounterClockwise,
+            feed,
+        })
+    };
+    let mut above = top;
+    for k in 1..=passes {
+        let z = -depth * k as f64 / passes as f64;
+        let entry = side(0.0, 1.0, safe);
+        steps.push(Step::Move(Move::Rapid { to: entry }));
+        steps.push(Step::Move(Move::Rapid {
+            to: side(0.0, 1.0, top + 0.5),
+        }));
+        steps.push(Step::Move(Move::Linear {
+            to: side(0.0, 1.0, above),
+            feed: ramp_feed,
+        }));
+        let per_turn = std::f64::consts::TAU * radius * RAMP_DEGREES.to_radians().tan();
+        let turns = ((above - z) / per_turn).ceil().max(1.0) as usize;
+        let drop = (above - z) / turns as f64;
+        for t in 0..turns {
+            let from = above - drop * t as f64;
+            steps.push(half(
+                side(0.0, -1.0, from - drop / 2.0),
+                0.0,
+                from - drop / 2.0,
+                ramp_feed,
+            ));
+            steps.push(half(
+                side(0.0, 1.0, from - drop),
+                0.0,
+                from - drop,
+                ramp_feed,
+            ));
+        }
+        // One flat circle clears what the helix left, then advance.
+        for i in 0..=advances {
+            let d = length * i as f64 / advances as f64;
+            if i > 0 {
+                steps.push(Step::Move(Move::Linear {
+                    to: side(d, 1.0, z),
+                    feed: cutter.feed,
+                }));
+            }
+            steps.push(half(side(d, -1.0, z), d, z, cutter.feed));
+            steps.push(half(side(d, 1.0, z), d, z, cutter.feed));
+        }
+        steps.push(Step::Move(Move::Rapid {
+            to: side(length, 1.0, safe),
+        }));
+        above = z;
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Operation {
+        name: format!("Trochoidal slot {} mm", round3(width)),
+        steps,
+    }
 }
 
 /// How far the rest cutter may reach past the cleared area before a stretch
@@ -1859,6 +1984,7 @@ fn pocket(
         finish,
         raw_top,
         after,
+        trochoidal,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
@@ -1879,6 +2005,51 @@ fn pocket(
     let depth = -setup.program_point(point).z;
     if depth.is_nan() || depth <= 1e-6 {
         return Err(bad(String::from("the pocket's floor is not below Z0")));
+    }
+    if let Some(step) = trochoidal {
+        if finish > 0.0 || after.is_some() {
+            return Err(bad(String::from(
+                "trochoidal slotting takes no finishing allowance and no rest machining",
+            )));
+        }
+        let Some((a, b, width)) = slot_centreline(kernel, body, setup, index) else {
+            return Err(bad(String::from(
+                "trochoidal slotting needs a slot: two straight sides with round ends",
+            )));
+        };
+        let fits = |t: &Tool| {
+            t.kind == ToolKind::EndMill
+                && t.diameter >= width / 2.0 - 1e-9
+                && t.diameter <= width - TROCHOID_CLEARANCE
+        };
+        let chosen = match tool {
+            Some(n) => library.tools.get(&n).filter(|t| fits(t)).map(|t| (n, t)),
+            None => library
+                .tools
+                .iter()
+                .filter(|(_, t)| fits(t))
+                .max_by(|a, b| a.1.diameter.total_cmp(&b.1.diameter).then(b.0.cmp(a.0)))
+                .map(|(n, t)| (*n, t)),
+        };
+        let Some((number, cutter)) = chosen else {
+            return Err(bad(format!(
+                "trochoidal slotting a {width} mm slot needs an end mill from {} to {} mm",
+                round3(width / 2.0),
+                round3(width - TROCHOID_CLEARANCE)
+            )));
+        };
+        let step = step.unwrap_or(cutter.diameter * TROCHOID_STEP);
+        if !(step.is_finite() && step >= 0.05 && step <= cutter.diameter * 0.25) {
+            return Err(bad(format!(
+                "the step must be from 0.05 to {} mm (a quarter of the cutter), not {step}",
+                round3(cutter.diameter * 0.25)
+            )));
+        }
+        let mid = Point3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, 0.0);
+        floor_open(kernel, body, setup, &[a, b, mid], depth)?;
+        return Ok(trochoid_op(
+            number, cutter, setup, a, b, width, step, depth, raw_top,
+        ));
     }
     // A slot exactly as wide as an end mill: cut along its centreline in
     // one width (decision 0031), unless a finishing allowance asks for a
@@ -2623,6 +2794,8 @@ pub fn detect(
                 tool: None,
                 finish: None,
                 rest: false,
+                trochoidal: false,
+                step: None,
             }),
             Err(e) => notes.push(format!("no pocket at {floor}: {e}")),
         }
@@ -2936,6 +3109,8 @@ fn plan_entry(
                 tool,
                 finish,
                 rest,
+                trochoidal,
+                step,
             } => {
                 let after = if rest {
                     Some(match pocketed.get(floor.as_str()) {
@@ -2965,13 +3140,15 @@ fn plan_entry(
                         finish: finish.unwrap_or(0.0),
                         raw_top: raw_top(document, &setup, faced),
                         after,
+                        trochoidal: trochoidal.then_some(step),
                     },
                 )?;
                 let used = planned.steps.iter().find_map(|step| match step {
                     Step::Event(Event::ToolChange { number, .. }) => library.tools.get(number),
                     _ => None,
                 });
-                let slot = planned.name.starts_with("Slot ");
+                let slot =
+                    planned.name.starts_with("Slot ") || planned.name.starts_with("Trochoidal ");
                 pocketed.insert(floor, used.filter(|_| !slot).map(|t| t.diameter));
                 program.operations.push(planned);
             }
@@ -4153,6 +4330,8 @@ mod tests {
                 tool,
                 finish: None,
                 rest: false,
+                trochoidal: false,
+                step: None,
             },
         })
         .unwrap();
@@ -4277,6 +4456,8 @@ mod tests {
             tool: None,
             finish: None,
             rest: false,
+            trochoidal: false,
+            step: None,
         })
         .unwrap_err();
         assert!(
@@ -4289,6 +4470,8 @@ mod tests {
             tool: None,
             finish: None,
             rest: false,
+            trochoidal: false,
+            step: None,
         })
         .unwrap_err();
         assert!(got.to_string().len() > 10, "{got:?}");

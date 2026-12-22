@@ -337,6 +337,14 @@ pub enum OperationDef {
         /// operation on this floor could not reach, with a smaller end mill.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         rest: bool,
+        /// Trochoidal slotting (decision 0049): clear a slot wider than the
+        /// cutter by circles that advance along it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        trochoidal: bool,
+        /// Millimetres each trochoidal circle advances; by default a tenth
+        /// of the cutter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<f64>,
     },
     /// Mills the 45° chamfers round every edge of a flat face (its outline
     /// and every hole and opening in it) with a 90° chamfer mill.
