@@ -13,7 +13,7 @@ const RADIUS_CELLS: i64 = 24;
 const STEP_MIN2: i64 = 20;
 const STEP_MAX2: i64 = 30;
 /// How far above the target width a step may go.
-pub const ENGAGEMENT_SLACK: f64 = 1.25;
+pub const ENGAGEMENT_SLACK: f64 = 1.15;
 /// The least width, as a share of the target, a run goes on for.
 const FOLLOW: f64 = 0.1;
 /// Where a new run may start, best first: climbing and long enough to be
@@ -365,7 +365,9 @@ pub fn plan(polygon: &[[f64; 2]], radius: f64, engagement: f64) -> Result<Plan, 
             }
         }
     }
-    let reach = radius - h;
+    // Half a cell short of the wall: a whole cell short left a band the
+    // cutter met but the grid did not know of, and it cut wide in corners.
+    let reach = radius - h / 2.0;
     let mut last = polygon.last().copied().unwrap_or_default();
     for &q in polygon {
         let cell = |v: f64, o: f64| ((v - o) / h).floor() as i64;
@@ -629,28 +631,20 @@ mod tests {
         }
         let limit = 1.5 * ENGAGEMENT_SLACK * 1.15;
         let (widest, over) = replay(&plan, 5.0, [30.0, 20.0], limit);
-        assert!(widest <= 1.5 * 1.8, "widest {widest}");
+        assert!(widest <= 1.5 * 1.3, "widest {widest}");
         assert!(over < 0.02, "over {over}, widest {widest}");
-        let length: f64 = plan
-            .runs
-            .iter()
-            .flat_map(|r| r.windows(2))
-            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-            .sum();
-        println!(
-            "STATS runs={} points={} length={length:.0} widest={widest:.2} over={over:.3} left={:.4}",
-            plan.runs.len(),
-            plan.runs.iter().map(Vec::len).sum::<usize>(),
-            plan.left
-        );
-        for r in &plan.runs {
-            println!(
-                "RUN {}",
-                r.iter()
-                    .map(|p| format!("{},{}", p[0], p[1]))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
+    }
+
+    #[test]
+    fn no_pocket_shape_or_cutter_cuts_much_wider_than_asked() {
+        for [w, h] in [[30.0, 20.0], [50.0, 12.0], [25.0, 25.0], [17.0, 9.0]] {
+            for (r, e) in [(5.0, 1.5), (3.0, 0.9), (3.0, 1.8), (6.0, 1.2), (4.0, 0.6)] {
+                let sides = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+                let plan = plan(&sides, r, e).unwrap();
+                let (widest, _) = replay(&plan, r, [w, h], e * 1.5);
+                assert!(widest <= e * 1.45, "{w} x {h}, r {r}, {e}: {widest}");
+                assert!(plan.unreached < 0.001, "{w} x {h}, r {r}, {e}");
+            }
         }
     }
 
