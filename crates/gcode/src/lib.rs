@@ -125,8 +125,23 @@ pub struct Segment {
     pub to: Point3,
 }
 
-/// An XY arc (or helix) as chords, 96 to the full circle.
+/// An XY arc (or helix) as chords.
 fn chords(out: &mut Vec<Segment>, from: Point3, to: Point3, c: Point3, direction: ArcDirection) {
+    let mut previous = from;
+    for next in arc_points(from, to, c, direction) {
+        out.push(Segment {
+            rapid: false,
+            from: previous,
+            to: next,
+        });
+        previous = next;
+    }
+}
+
+/// The ends of the straight pieces of an XY arc, 96 to the full circle, Z
+/// going along evenly; the last is `to` exactly. Equal ends make a full
+/// circle.
+fn arc_points(from: Point3, to: Point3, c: Point3, direction: ArcDirection) -> Vec<Point3> {
     use std::f64::consts::TAU;
     let radius = (from.x - c.x).hypot(from.y - c.y);
     let a0 = (from.y - c.y).atan2(from.x - c.x);
@@ -138,26 +153,21 @@ fn chords(out: &mut Vec<Segment>, from: Point3, to: Point3, c: Point3, direction
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let n = (sweep / TAU * 96.0).ceil().max(2.0) as u32;
-    let mut previous = from;
-    for k in 1..=n {
-        let f = f64::from(k) / f64::from(n);
-        let a = if ccw { a0 + sweep * f } else { a0 - sweep * f };
-        let next = if k == n {
-            to
-        } else {
-            Point3::new(
-                c.x + radius * a.cos(),
-                c.y + radius * a.sin(),
-                from.z + (to.z - from.z) * f,
-            )
-        };
-        out.push(Segment {
-            rapid: false,
-            from: previous,
-            to: next,
-        });
-        previous = next;
-    }
+    (1..=n)
+        .map(|k| {
+            let f = f64::from(k) / f64::from(n);
+            let a = if ccw { a0 + sweep * f } else { a0 - sweep * f };
+            if k == n {
+                to
+            } else {
+                Point3::new(
+                    c.x + radius * a.cos(),
+                    c.y + radius * a.sin(),
+                    from.z + (to.z - from.z) * f,
+                )
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,8 +512,11 @@ impl State {
             );
             return;
         }
-        let circle =
-            matches!(self.mode, Mode::Arc(_)) && (get('I').is_some() || get('J').is_some());
+        // A full circle names only its centre, by the two words of the plane.
+        let centre = [get('I'), get('J'), get('K')];
+        let [first, second, _] = plane_axes(self.plane);
+        let circle = matches!(self.mode, Mode::Arc(_))
+            && (centre[first].is_some() || centre[second].is_some());
         if dwell || (axes.iter().all(Option::is_none) && !circle) {
             return;
         }
@@ -520,12 +533,21 @@ impl State {
         }
         match self.mode {
             Mode::None => self.lost("a move with no motion code before it"),
+            Mode::Cycle if self.plane != 17 => {
+                self.lost("drilling cycles along X or Y (G18, G19) are not drawn yet");
+            }
             Mode::Cycle => self.hole(axes, get('R'), get('L').or_else(|| get('K'))),
-            mode => self.motion(mode, axes, [get('I'), get('J')], get('R')),
+            mode => self.motion(mode, axes, centre, get('R')),
         }
     }
 
-    fn motion(&mut self, mode: Mode, axes: [Option<f64>; 3], ij: [Option<f64>; 2], r: Option<f64>) {
+    fn motion(
+        &mut self,
+        mode: Mode,
+        axes: [Option<f64>; 3],
+        centre_words: [Option<f64>; 3],
+        r: Option<f64>,
+    ) {
         let from = self.point();
         let next = [0, 1, 2].map(|i| self.target(i, axes[i]));
         self.at = next;
@@ -545,35 +567,51 @@ impl State {
                 }
             }
             Mode::Arc(direction) => {
-                if self.plane != 17 {
-                    self.lost("arcs in the XZ and YZ planes (G18, G19) are not drawn yet");
-                    return;
-                }
                 let Some(from) = from else {
                     self.lost("an arc from an unknown position");
                     return;
                 };
+                // The arc is worked out in its plane, as if it were XY, and
+                // the third axis goes along evenly.
+                let [u, v, w] = plane_axes(self.plane);
+                let flat = |p: Point3| {
+                    let p = [p.x, p.y, p.z];
+                    Point3::new(p[u], p[v], p[w])
+                };
+                let (start, end) = (flat(from), flat(to));
+                let offset = |i: usize| centre_words[i].unwrap_or(0.0) * self.scale;
                 let center = match r {
-                    Some(r) => radius_center(from, to, r * self.scale, direction),
-                    None if ij.iter().any(Option::is_some) => Some(Point3::new(
-                        from.x + ij[0].unwrap_or(0.0) * self.scale,
-                        from.y + ij[1].unwrap_or(0.0) * self.scale,
-                        from.z,
-                    )),
+                    Some(r) => radius_center(start, end, r * self.scale, direction),
+                    None if centre_words[u].is_some() || centre_words[v].is_some() => Some(
+                        Point3::new(start.x + offset(u), start.y + offset(v), start.z),
+                    ),
                     None => None,
                 };
                 let radius = |c: Point3, p: Point3| (p.x - c.x).hypot(p.y - c.y);
                 match center {
                     Some(c)
-                        if radius(c, from) > ARC_TOLERANCE
-                            && (radius(c, from) - radius(c, to)).abs() <= ARC_TOLERANCE =>
+                        if radius(c, start) > ARC_TOLERANCE
+                            && (radius(c, start) - radius(c, end)).abs() <= ARC_TOLERANCE =>
                     {
-                        self.emit(Move::Arc {
-                            to,
-                            center: c,
-                            direction,
-                            feed: self.feed,
-                        });
+                        if self.plane == 17 {
+                            self.emit(Move::Arc {
+                                to,
+                                center: c,
+                                direction,
+                                feed: self.feed,
+                            });
+                        } else {
+                            // The toolpath has arcs in XY only: draw this one
+                            // as short straight pieces.
+                            for p in arc_points(start, end, c, direction) {
+                                let mut xyz = [0.0; 3];
+                                (xyz[u], xyz[v], xyz[w]) = (p.x, p.y, p.z);
+                                self.emit(Move::Linear {
+                                    to: Point3::new(xyz[0], xyz[1], xyz[2]),
+                                    feed: self.feed,
+                                });
+                            }
+                        }
                     }
                     _ => self.lost("an arc whose centre or radius does not fit its ends"),
                 }
@@ -633,6 +671,17 @@ impl State {
             });
             self.at = [Some(x), Some(y), Some(back)];
         }
+    }
+}
+
+/// The plane's first and second axes, in the order that makes `G3` turn
+/// from the first to the second, and the one across it: XY for `G17`, ZX for
+/// `G18`, YZ for `G19`.
+const fn plane_axes(plane: u8) -> [usize; 3] {
+    match plane {
+        18 => [2, 0, 1],
+        19 => [1, 2, 0],
+        _ => [0, 1, 2],
     }
 }
 

@@ -196,3 +196,55 @@ fn an_undecidable_macro_call_is_skipped_but_an_alarm_stops() {
     let alarm = interpret(&text("#3000=1"), false);
     assert_eq!(ends(&alarm).len(), 1);
 }
+
+#[test]
+fn arcs_in_the_xz_and_yz_planes_are_drawn_as_chords() {
+    // A quarter turn of radius 10 about the origin. In G18 the plane is ZX:
+    // G3 turns from Z towards X, so from +X it goes on to -Z. In G19 it is
+    // YZ, and G3 turns from +Y to +Z.
+    for (text, start, end, across) in [
+        (
+            "G18 G3 X0 Z-10. I-10. K0 F50",
+            [10.0, 0.0, 0.0],
+            [0.0, 0.0, -10.0],
+            1,
+        ),
+        (
+            "G19 G3 Y0 Z10. J-10. K0 F50",
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            0,
+        ),
+    ] {
+        let program = format!(
+            "G21 G90 G0 X{} Y{} Z{}\n{text}\n",
+            start[0], start[1], start[2]
+        );
+        let plot = interpret(&program, false);
+        assert!(!plot.incomplete(), "{:?}", plot.notes);
+        let points = ends(&plot);
+        assert!(points.len() > 10, "{points:?}");
+        assert!(near(points[points.len() - 1], end), "{text}: {points:?}");
+        for p in &points[1..] {
+            assert!((p[0].hypot(p[1]).hypot(p[2]) - 10.0).abs() < 1e-9, "{p:?}");
+            assert!(p[across].abs() < 1e-9, "{p:?}");
+        }
+        // The short way round: nothing leaves the quadrant.
+        let low = [0, 1, 2].map(|a| f64::min(start[a], end[a]) - 1e-9);
+        let high = [0, 1, 2].map(|a| f64::max(start[a], end[a]) + 1e-9);
+        assert!(
+            points
+                .iter()
+                .all(|p| (0..3).all(|a| (low[a]..=high[a]).contains(&p[a]))),
+            "{text}: {points:?}"
+        );
+        assert!(plot.lines[1..].iter().all(|l| *l == 2));
+    }
+}
+
+#[test]
+fn a_drilling_cycle_in_another_plane_is_not_drawn() {
+    let plot = interpret("G21 G18 G90 G0 X0 Y0 Z50.\nG81 X5. R2. Z-10. F80\n", false);
+    assert!(plot.incomplete());
+    assert_eq!(moves(&plot).len(), 1);
+}
