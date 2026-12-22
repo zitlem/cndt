@@ -1248,13 +1248,19 @@ impl Registry {
                         name: "kind",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "spot_drill, drill, tap, reamer, end_mill, face_mill or chamfer_mill.",
+                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, face_mill or chamfer_mill.",
                     },
                     ArgSpec {
                         name: "thread",
                         kind: ArgKind::Text,
                         required: false,
                         description: "For a tap: its thread, such as M6x1.0.",
+                    },
+                    ArgSpec {
+                        name: "pitch",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For a thread mill: the thread pitch in mm.",
                     },
                     ArgSpec {
                         name: "diameter",
@@ -1335,6 +1341,8 @@ impl Registry {
                             ));
                         }
                     };
+                    // Checked whatever the kind, so a bad value is named.
+                    optional_number(args, "pitch")?;
                     let tool = cndt_model::cam::Tool {
                         kind: tool_kind(args)?,
                         diameter: number(args, "diameter")?,
@@ -2699,6 +2707,9 @@ fn tool_kind(args: &Map<String, Value>) -> Result<cndt_model::cam::ToolKind, Str
         "drill" => K::Drill,
         "tap" => K::Tap {
             thread: text(args, "thread")?,
+        },
+        "thread_mill" => K::ThreadMill {
+            pitch: number(args, "pitch")?,
         },
         "reamer" => K::Reamer,
         "end_mill" => K::EndMill,
