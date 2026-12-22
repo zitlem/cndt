@@ -160,7 +160,7 @@ From the "Known gap" in `docs/safety.md`. Same rules as above.
 Asked for by the owner on 2026-11-30. One decision record per item before code. Nothing here passes an exit gate.
 
 - [x] **L1 Thread milling** (Phase 4).
-- [ ] **L2 Rest machining** (Phase 4).
+- [x] **L2 Rest machining** (Phase 4, decision 0048).
 - [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
 - [x] **L5 Siemens post** (Phase 4), unverified.
 - [x] **L7 Loft** (decision 0046).

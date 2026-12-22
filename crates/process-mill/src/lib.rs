@@ -1555,6 +1555,295 @@ struct PocketOptions {
     finish: f64,
     /// How high the unfaced stock stands above Z0, if nothing faced it.
     raw_top: Option<f64>,
+    /// For rest machining: the diameter of the end mill that cleared the
+    /// pocket before (decision 0048).
+    after: Option<f64>,
+}
+
+/// How far the rest cutter may reach past the cleared area before a stretch
+/// of its path counts as cutting something.
+const REST_TOLERANCE: f64 = 0.01;
+/// Spacing of the points at which a path is tested for rest material.
+const REST_SAMPLE: f64 = 0.05;
+
+impl Piece {
+    /// The arc's start angle and signed sweep (anticlockwise positive).
+    fn angles(start: Point3, end: Point3, center: Point3, ccw: bool) -> (f64, f64) {
+        let tau = std::f64::consts::TAU;
+        let a0 = (start.y - center.y).atan2(start.x - center.x);
+        let a1 = (end.y - center.y).atan2(end.x - center.x);
+        let sweep = if ccw {
+            (a1 - a0).rem_euclid(tau)
+        } else {
+            -(a0 - a1).rem_euclid(tau)
+        };
+        if sweep.abs() < 1e-12 {
+            (a0, if ccw { tau } else { -tau })
+        } else {
+            (a0, sweep)
+        }
+    }
+
+    /// The point a fraction `t` of the way along.
+    fn point_at(&self, t: f64) -> Point3 {
+        match *self {
+            Self::Line { start, end } => Point3::new(
+                start.x + (end.x - start.x) * t,
+                start.y + (end.y - start.y) * t,
+                start.z,
+            ),
+            Self::Arc {
+                start,
+                end,
+                center,
+                ccw,
+            } => {
+                let r = (start.x - center.x).hypot(start.y - center.y);
+                let (a0, sweep) = Self::angles(start, end, center, ccw);
+                let a = a0 + sweep * t;
+                Point3::new(center.x + r * a.cos(), center.y + r * a.sin(), start.z)
+            }
+        }
+    }
+
+    /// The stretch from fraction `t0` to fraction `t1`.
+    fn stretch(&self, t0: f64, t1: f64) -> Self {
+        let round = |p: Point3| Point3::new(round3(p.x), round3(p.y), round3(p.z));
+        let start = round(self.point_at(t0));
+        let end = round(self.point_at(t1));
+        match *self {
+            Self::Line { .. } => Self::Line { start, end },
+            Self::Arc { center, ccw, .. } => Self::Arc {
+                start,
+                end,
+                center,
+                ccw,
+            },
+        }
+    }
+
+    /// The distance from `p` to the nearest point of the piece, in plan.
+    fn distance(&self, p: Point3) -> f64 {
+        let to = |q: Point3| (p.x - q.x).hypot(p.y - q.y);
+        match *self {
+            Self::Line { start, end } => {
+                let (dx, dy) = (end.x - start.x, end.y - start.y);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 1e-12 {
+                    (((p.x - start.x) * dx + (p.y - start.y) * dy) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                to(self.point_at(t))
+            }
+            Self::Arc {
+                start,
+                end,
+                center,
+                ccw,
+            } => {
+                let r = (start.x - center.x).hypot(start.y - center.y);
+                let (a0, sweep) = Self::angles(start, end, center, ccw);
+                let a = (p.y - center.y).atan2(p.x - center.x);
+                let tau = std::f64::consts::TAU;
+                let turned = if sweep > 0.0 {
+                    (a - a0).rem_euclid(tau)
+                } else {
+                    (a0 - a).rem_euclid(tau)
+                };
+                if turned <= sweep.abs() {
+                    ((p.x - center.x).hypot(p.y - center.y) - r).abs()
+                } else {
+                    to(start).min(to(end))
+                }
+            }
+        }
+    }
+}
+
+/// The stretches of the closed path `path` where a cutter reaches material
+/// left by a larger one whose centre ran along `core` and inside it: those
+/// further than `limit` from `core`. `None` if that is the whole path, which
+/// then has no point where the cutter can start in cleared space.
+fn rest_chains(path: &[Piece], core: &[Piece], limit: f64) -> Option<Vec<Vec<Piece>>> {
+    let kept = |p: Point3| {
+        core.iter()
+            .map(|c| c.distance(p))
+            .fold(f64::INFINITY, f64::min)
+            > limit
+    };
+    let mut chains: Vec<Vec<Piece>> = Vec::new();
+    // Whether the last chain runs on into the next stretch.
+    let mut open = false;
+    let mut whole = true;
+    let starts_kept = path.first().is_some_and(|p| kept(p.point_at(0.0)));
+    for piece in path {
+        let n = (piece_length(piece) / REST_SAMPLE).ceil().max(1.0) as usize;
+        let at = |k: usize| k as f64 / n as f64;
+        // Where between two samples the answer changes.
+        let change = |mut a: f64, mut b: f64, was: bool| {
+            for _ in 0..30 {
+                let m = (a + b) / 2.0;
+                if kept(piece.point_at(m)) == was {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            (a + b) / 2.0
+        };
+        let mut was = kept(piece.point_at(0.0));
+        let mut from = 0.0;
+        let mut push = |a: f64, b: f64, open: &mut bool| {
+            if b - a > 1e-9 {
+                let stretch = piece.stretch(a, b);
+                match chains.last_mut() {
+                    Some(chain) if *open => chain.push(stretch),
+                    _ => chains.push(vec![stretch]),
+                }
+                *open = true;
+            }
+        };
+        for k in 1..=n {
+            let now = kept(piece.point_at(at(k)));
+            if now != was {
+                let t = change(at(k - 1), at(k), was);
+                if was {
+                    push(from, t, &mut open);
+                    open = false;
+                } else {
+                    from = t;
+                }
+                was = now;
+                whole = false;
+            }
+            whole &= now;
+        }
+        if was {
+            push(from, 1.0, &mut open);
+        } else {
+            open = false;
+            whole = false;
+        }
+    }
+    if whole && starts_kept {
+        return None;
+    }
+    // A chain across the path's start was found in two halves.
+    if starts_kept
+        && open
+        && chains.len() > 1
+        && let Some(mut last) = chains.pop()
+        && let Some(first) = chains.first_mut()
+    {
+        last.append(first);
+        *first = last;
+    }
+    Some(chains)
+}
+
+/// Cuts what the previous cutter left: the stretches of the small cutter's
+/// offset loops that reach past what that one cleared, innermost first. Each
+/// starts where the small cutter lies wholly in cleared space, so it is fed
+/// straight down there (decision 0048).
+#[allow(clippy::too_many_arguments)]
+fn rest_op(
+    number: u32,
+    cutter: &Tool,
+    previous: f64,
+    rebuilt_body: &cndt_kernel::Body,
+    kernel: &dyn cndt_kernel::Kernel,
+    setup: &Setup,
+    face: u32,
+    depth: f64,
+    raw_top: Option<f64>,
+) -> Result<Operation, CamError> {
+    let bad = |reason: &str| CamError::Contour(reason.to_owned());
+    let (r, big) = (cutter.diameter / 2.0, previous / 2.0);
+    let core = inner_loop(kernel, rebuilt_body, setup, face, big)
+        .ok_or_else(|| bad("rest machining needs the previous cutter's path to be one loop"))?;
+    if inner_loop(kernel, rebuilt_body, setup, face, r).is_none() {
+        return Err(bad("the rest cutter does not fit the pocket"));
+    }
+    let limit = big - r + REST_TOLERANCE;
+    let mut offsets = Vec::new();
+    let mut offset = r;
+    while offset < big - REST_TOLERANCE && offsets.len() <= 500 {
+        offsets.push(offset);
+        offset += cutter.diameter * POCKET_STEPOVER;
+    }
+    let mut chains = Vec::new();
+    for offset in offsets.into_iter().rev() {
+        // An offset that splits the outline gives no loop: the ones nearer
+        // the wall still follow it.
+        let Some(path) = inner_loop(kernel, rebuilt_body, setup, face, offset) else {
+            continue;
+        };
+        chains.extend(rest_chains(&path, &core, limit).ok_or_else(|| {
+            bad("the previous cutter cleared nothing beside one of the loops: pocket it instead")
+        })?);
+    }
+    if chains.is_empty() {
+        return Err(bad("the previous cutter leaves nothing this one can reach"));
+    }
+    let samples: Vec<Point3> = chains
+        .iter()
+        .flatten()
+        .map(|piece| piece.point_at(0.5))
+        .collect();
+    floor_open(kernel, rebuilt_body, setup, &samples, depth)?;
+    // A narrow spot is cut full width, so take a slot's depth per pass.
+    let passes = ((depth / (cutter.diameter * POCKET_DEPTH_PER_PASS / 2.0)).ceil() as usize).max(1);
+    let top = raw_top.unwrap_or(0.0).max(0.0);
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let ramp_feed = cutter.feed / 2.0;
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    for chain in &chains {
+        let Some(start) = chain.first().map(|p| p.point_at(0.0)) else {
+            continue;
+        };
+        let at = |z: f64| Point3::new(round3(start.x), round3(start.y), round3(z));
+        steps.push(Step::Move(Move::Rapid { to: at(safe) }));
+        steps.push(Step::Move(Move::Rapid { to: at(top + 0.5) }));
+        for k in 1..=passes {
+            let z = round3(-depth * k as f64 / passes as f64);
+            if k > 1 {
+                steps.push(Step::Move(Move::Rapid { to: at(top + 0.5) }));
+            }
+            steps.push(Step::Move(Move::Linear {
+                to: at(z),
+                feed: ramp_feed,
+            }));
+            for piece in chain {
+                steps.push(Step::Move(piece_move(piece, z, cutter.feed)));
+            }
+            let end = chain.last().map_or(start, |p| p.point_at(1.0));
+            steps.push(Step::Move(Move::Rapid {
+                to: Point3::new(round3(end.x), round3(end.y), safe),
+            }));
+        }
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: format!("Rest pocket {} mm deep", round3(depth)),
+        steps,
+    })
 }
 
 fn pocket(
@@ -1569,6 +1858,7 @@ fn pocket(
         tool,
         finish,
         raw_top,
+        after,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
@@ -1593,7 +1883,8 @@ fn pocket(
     // A slot exactly as wide as an end mill: cut along its centreline in
     // one width (decision 0031), unless a finishing allowance asks for a
     // separate lap.
-    if finish <= 0.0
+    if after.is_none()
+        && finish <= 0.0
         && let Some((a, b, width)) = slot_centreline(kernel, body, setup, index)
     {
         let matches = |t: &Tool| t.kind == ToolKind::EndMill && (t.diameter - width).abs() < 0.01;
@@ -1626,7 +1917,8 @@ fn pocket(
         })
         .fold(f64::INFINITY, f64::min);
     let fits = |t: &Tool| {
-        t.diameter / 2.0 <= tightest + 1e-9
+        after.is_none_or(|previous| t.diameter < previous - 0.01)
+            && t.diameter / 2.0 <= tightest + 1e-9
             && inner_loop(kernel, body, setup, index, t.diameter / 2.0 + finish).is_some()
     };
     let (number, cutter) = match tool {
@@ -1635,6 +1927,13 @@ fn pocket(
                 .tools
                 .get(&n)
                 .ok_or_else(|| CamError::NoTool(format!("tool {n}")))?;
+            if let Some(previous) = after
+                && t.diameter >= previous - 0.01
+            {
+                return Err(bad(format!(
+                    "rest machining needs a cutter smaller than the {previous} mm one before it"
+                )));
+            }
             if !fits(t) {
                 return Err(bad(format!(
                     "tool {n} ({} mm) does not fit the pocket",
@@ -1653,6 +1952,16 @@ fn pocket(
                 CamError::NoTool(String::from("end mill small enough for the pocket"))
             })?,
     };
+    if let Some(previous) = after {
+        if finish > 0.0 {
+            return Err(bad(String::from(
+                "a rest pocket takes no finishing allowance",
+            )));
+        }
+        return rest_op(
+            number, cutter, previous, body, kernel, setup, index, depth, raw_top,
+        );
+    }
     let r = cutter.diameter / 2.0;
     // Loops from the wall (less the finishing allowance) inwards, then cut
     // from the middle outwards.
@@ -2313,6 +2622,7 @@ pub fn detect(
                 floor,
                 tool: None,
                 finish: None,
+                rest: false,
             }),
             Err(e) => notes.push(format!("no pocket at {floor}: {e}")),
         }
@@ -2604,6 +2914,9 @@ fn plan_entry(
     let mut taps = Vec::new();
     // Whether an operation before the holes has faced the stock.
     let mut faced = false;
+    // The cutter each floor has been pocketed with so far, for rest
+    // machining; `None` once it was milled as a slot.
+    let mut pocketed: BTreeMap<&str, Option<f64>> = BTreeMap::new();
     for op in &entry.setup.operations {
         if cancel() {
             return Err(CamError::Cancelled);
@@ -2622,8 +2935,26 @@ fn plan_entry(
                 ref floor,
                 tool,
                 finish,
+                rest,
             } => {
-                program.operations.push(pocket(
+                let after = if rest {
+                    Some(match pocketed.get(floor.as_str()) {
+                        Some(Some(diameter)) => *diameter,
+                        Some(None) => {
+                            return Err(CamError::Contour(String::from(
+                                "there is no rest to machine in a slot milled along its centreline",
+                            )));
+                        }
+                        None => {
+                            return Err(CamError::Contour(String::from(
+                                "rest machining needs a pocket operation on the same floor before it",
+                            )));
+                        }
+                    })
+                } else {
+                    None
+                };
+                let planned = pocket(
                     rebuilt,
                     kernel,
                     &setup,
@@ -2633,8 +2964,16 @@ fn plan_entry(
                         tool,
                         finish: finish.unwrap_or(0.0),
                         raw_top: raw_top(document, &setup, faced),
+                        after,
                     },
-                )?);
+                )?;
+                let used = planned.steps.iter().find_map(|step| match step {
+                    Step::Event(Event::ToolChange { number, .. }) => library.tools.get(number),
+                    _ => None,
+                });
+                let slot = planned.name.starts_with("Slot ");
+                pocketed.insert(floor, used.filter(|_| !slot).map(|t| t.diameter));
+                program.operations.push(planned);
             }
             OperationDef::Contour {
                 ref face,
@@ -3813,6 +4152,7 @@ mod tests {
                 floor,
                 tool,
                 finish: None,
+                rest: false,
             },
         })
         .unwrap();
@@ -3846,6 +4186,49 @@ mod tests {
         assert_eq!(
             got,
             CamError::NoTool(String::from("end mill small enough for the pocket"))
+        );
+    }
+
+    #[test]
+    fn rest_stretches_are_the_parts_far_from_the_cleared_path() {
+        let p = |x, y| Point3::new(x, y, 0.0);
+        let line = |a, b| Piece::Line { start: a, end: b };
+        // A 20 mm square path starting at a corner, with the cleared path a
+        // short piece in its middle: everything further than 12 mm from it
+        // is the four corners, and the one at the start stays in one piece.
+        let square = [
+            line(p(0.0, 0.0), p(20.0, 0.0)),
+            line(p(20.0, 0.0), p(20.0, 20.0)),
+            line(p(20.0, 20.0), p(0.0, 20.0)),
+            line(p(0.0, 20.0), p(0.0, 0.0)),
+        ];
+        let core = [line(p(9.9, 10.0), p(10.1, 10.0))];
+        let chains = rest_chains(&square, &core, 12.0).unwrap();
+        assert_eq!(chains.len(), 4, "{chains:?}");
+        assert!(chains.iter().all(|c| c.len() == 2), "{chains:?}");
+        // Nothing far enough: no stretches. Everything far: no safe start.
+        assert!(rest_chains(&square, &core, 30.0).unwrap().is_empty());
+        assert!(rest_chains(&square, &core, 1.0).is_none());
+        // An arc is split into arcs about the same centre.
+        let circle = [Piece::Arc {
+            start: p(5.0, 0.0),
+            end: p(5.0, 0.0),
+            center: p(0.0, 0.0),
+            ccw: true,
+        }];
+        let chains = rest_chains(&circle, &[line(p(-5.0, 0.0), p(-5.0, 0.0))], 5.0).unwrap();
+        let [chain] = &chains[..] else {
+            panic!("{chains:?}");
+        };
+        let Some(Piece::Arc { start, end, .. }) = chain.first() else {
+            panic!("{chain:?}");
+        };
+        // Further than 5 mm from (-5, 0): the 240 degrees opposite it.
+        assert!((start.x + 2.5).abs() < 1e-2 && start.y < 0.0, "{start:?}");
+        let last = chain.last().map(|c| c.point_at(1.0)).unwrap();
+        assert!(
+            (last.x + 2.5).abs() < 1e-2 && last.y > 0.0,
+            "{last:?} {end:?}"
         );
     }
 
@@ -3893,6 +4276,7 @@ mod tests {
             floor: String::from("f9/nothing/0"),
             tool: None,
             finish: None,
+            rest: false,
         })
         .unwrap_err();
         assert!(
@@ -3904,6 +4288,7 @@ mod tests {
             floor: bottom_face(f),
             tool: None,
             finish: None,
+            rest: false,
         })
         .unwrap_err();
         assert!(got.to_string().len() > 10, "{got:?}");

@@ -110,6 +110,18 @@ pub fn operation_fingerprint(
     placement.operations.clear();
     hash.value(&placement);
     hash.value(&entry.operation);
+    // A rest pocket also hangs on the pockets before it and their tools.
+    if let OperationDef::Pocket { rest: true, .. } = entry.operation {
+        let earlier: Vec<_> = setup
+            .setup
+            .operations
+            .iter()
+            .take_while(|o| o.id != entry.id)
+            .map(|o| &o.operation)
+            .collect();
+        hash.value(&earlier);
+        hash.value(&cam.tools);
+    }
     match tool_of(&entry.operation) {
         Some(number) => hash.value(&cam.tools.get(&number)),
         None => hash.value(&cam.tools),

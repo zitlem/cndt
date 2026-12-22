@@ -333,6 +333,10 @@ pub enum OperationDef {
         /// one full-depth finishing lap; none by default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finish: Option<f64>,
+        /// Rest machining (decision 0048): cut only what the earlier pocket
+        /// operation on this floor could not reach, with a smaller end mill.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rest: bool,
     },
     /// Mills the 45° chamfers round every edge of a flat face (its outline
     /// and every hole and opening in it) with a 90° chamfer mill.
