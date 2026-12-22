@@ -11,6 +11,7 @@
 //!
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -20,7 +21,7 @@ use cndt_cam_core::{
 };
 use cndt_geom::Point3;
 use cndt_model::cam::{FlipAxis, OperationDef, SetupDef, Side};
-use cndt_model::{Document, Feature, FrameStatus, HoleDepth, Rebuilt, threads};
+use cndt_model::{Document, Feature, FeatureId, FrameStatus, HoleDepth, Rebuilt, threads};
 
 pub use cndt_model::cam::{Tool, ToolKind};
 
@@ -416,9 +417,11 @@ pub enum CamError {
     Join(String),
     /// The planning was cancelled (decision 0035); nothing was changed.
     Cancelled,
-    /// The part has more than one body, and a setup cannot say which it
-    /// machines yet (decision 0036).
+    /// The part has more than one body, and the setup does not say which
+    /// it machines (decision 0036).
     SeveralBodies,
+    /// The setup names a body the part does not have.
+    NoSuchBody(FeatureId),
 }
 
 impl fmt::Display for CamError {
@@ -433,7 +436,11 @@ impl fmt::Display for CamError {
             Self::Cancelled => write!(f, "the planning was cancelled"),
             Self::SeveralBodies => write!(
                 f,
-                "the part has several bodies, and a setup cannot choose one yet"
+                "the part has several bodies; choose the one this setup machines (cam.set_setup_body)"
+            ),
+            Self::NoSuchBody(id) => write!(
+                f,
+                "the setup machines the body of feature {id}, which the part does not have"
             ),
             Self::NoStock => write!(f, "facing needs the stock; set it first (cam.set_stock)"),
             Self::NoSetups => write!(
@@ -2104,6 +2111,43 @@ pub struct Detected {
     pub notes: Vec<String>,
 }
 
+/// The part as a setup that chose `body` sees it: that body alone
+/// (decision 0036).
+///
+/// # Errors
+///
+/// [`CamError::SeveralBodies`] when there are several and none is chosen,
+/// and [`CamError::NoSuchBody`] when the chosen one is not there.
+pub fn setup_body(
+    rebuilt: &Rebuilt,
+    body: Option<FeatureId>,
+) -> Result<Cow<'_, Rebuilt>, CamError> {
+    let Some(id) = body else {
+        return if rebuilt.others.is_empty() {
+            Ok(Cow::Borrowed(rebuilt))
+        } else {
+            Err(CamError::SeveralBodies)
+        };
+    };
+    if rebuilt.first == Some(id) && rebuilt.others.is_empty() {
+        return Ok(Cow::Borrowed(rebuilt));
+    }
+    let mut one = rebuilt.clone();
+    one.others.clear();
+    if rebuilt.first != Some(id) {
+        let other = rebuilt
+            .others
+            .iter()
+            .find(|o| o.feature == id)
+            .ok_or(CamError::NoSuchBody(id))?;
+        one.body = Some(other.body.clone());
+        one.faces.clone_from(&other.faces);
+        one.properties = other.properties;
+        one.first = Some(id);
+    }
+    Ok(Cow::Owned(one))
+}
+
 /// Finds the machinable features of the part from one setup and suggests an
 /// operation for each, without changing the document:
 ///
@@ -2129,10 +2173,6 @@ pub fn detect(
     kernel: &dyn cndt_kernel::Kernel,
     setup_id: u32,
 ) -> Result<Detected, CamError> {
-    // Machining one body while another stands in the way would not be checked.
-    if !rebuilt.others.is_empty() {
-        return Err(CamError::SeveralBodies);
-    }
     let cam = document.cam();
     let position = cam
         .setups
@@ -2143,6 +2183,8 @@ pub fn detect(
         .setups
         .get(position)
         .ok_or(CamError::UnknownSetup(setup_id))?;
+    let rebuilt = setup_body(rebuilt, entry.setup.body)?;
+    let rebuilt = rebuilt.as_ref();
     let world = world(
         document,
         rebuilt,
@@ -2440,6 +2482,14 @@ pub fn plan_setups_with(
     let Some((first, rest)) = entries.split_first() else {
         return Err(CamError::NoSetups);
     };
+    if entries
+        .iter()
+        .any(|e| e.setup.body.or(rebuilt.first) != first.setup.body.or(rebuilt.first))
+    {
+        return Err(CamError::Join(String::from(
+            "they machine different bodies; post each body's setups on their own",
+        )));
+    }
     for (i, a) in entries.iter().enumerate() {
         for b in &entries[i + 1..] {
             if a.setup.index.is_some()
@@ -2507,10 +2557,8 @@ fn plan_entry(
     entry: &cndt_model::cam::SetupEntry,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Planned, CamError> {
-    // Machining one body while another stands in the way would not be checked.
-    if !rebuilt.others.is_empty() {
-        return Err(CamError::SeveralBodies);
-    }
+    let rebuilt = setup_body(rebuilt, entry.setup.body)?;
+    let rebuilt = rebuilt.as_ref();
     // A side setup is planned on the part turned so that side is on top.
     let world = world(
         document,

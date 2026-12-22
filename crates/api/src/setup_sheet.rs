@@ -201,13 +201,16 @@ impl Api {
                     "Zero in model coordinates",
                     &format!("X{} Y{} Z{}", num(zero.x), num(zero.y), num(zero.z)),
                 );
-                let stock = cndt_process_mill::world(
-                    document,
-                    &self.rebuilt,
-                    self.kernel.as_ref(),
-                    placed.turn,
-                )
-                .and_then(|w| cndt_process_mill::stock_box(&w.document, &w.rebuilt, placed));
+                let stock =
+                    cndt_process_mill::setup_body(&self.rebuilt, def.body).and_then(|part| {
+                        let w = cndt_process_mill::world(
+                            document,
+                            &part,
+                            self.kernel.as_ref(),
+                            placed.turn,
+                        )?;
+                        cndt_process_mill::stock_box(&w.document, &w.rebuilt, placed)
+                    });
                 match (&cam.stock, stock) {
                     (Some(a), Ok(b)) => fact(
                         &mut body,

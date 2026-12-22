@@ -821,6 +821,12 @@ impl Api {
             let mut hash = stale::Fingerprint::new();
             hash.bytes(&stale::mesh_fingerprint(&mesh).to_le_bytes());
             hash.value(&self.rebuilt.faces);
+            // A setup may machine a later body, so their shapes count too.
+            for other in &self.rebuilt.others {
+                let mesh = self.kernel.mesh(&other.body, self.deflection()).ok()?;
+                hash.bytes(&stale::mesh_fingerprint(&mesh).to_le_bytes());
+                hash.value(&other.faces);
+            }
             Some(hash.finish())
         });
         *cached = Some(value);
@@ -2303,15 +2309,33 @@ mod tests {
         run("feature.extrude", json!({"sketch": 0, "distance": 5}));
         run(
             "feature.extrude",
-            json!({"sketch": 0, "distance": 5, "body": "new"}),
+            json!({"sketch": 0, "distance": 9, "body": "new"}),
         );
         run("cam.add_setup", json!({"side": "top"}));
+        run("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 3}));
+        run("cam.add_operation", json!({"setup": 0, "type": "face"}));
         let path = temp_file("two.step");
         let error = api.toolpath_preview(None).unwrap_err();
         assert!(error.message.contains("several bodies"), "{error:?}");
         let error = api.export(&path).unwrap_err();
         assert_eq!(error.kind, "several_bodies");
         assert!(!path.exists());
+
+        // Choosing a body lets the setup plan, on that body alone.
+        let mut choose = |body: u32| {
+            let reply = call(
+                &mut api,
+                json!({"method": "execute", "command": "cam.set_setup_body",
+                       "args": {"setup": 0, "body": body}}),
+            );
+            assert_eq!(reply["ok"], true, "{reply}");
+            api.toolpath_preview(None)
+        };
+        let first = choose(0).unwrap();
+        let second = choose(1).unwrap();
+        assert_ne!(first, second, "the second body is taller");
+        let error = choose(9).unwrap_err();
+        assert!(error.message.contains("does not have"), "{error:?}");
     }
 
     #[test]
@@ -3063,7 +3087,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 60, "{names:?}");
+        assert_eq!(names.len(), 61, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

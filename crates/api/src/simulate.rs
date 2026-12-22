@@ -137,6 +137,26 @@ impl Api {
                 "the cell size must be 0.05 to 5 mm",
             ));
         }
+        // Stock is carried from one setup to the next, so they must all
+        // machine one body.
+        let bodies: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                self.session
+                    .document()
+                    .cam()
+                    .setups
+                    .iter()
+                    .find(|s| s.id == *id)
+            })
+            .map(|s| s.setup.body.or(self.rebuilt.first))
+            .collect();
+        if bodies.windows(2).any(|pair| pair[0] != pair[1]) {
+            return Err(ApiError::new(
+                "cam",
+                "the setups machine different bodies; simulate each body's setups on their own",
+            ));
+        }
         // The carried stock: per cell of the top-side grid, its low and
         // high model Z. Made on the first setup that has a stock.
         // Top and bottom only: one column per cell along model Z, exact.
@@ -175,9 +195,15 @@ impl Api {
         };
         // A side setup is simulated on the part turned so that side is on
         // top (decision 0019).
-        let world =
-            cndt_process_mill::world(document, &self.rebuilt, self.kernel.as_ref(), placed.turn)
-                .map_err(cam_error)?;
+        let chosen = document
+            .cam()
+            .setups
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.setup.body);
+        let part = cndt_process_mill::setup_body(&self.rebuilt, chosen).map_err(cam_error)?;
+        let world = cndt_process_mill::world(document, &part, self.kernel.as_ref(), placed.turn)
+            .map_err(cam_error)?;
         let stock = cndt_process_mill::stock_box(&world.document, &world.rebuilt, &placed)
             .map_err(cam_error)?;
         let body = world

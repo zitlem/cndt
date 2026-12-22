@@ -40,3 +40,9 @@ Face and edge names must stay unique across bodies. Every place that assumes one
 - `feature.combine` names bodies by the features that made them. The result must be exactly one solid. A consumed first body passes its place to the next one.
 - A kept tool and the result share the faces' names. Names are looked up within one body, so this does not make a reference ambiguous; it narrows "unique across bodies" above.
 - There is no command to edit a combine yet: delete it and add it again.
+
+## Slice 3 as built (TODO A4c)
+
+- `cam.set_setup_body` chooses the body. With several bodies and no choice, planning refuses.
+- Setups posted as one program, or simulated on carried stock, must machine the same body.
+- The verification report says how many bodies are ignored, including that collisions with them are not checked.

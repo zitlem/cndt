@@ -894,6 +894,38 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.set_setup_body",
+                description: "Choose which body a setup machines, when the part has several.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "body",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "The feature that made the body; leave out for the only one.",
+                    },
+                ],
+                build: |args| {
+                    let body = if args.contains_key("body") {
+                        Some(FeatureId(id(args, "body")?))
+                    } else {
+                        None
+                    };
+                    cam(
+                        "cam.set_setup_body",
+                        cndt_model::cam::CamEdit::SetBody {
+                            setup: id(args, "setup")?,
+                            body,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.remove_setup",
                 description: "Delete a setup and its operations.",
                 args: &[ArgSpec {
@@ -2943,6 +2975,7 @@ mod tests {
             ("feature.move", json!({"feature": 0, "position": 1})),
             ("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 3})),
             ("cam.add_setup", json!({"side": "top"})),
+            ("cam.set_setup_body", json!({"setup": 0, "body": 0})),
             ("cam.remove_setup", json!({"setup": 0})),
             (
                 "cam.add_operation",

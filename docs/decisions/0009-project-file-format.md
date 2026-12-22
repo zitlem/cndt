@@ -229,3 +229,10 @@ A feature may be `{"type": "combine", "name": ..., "target": id, "tools": [id], 
 
 - **Why a version bump:** a version 33 build refuses the unknown feature as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 35
+
+A setup may carry `"body": id`, the feature that made the body it machines (decision 0036). It is left out when the part has one body.
+
+- **Why a version bump:** a version 34 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
