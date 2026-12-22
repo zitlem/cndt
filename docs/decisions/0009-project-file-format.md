@@ -301,5 +301,9 @@ A tool's kind may be `{"type": "ball_mill"}`, and an operation `{"type": "surfac
 
 An operation may be `{"type": "rough", "tool", "stepover", "stepdown", "allowance"}` (decision 0053).
 
+## Version 46
+
+An operation may be `{"type": "waterline", "tool", "stepdown"}` or `{"type": "pencil", "tool"}` (decision 0054).
+
 - **Why a version bump:** a version 43 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.

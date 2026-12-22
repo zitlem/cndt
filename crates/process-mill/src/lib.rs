@@ -2624,6 +2624,295 @@ fn simplified(run: &[[f64; 2]]) -> Vec<[f64; 2]> {
     }
 }
 
+/// The part's heights as a setup sees them, on a grid over its box and past
+/// it by the cutter's reach.
+struct Sampled {
+    field: surface::Field,
+    /// The first grid point.
+    origin: [f64; 2],
+    step: [f64; 2],
+    /// The lowest and highest heights of the part.
+    floor: f64,
+    high: f64,
+    /// Whether the part lies under each grid point.
+    part: Vec<bool>,
+}
+
+fn sample_part(
+    rebuilt: &Rebuilt,
+    kernel: &dyn cndt_kernel::Kernel,
+    setup: &Setup,
+    r: f64,
+    allowance: f64,
+) -> Result<Sampled, CamError> {
+    let bad = |reason: String| CamError::Contour(reason);
+    let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
+    // The part's box as the program sees it.
+    let bounds = kernel
+        .properties(body)
+        .map_err(|e| bad(e.to_string()))?
+        .bounds;
+    let (lo, hi) = (bounds.min, bounds.max);
+    let corners = [
+        setup.program_point(Point3::new(lo.x, lo.y, lo.z)),
+        setup.program_point(Point3::new(hi.x, hi.y, hi.z)),
+        setup.program_point(Point3::new(lo.x, hi.y, lo.z)),
+        setup.program_point(Point3::new(hi.x, lo.y, hi.z)),
+    ];
+    let span = |f: fn(&Point3) -> f64| {
+        corners
+            .iter()
+            .map(f)
+            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    let ((x0, x1), (y0, y1)) = (span(|p| p.x), span(|p| p.y));
+    let spacing = SURFACE_SAMPLE.min(r / 20.0);
+    let count = |width: f64| (width / spacing).ceil() as usize + 1;
+    let thin = count(x1 - x0) < 2 || count(y1 - y0) < 2;
+    // Past the box by the cutter's reach and a little, the part's sides too.
+    let past = r + allowance + 3.0 * spacing;
+    let inner = ((x0, x1), (y0, y1));
+    let ((x0, x1), (y0, y1)) = ((x0 - past, x1 + past), (y0 - past, y1 + past));
+    let (nx, ny) = (count(x1 - x0), count(y1 - y0));
+    if thin || nx.saturating_mul(ny) > SURFACE_SAMPLES_MOST {
+        return Err(bad(String::from(
+            "the part is too large or too thin to surface with this cutter",
+        )));
+    }
+    let step = [(x1 - x0) / (nx - 1) as f64, (y1 - y0) / (ny - 1) as f64];
+    let at_x = |i: usize| x0 + step[0] * i as f64;
+    let at_y = |j: usize| y0 + step[1] * j as f64;
+    // Sample just inside the box, where its walls still count.
+    let inward = |v: f64, lo: f64, hi: f64| v.clamp(lo + 1e-4, hi - 1e-4);
+    let points: Vec<[f64; 2]> = (0..ny)
+        .flat_map(|j| (0..nx).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let p = setup.model_point(Point3::new(
+                inward(at_x(i), x0, x1),
+                inward(at_y(j), y0, y1),
+                0.0,
+            ));
+            [p.x, p.y]
+        })
+        .collect();
+    let over: Vec<bool> = (0..ny)
+        .flat_map(|j| (0..nx).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let ((a, b), (c, d)) = inner;
+            let (x, y) = (at_x(i), at_y(j));
+            x >= a - 1e-9 && x <= b + 1e-9 && y >= c - 1e-9 && y <= d + 1e-9
+        })
+        .collect();
+    // Asking the kernel is the slow part: only where the part can be.
+    let asked: Vec<[f64; 2]> = points
+        .iter()
+        .zip(&over)
+        .filter_map(|(p, &over)| over.then_some(*p))
+        .collect();
+    let mut hits = kernel
+        .heights(body, &asked, setup.facing() > 0.0)
+        .map_err(|e| bad(e.to_string()))?
+        .into_iter();
+    let heights: Vec<Option<f64>> = points
+        .iter()
+        .zip(&over)
+        .map(|([x, y], &over)| {
+            let hit = if over { hits.next().flatten() } else { None };
+            hit.map(|z| setup.program_point(Point3::new(*x, *y, z)).z)
+        })
+        .collect();
+    let (floor, high) = heights
+        .iter()
+        .flatten()
+        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    if high < floor {
+        return Err(bad(String::from("the part cannot be seen from this side")));
+    }
+    let field = surface::Field {
+        nx,
+        ny,
+        step,
+        z: heights.iter().map(|h| h.unwrap_or(floor)).collect(),
+    };
+    Ok(Sampled {
+        field,
+        origin: [x0, y0],
+        step,
+        floor,
+        high,
+        part: heights.iter().map(Option::is_some).collect(),
+    })
+}
+
+/// The ball end mill an operation names, or the library's largest or, for
+/// pencil passes, its smallest.
+fn ball_mill(
+    library: &ToolLibrary,
+    tool: Option<u32>,
+    smallest: bool,
+) -> Result<(u32, &Tool), CamError> {
+    let ball = |t: &Tool| t.kind == ToolKind::BallMill;
+    match tool {
+        Some(n) => library
+            .tools
+            .get(&n)
+            .filter(|t| ball(t))
+            .map(|t| (n, t))
+            .ok_or_else(|| CamError::Contour(format!("tool {n} is not a ball end mill"))),
+        None => library
+            .tools
+            .iter()
+            .filter(|(_, t)| ball(t))
+            .max_by(|a, b| {
+                let size = a.1.diameter.total_cmp(&b.1.diameter);
+                let size = if smallest { size.reverse() } else { size };
+                size.then(b.0.cmp(a.0))
+            })
+            .map(|(n, t)| (*n, t))
+            .ok_or_else(|| CamError::NoTool(String::from("ball end mill: add one to the tools"))),
+    }
+}
+
+/// Whether 3D roughing or surfacing is already in the program.
+fn cleared_in_3d(operations: &[Operation]) -> bool {
+    operations
+        .iter()
+        .any(|o| o.name.starts_with("Rough ") || o.name.starts_with("Surface "))
+}
+
+/// Level lines (`stepdown` given) or inside corners (none) with a ball end
+/// mill, over a part an earlier operation has cleared (decision 0054).
+#[allow(clippy::too_many_arguments)]
+fn trace_op(
+    rebuilt: &Rebuilt,
+    kernel: &dyn cndt_kernel::Kernel,
+    setup: &Setup,
+    library: &ToolLibrary,
+    tool: Option<u32>,
+    stepdown: Option<Option<f64>>,
+    raw_top: Option<f64>,
+    cleared: bool,
+) -> Result<Operation, CamError> {
+    let bad = |reason: String| CamError::Contour(reason);
+    let name = if stepdown.is_some() {
+        "waterline"
+    } else {
+        "pencil passes"
+    };
+    if !cleared {
+        return Err(bad(format!(
+            "{name} need the stock cleared first: put 3D roughing or surfacing before them"
+        )));
+    }
+    let (number, cutter) = ball_mill(library, tool, stepdown.is_none())?;
+    let r = cutter.diameter / 2.0;
+    let level_step = match stepdown {
+        Some(given) => {
+            let most = cutter.diameter * SURFACE_STEPOVER_MOST;
+            let v = given.unwrap_or(cutter.diameter * SURFACE_STEPOVER);
+            if !(v.is_finite() && v >= 0.05 && v <= most) {
+                return Err(bad(format!(
+                    "the depth between levels must be from 0.05 to {} mm, not {v}",
+                    round3(most)
+                )));
+            }
+            Some(v)
+        }
+        None => None,
+    };
+    let Sampled {
+        field,
+        origin,
+        floor,
+        high,
+        part,
+        ..
+    } = sample_part(rebuilt, kernel, setup, r, 0.0)?;
+    let (footprint, tops) = (field.footprint(r), field.tops(r));
+    let drops: Vec<f64> = (0..field.ny)
+        .flat_map(|j| (0..field.nx).map(move |i| (i, j)))
+        .map(|(i, j)| field.drop(i, j, &footprint, tops.at(i, j)))
+        .collect();
+    let up = |v: f64| (v * 1000.0 - 1e-6).ceil() / 1000.0;
+    let top = raw_top.unwrap_or(0.0).max(high).max(0.0);
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let paths: Vec<Vec<[f64; 3]>> = if let Some(step) = level_step {
+        let count = ((high - floor) / step).ceil() as usize;
+        let mut paths = Vec::new();
+        let mut moves = 0_usize;
+        for k in 1..=count {
+            // The last level is a hair above the lowest floor, so the walls
+            // standing on it are traced to their foot.
+            let level = (high - step * k as f64).max(floor + 0.001);
+            for line in field.waterline(&drops, level, r) {
+                moves += line.len();
+                paths.push(line.iter().map(|p| [p[0], p[1], level]).collect());
+            }
+            if moves > 200_000 {
+                return Err(bad(String::from(
+                    "this would take over 200000 moves: use a larger depth between levels",
+                )));
+            }
+        }
+        paths
+    } else {
+        field.pencil(&drops, &part, r)
+    };
+    if paths.is_empty() {
+        return Err(bad(format!("there is nothing for {name} to follow")));
+    }
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    for path in paths {
+        let at = |p: &[f64; 3], z: f64| {
+            Point3::new(round3(origin[0] + p[0]), round3(origin[1] + p[1]), z)
+        };
+        let Some(first) = path.first() else { continue };
+        steps.push(Step::Move(Move::Rapid {
+            to: at(first, safe),
+        }));
+        steps.push(Step::Move(Move::Rapid {
+            to: at(first, round3(top + 0.5)),
+        }));
+        steps.push(Step::Move(Move::Linear {
+            to: at(first, up(first[2])),
+            feed: cutter.feed / 2.0,
+        }));
+        for p in path.iter().skip(1) {
+            steps.push(Step::Move(Move::Linear {
+                to: at(p, up(p[2])),
+                feed: cutter.feed,
+            }));
+        }
+        if let Some(last) = path.last() {
+            steps.push(Step::Move(Move::Rapid { to: at(last, safe) }));
+        }
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: match level_step {
+            Some(v) => format!("Waterline {} mm levels", round3(v)),
+            None => String::from("Pencil passes"),
+        },
+        steps,
+    })
+}
+
 /// Parallel passes along X over the part's box, level by level, so that no
 /// pass takes more than a level from the stock above the part: with a ball
 /// end mill onto the surface (decision 0052), or, roughing, with a flat end
@@ -2640,7 +2929,6 @@ fn surface_op(
     rough: Option<Rough>,
 ) -> Result<Operation, CamError> {
     let bad = |reason: String| CamError::Contour(reason);
-    let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
     let (kind, wanted) = if rough.is_some() {
         (ToolKind::EndMill, "end mill")
     } else {
@@ -2701,69 +2989,17 @@ fn surface_op(
             round3(cutter.diameter)
         )));
     }
-    // The part's box as the program sees it.
-    let bounds = kernel
-        .properties(body)
-        .map_err(|e| bad(e.to_string()))?
-        .bounds;
-    let (lo, hi) = (bounds.min, bounds.max);
-    let corners = [
-        setup.program_point(Point3::new(lo.x, lo.y, lo.z)),
-        setup.program_point(Point3::new(hi.x, hi.y, hi.z)),
-        setup.program_point(Point3::new(lo.x, hi.y, lo.z)),
-        setup.program_point(Point3::new(hi.x, lo.y, hi.z)),
-    ];
-    let span = |f: fn(&Point3) -> f64| {
-        corners
-            .iter()
-            .map(f)
-            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
-    };
-    let ((x0, x1), (y0, y1)) = (span(|p| p.x), span(|p| p.y));
-    let count = |width: f64| (width / SURFACE_SAMPLE.min(r / 20.0)).ceil() as usize + 1;
-    let (nx, ny) = (count(x1 - x0), count(y1 - y0));
-    if nx < 2 || ny < 2 || nx.saturating_mul(ny) > SURFACE_SAMPLES_MOST {
-        return Err(bad(String::from(
-            "the part is too large or too thin to surface with this cutter",
-        )));
-    }
-    let step = [(x1 - x0) / (nx - 1) as f64, (y1 - y0) / (ny - 1) as f64];
+    // Far enough past the part's box for the cutter to reach down its sides.
+    let Sampled {
+        field,
+        origin: [x0, y0],
+        step,
+        high,
+        ..
+    } = sample_part(rebuilt, kernel, setup, r, allowance)?;
+    let (nx, ny) = (field.nx, field.ny);
     let at_x = |i: usize| x0 + step[0] * i as f64;
     let at_y = |j: usize| y0 + step[1] * j as f64;
-    // Sample just inside the box, where its walls still count.
-    let inward = |v: f64, lo: f64, hi: f64| v.clamp(lo + 1e-4, hi - 1e-4);
-    let points: Vec<[f64; 2]> = (0..ny)
-        .flat_map(|j| (0..nx).map(move |i| (i, j)))
-        .map(|(i, j)| {
-            let p = setup.model_point(Point3::new(
-                inward(at_x(i), x0, x1),
-                inward(at_y(j), y0, y1),
-                0.0,
-            ));
-            [p.x, p.y]
-        })
-        .collect();
-    let hits = kernel
-        .heights(body, &points, setup.facing() > 0.0)
-        .map_err(|e| bad(e.to_string()))?;
-    let heights: Vec<Option<f64>> = hits
-        .iter()
-        .zip(&points)
-        .map(|(hit, [x, y])| hit.map(|z| setup.program_point(Point3::new(*x, *y, z)).z))
-        .collect();
-    let (floor, high) = heights
-        .iter()
-        .flatten()
-        .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    if high < floor {
-        return Err(bad(String::from("the part cannot be seen from this side")));
-    }
-    let field = surface::Field {
-        nx,
-        ny,
-        step,
-        z: heights.iter().map(|h| h.unwrap_or(floor)).collect(),
-    };
     // A flat end rests on whatever is highest under it; roughing keeps it
     // the allowance away, to the side and below.
     let footprint = if rough.is_some() {
@@ -2771,6 +3007,7 @@ fn surface_op(
     } else {
         field.footprint(r)
     };
+    let tops = field.tops(r + allowance);
     let stride = ((stepover / step[1]).floor() as usize).max(1);
     let mut rows: Vec<usize> = (0..ny).step_by(stride).collect();
     if rows.last() != Some(&(ny - 1)) {
@@ -2782,7 +3019,7 @@ fn surface_op(
         .iter()
         .map(|&j| {
             (0..nx)
-                .map(|i| up(field.drop(i, j, &footprint, high) + allowance))
+                .map(|i| up(field.drop(i, j, &footprint, tops.at(i, j)) + allowance))
                 .collect()
         })
         .collect();
@@ -3471,7 +3708,9 @@ pub fn detect(
         (OperationDef::Face { .. }, OperationDef::Face { .. })
         | (OperationDef::Holes, OperationDef::Holes)
         | (OperationDef::Surface { .. }, OperationDef::Surface { .. })
-        | (OperationDef::Rough { .. }, OperationDef::Rough { .. }) => true,
+        | (OperationDef::Rough { .. }, OperationDef::Rough { .. })
+        | (OperationDef::Waterline { .. }, OperationDef::Waterline { .. })
+        | (OperationDef::Pencil { .. }, OperationDef::Pencil { .. }) => true,
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,
@@ -3813,6 +4052,32 @@ fn plan_entry(
                         stepdown,
                         allowance,
                     }),
+                )?);
+            }
+            OperationDef::Waterline { tool, stepdown } => {
+                let cleared = cleared_in_3d(&program.operations);
+                program.operations.push(trace_op(
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    tool,
+                    Some(stepdown),
+                    raw_top(document, &setup, faced),
+                    cleared,
+                )?);
+            }
+            OperationDef::Pencil { tool } => {
+                let cleared = cleared_in_3d(&program.operations);
+                program.operations.push(trace_op(
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    tool,
+                    None,
+                    raw_top(document, &setup, faced),
+                    cleared,
                 )?);
             }
             OperationDef::Face { tool } => {

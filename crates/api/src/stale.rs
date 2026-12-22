@@ -87,6 +87,8 @@ fn tool_of(operation: &OperationDef) -> Option<u32> {
         | OperationDef::Chamfer { tool, .. }
         | OperationDef::Surface { tool, .. }
         | OperationDef::Rough { tool, .. }
+        | OperationDef::Waterline { tool, .. }
+        | OperationDef::Pencil { tool }
         | OperationDef::Face { tool } => *tool,
     }
 }

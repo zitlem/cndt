@@ -17,6 +17,6 @@ Status: Accepted (by agent; the owner asked on 2026-12-22 for 3D roughing to be 
 
 - The first pass of a level can be a full-width slot.
 - Cutting alternates between climb and conventional.
-- Only the part's box is covered: stock beside it is left.
+- Passes go past the part's box by the cutter's radius and the allowance; stock further out is left.
 - Steep walls are left in steps a level high.
 - File format version 45.

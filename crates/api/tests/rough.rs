@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! 3D roughing (decision 0053).
+//! 3D roughing, waterline and pencil passes (decisions 0053, 0054).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -102,4 +102,78 @@ fn roughing_refuses_a_level_deeper_than_the_cutter() {
     let reply = s.post();
     assert_eq!(reply["ok"], false, "{reply}");
     assert!(reply.to_string().contains("depth of a level"), "{reply}");
+}
+
+fn ball(s: &mut Session, diameter: u32) {
+    s.exec(
+        "cam.set_tool",
+        json!({"number": 20, "kind": "ball_mill", "diameter": diameter, "rpm": 10000, "feed": 1500, "description": "ball end mill"}),
+    );
+}
+
+#[test]
+fn waterline_follows_a_rounded_block_after_roughing() {
+    let mut s = rounded();
+    ball(&mut s, 6);
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "rough"}));
+    s.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "waterline", "stepdown": 1.0}),
+    );
+    let reply = s.post();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    check_golden("waterline-rounded-block-mazak-smoothg", gcode);
+    assert!(gcode.contains("WATERLINE 1 MM LEVELS"), "{gcode}");
+    assert!(s.problems().is_empty(), "{:?}", s.problems());
+}
+
+/// A 40 × 30 × 20 block with a 30 × 20 pocket 5 deep, roughed.
+fn pocketed() -> Session {
+    let mut s = Session { api: Api::new() };
+    s.exec("document.rename", json!({"name": "Pocket block"}));
+    s.exec("sketch.create", json!({"plane": "xy"}));
+    s.exec(
+        "sketch.add_rectangle",
+        json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 40, "y": 30}}),
+    );
+    s.exec("feature.extrude", json!({"sketch": 0, "distance": 20}));
+    s.exec("sketch.create", json!({"plane": "xy"}));
+    s.exec(
+        "sketch.add_rectangle",
+        json!({"sketch": 1, "from": {"x": 5, "y": 5}, "to": {"x": 35, "y": 25}}),
+    );
+    s.exec(
+        "feature.extrude",
+        json!({"sketch": 1, "distance": 5, "operation": "cut"}),
+    );
+    s.exec("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 2}));
+    s.exec("cam.add_setup", json!({"side": "bottom"}));
+    ball(&mut s, 6);
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "rough"}));
+    s
+}
+
+#[test]
+fn pencil_passes_run_along_a_pocket_floors_corners() {
+    let mut s = pocketed();
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "pencil"}));
+    let reply = s.post();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    check_golden("pencil-pocket-block-mazak-smoothg", gcode);
+    assert!(gcode.contains("PENCIL PASSES"), "{gcode}");
+    assert!(s.problems().is_empty(), "{:?}", s.problems());
+}
+
+#[test]
+fn waterline_and_pencil_need_the_stock_cleared_first() {
+    for kind in ["waterline", "pencil"] {
+        let mut s = rounded();
+        ball(&mut s, 6);
+        s.exec("cam.add_operation", json!({"setup": 0, "type": kind}));
+        let reply = s.post();
+        assert_eq!(reply["ok"], false, "{reply}");
+        assert!(reply.to_string().contains("cleared first"), "{reply}");
+    }
 }
