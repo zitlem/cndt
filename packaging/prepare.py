@@ -10,6 +10,7 @@ from. Writes apps/desktop/tauri.release.conf.json, which `tauri build
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,29 @@ def mac_libraries(binary, lib):
                 found[path.name] = path
                 todo.append(path)
     return [str(found[name]) for name in sorted(found)]
+
+
+def linux_libraries(binary, lib, into):
+    """Copies into `into` what the binary needs from `lib`, and nothing else.
+
+    The environment also holds desktop libraries. Had linuxdeploy the whole
+    of it to search, it would take those in place of the system's, and they
+    do not fit together with the system's GTK.
+    """
+    into.mkdir(exist_ok=True)
+    seen, todo = set(), [binary]
+    while todo:
+        listing = subprocess.run(
+            ["readelf", "-d", str(todo.pop())], check=True, capture_output=True, text=True
+        ).stdout
+        for name in re.findall(r"\(NEEDED\).*\[(.+?)\]", listing):
+            path = lib / name
+            if name not in seen and path.exists():
+                seen.add(name)
+                shutil.copy2(path, into / name)
+                todo.append(path)
+    if not any(name.startswith("libTKernel") for name in seen):
+        sys.exit(f"the program needs no OpenCascade library from {lib}")
 
 
 def licences(prefix):
@@ -88,6 +112,11 @@ def main():
     else:
         # linuxdeploy finds the libraries itself, through LD_LIBRARY_PATH.
         bundle["targets"] = ["appimage"]
+        binary = ROOT / "target" / "release" / "cndt-desktop"
+        libs = OUT / "libs"
+        linux_libraries(binary, prefix / "lib", libs)
+        # Look only there, not in the whole environment.
+        subprocess.run(["patchelf", "--set-rpath", str(libs), str(binary)], check=True)
         # linuxdeploy leaves the C++ runtime to the system, but these
         # libraries are newer than the one an older system has. Its licence
         # (GPL with the GCC runtime exception) is in the list with the rest.

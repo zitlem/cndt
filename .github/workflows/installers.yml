@@ -79,7 +79,7 @@ jobs:
       - name: Package
         working-directory: apps/desktop
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then export LD_LIBRARY_PATH="$PREFIX_DIR/lib"; fi
+          if [ "$RUNNER_OS" = Linux ]; then export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/target/packaging/libs"; fi
           ../../ui/node_modules/.bin/tauri build --config tauri.release.conf.json
 
       - uses: actions/upload-artifact@v4
