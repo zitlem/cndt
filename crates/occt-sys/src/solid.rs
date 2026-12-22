@@ -82,6 +82,31 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_sweep(
+        curves: *const RawCurve,
+        curve_count: usize,
+        loop_sizes: *const u32,
+        loop_count: usize,
+        normal: *const f64,
+        path: *const RawCurve,
+        path_count: usize,
+        path_normal: *const f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
+    fn cndt_occt_loft(
+        curves: *const RawCurve,
+        curve_count: usize,
+        section_sizes: *const u32,
+        section_count: usize,
+        normals: *const f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_revolve_profile(
         curves: *const RawCurve,
         curve_count: usize,
@@ -471,6 +496,106 @@ pub fn extrude(loops: &[Vec<Curve>], normal: [f64; 3], distance: f64) -> Result<
             sizes.len(),
             normal.as_ptr(),
             distance,
+            &mut shape,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(shape, history) }
+}
+
+/// Sweeps a planar region (loops as for [`extrude`]) along a path whose
+/// curves are in running order in the plane with `path_normal`.
+///
+/// History sources: curve `i` of the region for the faces it swept, `n` for
+/// the start cap and `n + 1` for the end cap.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] with a reason when no valid solid results.
+pub fn sweep(
+    loops: &[Vec<Curve>],
+    normal: [f64; 3],
+    path: &[Curve],
+    path_normal: [f64; 3],
+) -> Result<Made, OcctError> {
+    let curves: Vec<RawCurve> = loops.iter().flatten().map(|c| c.raw()).collect();
+    let sizes: Vec<u32> = loops
+        .iter()
+        .map(|l| u32::try_from(l.len()).unwrap_or(u32::MAX))
+        .collect();
+    let along: Vec<RawCurve> = path.iter().map(Curve::raw).collect();
+    let mut shape: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `curves`, `sizes`, `along` and both normals are live arrays of
+    // the stated lengths whose element layouts match the C declarations. The
+    // out-pointers are valid locals. `err` is writable for `err.len()`
+    // bytes. The shim catches every C++ exception.
+    let code = unsafe {
+        cndt_occt_sweep(
+            curves.as_ptr(),
+            curves.len(),
+            sizes.as_ptr(),
+            sizes.len(),
+            normal.as_ptr(),
+            along.as_ptr(),
+            along.len(),
+            path_normal.as_ptr(),
+            &mut shape,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(shape, history) }
+}
+
+/// Lofts a solid through planar sections, one closed loop each with its
+/// plane's normal, in order.
+///
+/// History sources: curve `i` of the first section for the face it starts,
+/// `n` for the first cap and `n + 1` for the last.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] with a reason when no valid solid results.
+pub fn loft(sections: &[(Vec<Curve>, [f64; 3])]) -> Result<Made, OcctError> {
+    let curves: Vec<RawCurve> = sections
+        .iter()
+        .flat_map(|(l, _)| l)
+        .map(|c| c.raw())
+        .collect();
+    let sizes: Vec<u32> = sections
+        .iter()
+        .map(|(l, _)| u32::try_from(l.len()).unwrap_or(u32::MAX))
+        .collect();
+    let normals: Vec<f64> = sections.iter().flat_map(|(_, n)| *n).collect();
+    let mut shape: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `curves` and `sizes` are live arrays of the stated lengths and
+    // `normals` holds three numbers per section, with layouts matching the C
+    // declarations. The out-pointers are valid locals. `err` is writable for
+    // `err.len()` bytes. The shim catches every C++ exception.
+    let code = unsafe {
+        cndt_occt_loft(
+            curves.as_ptr(),
+            curves.len(),
+            sizes.as_ptr(),
+            sizes.len(),
+            normals.as_ptr(),
             &mut shape,
             &mut history,
             err.as_mut_ptr().cast::<c_char>(),

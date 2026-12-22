@@ -618,6 +618,8 @@ export const ui = {
   axisY: "Sketch Y axis",
   axisX: "Sketch X axis",
   axisLine: (id: number) => `Line ${id}`,
+  sweepDetail: (cut: boolean) => `${cut ? "cut " : ""}along a path`,
+  loftDetail: (cut: boolean, sketches: number) => `${cut ? "cut " : ""}through ${sketches} sketches`,
   combineDetail: (operation: "join" | "cut" | "intersect", tools: number) =>
     `Combine (${operation}), ${tools} tool ${tools === 1 ? "body" : "bodies"}`,
   chamferDetail: (distance: string) => `${distance} × 45°`,

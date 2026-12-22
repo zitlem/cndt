@@ -10,11 +10,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddRevolve, AddShell, BlendKind, Command,
-    CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend, EditCam, EditExtrude,
-    EditHole, EditRevolve, EditShell, EditSketch, Grid, MoveFeature, PointRef, RemoveParameter,
-    RenameDocument, SetCircularPattern, SetMirror, SetParameter, SetPattern, SketchEdit,
-    SuppressFeature,
+    AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddLoft, AddRevolve, AddShell, AddSweep,
+    BlendKind, Command, CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend,
+    EditCam, EditExtrude, EditHole, EditRevolve, EditShell, EditSketch, Grid, MoveFeature,
+    PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
+    SetPattern, SketchEdit, SuppressFeature,
 };
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
 use cndt_model::sketch::ProfileKey;
@@ -676,6 +676,87 @@ impl Registry {
                         circular_center(args)?,
                         axis_work(args)?,
                     )))
+                },
+            },
+            CommandSpec {
+                name: "feature.sweep",
+                description: "Carry a sketch's outline along a path of lines and arcs drawn in another sketch.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "path",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The sketch with the path: one open, smooth chain starting on the outline's plane.",
+                    },
+                    ArgSpec {
+                        name: "operation",
+                        kind: ArgKind::Operation,
+                        required: false,
+                        description: "join (default) or cut.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next SweepN.",
+                    },
+                ],
+                build: |args| {
+                    let sketch = sketch_id(args)?;
+                    let path = SketchId(id(args, "path")?);
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    let operation = if args.contains_key("operation") {
+                        operation(args)?
+                    } else {
+                        Operation::Join
+                    };
+                    Ok(Box::new(AddSweep::new(sketch, path, operation, name)))
+                },
+            },
+            CommandSpec {
+                name: "feature.loft",
+                description: "Make a solid through the outlines of two or more sketches, or cut it from the part.",
+                args: &[
+                    ArgSpec {
+                        name: "sketches",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The sketches, first to last; each with one closed outline.",
+                    },
+                    ArgSpec {
+                        name: "operation",
+                        kind: ArgKind::Operation,
+                        required: false,
+                        description: "join (default) or cut.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next LoftN.",
+                    },
+                ],
+                build: |args| {
+                    let sketches = ids(args, "sketches")?
+                        .into_iter()
+                        .map(|sketch| SketchId(sketch.0))
+                        .collect();
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    let operation = if args.contains_key("operation") {
+                        operation(args)?
+                    } else {
+                        Operation::Join
+                    };
+                    Ok(Box::new(AddLoft::new(sketches, operation, name)))
                 },
             },
             CommandSpec {
@@ -3145,6 +3226,8 @@ mod tests {
                 "feature.edit_circular_pattern",
                 json!({"feature": 2, "count": 4, "angle": 90}),
             ),
+            ("feature.loft", json!({"sketches": [0, 1]})),
+            ("feature.sweep", json!({"sketch": 0, "path": 1})),
             (
                 "feature.combine",
                 json!({"target": 0, "tools": [1], "operation": "join"}),

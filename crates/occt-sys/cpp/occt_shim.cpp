@@ -34,7 +34,10 @@
 #include <TopoDS_Solid.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <GeomAPI_Interpolate.hxx>
@@ -619,6 +622,201 @@ int cndt_occt_extrude(
         }
         if (last > 0) {
             record->pairs.push_back(static_cast<std::uint32_t>(curve_count + 1));
+            record->pairs.push_back(static_cast<std::uint32_t>(last - 1));
+        }
+        auto shape = std::make_unique<cndt_shape>();
+        shape->shape = solid;
+        *out = shape.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// Sweeps a planar region along a path. The region's curves and loops are as
+// for `cndt_occt_extrude`; the path's curves are in running order, with
+// their plane's normal.
+//
+// History sources: curve index `i` of the region for the faces it swept
+// (one per path curve), `n` for the start cap and `n + 1` for the end cap.
+int cndt_occt_sweep(
+    const cndt_curve* curves,
+    std::size_t curve_count,
+    const std::uint32_t* loop_sizes,
+    std::size_t loop_count,
+    const double normal_in[3],
+    const cndt_curve* path,
+    std::size_t path_count,
+    const double path_normal_in[3],
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (curves == nullptr || loop_sizes == nullptr || normal_in == nullptr || path == nullptr ||
+        path_normal_in == nullptr || out == nullptr || history == nullptr || loop_count == 0 ||
+        path_count == 0) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        const gp_Dir normal(normal_in[0], normal_in[1], normal_in[2]);
+        std::vector<TopoDS_Edge> edges;
+        TopoDS_Face profile;
+        int made = make_profile_face(
+            curves, curve_count, loop_sizes, loop_count, normal, edges, profile, err, err_len);
+        if (made != kOk) {
+            return made;
+        }
+        const gp_Dir path_normal(path_normal_in[0], path_normal_in[1], path_normal_in[2]);
+        BRepBuilderAPI_MakeWire wire;
+        std::vector<TopoDS_Edge> spine_edges;
+        for (std::size_t i = 0; i < path_count; ++i) {
+            wire.Add(make_edge(path[i], path_normal));
+            if (!wire.IsDone()) {
+                set_error(err, err_len, "the path's curves do not join");
+                return kModelFailed;
+            }
+        }
+        BRepOffsetAPI_MakePipe pipe(wire.Wire(), profile);
+        pipe.Build();
+        if (!pipe.IsDone()) {
+            set_error(err, err_len, "the sweep failed");
+            return kModelFailed;
+        }
+        const TopoDS_Shape solid = pipe.Shape();
+        if (!is_valid_solid(solid, err, err_len)) {
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(solid, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        for (TopExp_Explorer spine(wire.Wire(), TopAbs_EDGE); spine.More(); spine.Next()) {
+            for (std::size_t i = 0; i < curve_count; ++i) {
+                const TopoDS_Shape face = pipe.Generated(spine.Current(), edges[i]);
+                const int index = face.IsNull() ? 0 : map.FindIndex(face);
+                if (index > 0) {
+                    record->pairs.push_back(static_cast<std::uint32_t>(i));
+                    record->pairs.push_back(static_cast<std::uint32_t>(index - 1));
+                }
+            }
+        }
+        const int first = map.FindIndex(pipe.FirstShape());
+        const int last = map.FindIndex(pipe.LastShape());
+        if (first > 0) {
+            record->pairs.push_back(static_cast<std::uint32_t>(curve_count));
+            record->pairs.push_back(static_cast<std::uint32_t>(first - 1));
+        }
+        if (last > 0) {
+            record->pairs.push_back(static_cast<std::uint32_t>(curve_count + 1));
+            record->pairs.push_back(static_cast<std::uint32_t>(last - 1));
+        }
+        auto shape = std::make_unique<cndt_shape>();
+        shape->shape = solid;
+        *out = shape.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// Lofts a solid through planar sections, one closed loop each, in order.
+// `curves` holds the sections one after another, `section_sizes` how many
+// curves each has, and `normals` three numbers for each section's plane.
+//
+// History sources: curve index `i` of the first section for the face it
+// starts, `n` for the first cap and `n + 1` for the last, where `n` is the
+// number of curves in the first section.
+int cndt_occt_loft(
+    const cndt_curve* curves,
+    std::size_t curve_count,
+    const std::uint32_t* section_sizes,
+    std::size_t section_count,
+    const double* normals,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (curves == nullptr || section_sizes == nullptr || normals == nullptr || out == nullptr ||
+        history == nullptr || section_count < 2) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        BRepOffsetAPI_ThruSections loft(Standard_True, Standard_False);
+        std::vector<TopoDS_Edge> first_edges;
+        std::size_t offset = 0;
+        for (std::size_t s = 0; s < section_count; ++s) {
+            const std::size_t count = section_sizes[s];
+            if (count == 0 || offset + count > curve_count) {
+                set_error(err, err_len, "bad argument");
+                return kBadArgument;
+            }
+            const gp_Dir normal(normals[3 * s], normals[3 * s + 1], normals[3 * s + 2]);
+            std::vector<TopoDS_Edge> edges;
+            TopoDS_Face profile;
+            const int made = make_profile_face(
+                curves + offset, count, section_sizes + s, 1, normal, edges, profile, err, err_len);
+            if (made != kOk) {
+                return made;
+            }
+            loft.AddWire(BRepTools::OuterWire(profile));
+            if (s == 0) {
+                first_edges = edges;
+            }
+            offset += count;
+        }
+        loft.CheckCompatibility(Standard_True);
+        loft.Build();
+        if (!loft.IsDone()) {
+            set_error(err, err_len, "no solid can be made through these sections");
+            return kModelFailed;
+        }
+        const TopoDS_Shape solid = loft.Shape();
+        if (!is_valid_solid(solid, err, err_len)) {
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(solid, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        const std::size_t n = first_edges.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const TopoDS_Shape face = loft.GeneratedFace(first_edges[i]);
+            const int index = face.IsNull() ? 0 : map.FindIndex(face);
+            if (index > 0) {
+                record->pairs.push_back(static_cast<std::uint32_t>(i));
+                record->pairs.push_back(static_cast<std::uint32_t>(index - 1));
+            }
+        }
+        const int first = map.FindIndex(loft.FirstShape());
+        const int last = map.FindIndex(loft.LastShape());
+        if (first > 0) {
+            record->pairs.push_back(static_cast<std::uint32_t>(n));
+            record->pairs.push_back(static_cast<std::uint32_t>(first - 1));
+        }
+        if (last > 0) {
+            record->pairs.push_back(static_cast<std::uint32_t>(n + 1));
             record->pairs.push_back(static_cast<std::uint32_t>(last - 1));
         }
         auto shape = std::make_unique<cndt_shape>();

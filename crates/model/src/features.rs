@@ -107,6 +107,32 @@ pub enum Feature {
         /// Join or cut.
         operation: Operation,
     },
+    /// A sketch outline carried along a path drawn in another sketch
+    /// (decision 0047).
+    Sweep {
+        /// Shown in the timeline, such as `Sweep1`.
+        name: String,
+        /// The sketch of the outline.
+        sketch: SketchId,
+        /// The region, by name.
+        profiles: Vec<ProfileKey>,
+        /// The sketch whose lines and arcs are the path.
+        path: SketchId,
+        /// Join or cut.
+        operation: Operation,
+    },
+    /// A solid through closed outlines of two or more sketches, in order
+    /// (decision 0046).
+    Loft {
+        /// Shown in the timeline, such as `Loft1`.
+        name: String,
+        /// The sketches, first to last.
+        sketches: Vec<SketchId>,
+        /// The region of each, by name.
+        profiles: Vec<ProfileKey>,
+        /// Join or cut.
+        operation: Operation,
+    },
     /// Sweeps sketch profiles along the sketch plane's normal.
     Extrude {
         /// Shown in the timeline, such as `Extrude1`.
@@ -469,6 +495,8 @@ impl Feature {
         match self {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
+            | Self::Loft { name, .. }
+            | Self::Sweep { name, .. }
             | Self::Combine { name, .. }
             | Self::Hole { name, .. }
             | Self::Chamfer { name, .. }
@@ -508,11 +536,13 @@ impl Feature {
 
     /// The sketch it uses, if any.
     #[must_use]
-    pub const fn sketch(&self) -> Option<SketchId> {
+    pub fn sketch(&self) -> Option<SketchId> {
         match self {
             Self::Extrude { sketch, .. }
             | Self::Revolve { sketch, .. }
-            | Self::Hole { sketch, .. } => Some(*sketch),
+            | Self::Hole { sketch, .. }
+            | Self::Sweep { sketch, .. } => Some(*sketch),
+            Self::Loft { sketches, .. } => sketches.first().copied(),
             Self::Chamfer { .. }
             | Self::Fillet { .. }
             | Self::Pattern { .. }
@@ -522,6 +552,16 @@ impl Feature {
             | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
+        }
+    }
+
+    /// Every sketch it uses.
+    #[must_use]
+    pub fn sketches(&self) -> Vec<SketchId> {
+        match self {
+            Self::Loft { sketches, .. } => sketches.clone(),
+            Self::Sweep { sketch, path, .. } => vec![*sketch, *path],
+            _ => self.sketch().into_iter().collect(),
         }
     }
 
@@ -574,6 +614,36 @@ impl Feature {
                 }
                 if profiles.is_empty() {
                     return Err(String::from("pick at least one profile to extrude"));
+                }
+                Ok(())
+            }
+            Self::Loft {
+                sketches, profiles, ..
+            } => {
+                let distinct: BTreeSet<&SketchId> = sketches.iter().collect();
+                if sketches.len() < 2 || distinct.len() != sketches.len() {
+                    return Err(String::from(
+                        "a loft goes through two or more different sketches",
+                    ));
+                }
+                if profiles.len() != sketches.len() {
+                    return Err(String::from("a loft takes one profile from each sketch"));
+                }
+                Ok(())
+            }
+            Self::Sweep {
+                sketch,
+                path,
+                profiles,
+                ..
+            } => {
+                if sketch == path {
+                    return Err(String::from(
+                        "the path is drawn in another sketch than the outline",
+                    ));
+                }
+                if profiles.len() != 1 {
+                    return Err(String::from("a sweep carries one outline"));
                 }
                 Ok(())
             }
@@ -1282,6 +1352,309 @@ fn extrude_tool(
         });
     }
     tool.ok_or_else(|| String::from("pick at least one profile to extrude"))
+}
+
+/// Where a path joint is taken as touching, and as smooth.
+const PATH_TOLERANCE: f64 = 1e-6;
+
+/// The path of a sweep: the sketch's lines and arcs (construction geometry
+/// left out) as one open chain, running from the end on the outline's plane.
+fn sweep_path(sketch: &Sketch, frame: &Frame, outline: &Frame) -> Result<Vec<Curve>, String> {
+    let at = |id: EntityId| {
+        sketch
+            .point(id)
+            .map(|p| frame.at(p.x, p.y))
+            .ok_or_else(|| format!("{id} is missing"))
+    };
+    let near = |a: Point3, b: Point3| {
+        (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() < PATH_TOLERANCE
+    };
+    // Each curve with its two ends, in its own direction.
+    let mut left = Vec::new();
+    for (_, entity) in sketch.entities() {
+        if entity.construction {
+            continue;
+        }
+        match entity.geometry {
+            Geometry::Line { start, end } => {
+                let (start, end) = (at(start)?, at(end)?);
+                left.push((start, end, None));
+            }
+            Geometry::Arc { center, start, end } => {
+                left.push((at(start)?, at(end)?, Some(at(center)?)));
+            }
+            Geometry::Point { .. } => {}
+            _ => return Err(String::from("a path is made of lines and arcs only")),
+        }
+    }
+    let n = frame.normal;
+    // The direction of travel at an end of a curve, running start to end.
+    let tangent = |from: Point3, to: Point3, center: Option<Point3>, at_end: bool| {
+        let v = match center {
+            None => [to.x - from.x, to.y - from.y, to.z - from.z],
+            Some(c) => {
+                let p = if at_end { to } else { from };
+                let r = [p.x - c.x, p.y - c.y, p.z - c.z];
+                // Arcs run anticlockwise about the sketch's normal.
+                [
+                    n[1] * r[2] - n[2] * r[1],
+                    n[2] * r[0] - n[0] * r[2],
+                    n[0] * r[1] - n[1] * r[0],
+                ]
+            }
+        };
+        let length = v[0].hypot(v[1]).hypot(v[2]);
+        v.map(|c| c / length)
+    };
+    let on_outline = |p: Point3| {
+        let d = [
+            p.x - outline.origin.x,
+            p.y - outline.origin.y,
+            p.z - outline.origin.z,
+        ];
+        d.iter()
+            .zip(outline.normal)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+            .abs()
+            < PATH_TOLERANCE
+    };
+    let ends: Vec<Point3> = left.iter().flat_map(|c| [c.0, c.1]).collect();
+    let open: Vec<Point3> = ends
+        .iter()
+        .copied()
+        .filter(|p| ends.iter().filter(|q| near(*p, **q)).count() == 1)
+        .collect();
+    if open.len() != 2 {
+        return Err(String::from(
+            "the path must be one open chain of lines and arcs",
+        ));
+    }
+    let mut here = *open
+        .iter()
+        .find(|p| on_outline(**p))
+        .ok_or("the path must start on the outline's plane")?;
+    let mut heading: Option<[f64; 3]> = None;
+    let mut path = Vec::new();
+    while !left.is_empty() {
+        let next = left
+            .iter()
+            .position(|c| near(c.0, here) || near(c.1, here))
+            .ok_or("the path must be one open chain of lines and arcs")?;
+        let (start, end, center) = left.remove(next);
+        let forward = near(start, here);
+        let (mut into, mut out) = (
+            tangent(start, end, center, !forward),
+            tangent(start, end, center, forward),
+        );
+        if !forward {
+            into = into.map(|c| -c);
+            out = out.map(|c| -c);
+            if center.is_none() {
+                // A line's direction is from its far end.
+                into = tangent(end, start, None, false);
+                out = into;
+            }
+        }
+        if let Some(last) = heading {
+            let dot: f64 = last.iter().zip(into).map(|(a, b)| a * b).sum();
+            if dot < 1.0 - PATH_TOLERANCE {
+                return Err(String::from(
+                    "the path has a sharp corner; join its curves tangentially",
+                ));
+            }
+        }
+        heading = Some(out);
+        path.push(match center {
+            // The kernel reads an arc anticlockwise from its start.
+            Some(center) => Curve::Arc { center, start, end },
+            None if forward => Curve::Line { start, end },
+            None => Curve::Line {
+                start: end,
+                end: start,
+            },
+        });
+        here = if forward { end } else { start };
+    }
+    Ok(path)
+}
+
+/// Refuses a bend tighter than the outline reaches from the path's start: the
+/// sweep would fold into itself.
+fn check_bends(path: &[Curve], outline: &[Curve]) -> Result<(), String> {
+    let distance = |a: Point3, b: Point3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z);
+    let Some(from) = path.first().map(|c| match c {
+        Curve::Line { start, .. } | Curve::Arc { start, .. } => *start,
+        Curve::Circle { center, .. } => *center,
+        Curve::Spline { points, .. } => points
+            .first()
+            .copied()
+            .unwrap_or(Point3::new(0.0, 0.0, 0.0)),
+    }) else {
+        return Ok(());
+    };
+    let reach = outline
+        .iter()
+        .map(|c| match c {
+            Curve::Line { start, end } => distance(from, *start).max(distance(from, *end)),
+            Curve::Arc { center, start, .. } => distance(from, *center) + distance(*center, *start),
+            Curve::Circle { center, radius } => distance(from, *center) + radius,
+            Curve::Spline { points, .. } => points
+                .iter()
+                .map(|p| distance(from, *p))
+                .fold(0.0, f64::max),
+        })
+        .fold(0.0, f64::max);
+    for curve in path {
+        if let Curve::Arc { center, start, .. } = curve {
+            let radius = distance(*center, *start);
+            if radius <= reach {
+                return Err(format!(
+                    "a bend of radius {radius:.3} mm is too tight for an outline reaching {reach:.3} mm from the path"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds a sweep's body and its face names.
+fn sweep_tool(
+    document: &Document,
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    feature: &Feature,
+    frame: &Frame,
+    part: Option<&(Body, Names)>,
+) -> Result<(Body, Names), String> {
+    let Feature::Sweep {
+        sketch,
+        profiles,
+        path,
+        ..
+    } = feature
+    else {
+        return Err(String::from("not a sweep"));
+    };
+    let record = document
+        .sketch(*sketch)
+        .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
+    let drawn = document
+        .sketch(*path)
+        .ok_or_else(|| format!("its path's sketch ({path}) has been deleted"))?;
+    let placed = resolve(document, &drawn.plane, part, kernel)
+        .map_err(|reason| format!("{} cannot be placed: {reason}", drawn.name))?;
+    check_projections(drawn, &placed, part, kernel)?;
+    let found = record.sketch.profiles();
+    let key = profiles.first().ok_or("pick an outline to sweep")?;
+    let profile = found
+        .get(key)
+        .ok_or_else(|| format!("the outline it uses is no longer closed in {}", record.name))?;
+    let mut loops = Vec::new();
+    let mut origins = Vec::new();
+    for l in std::iter::once(&profile.outer).chain(&profile.holes) {
+        let curves = loop_curves(&record.sketch, frame, l)?;
+        origins.extend(curves.iter().map(|(_, e)| *e));
+        loops.push(curves.into_iter().map(|(c, _)| c).collect::<Vec<_>>());
+    }
+    let along = sweep_path(&drawn.sketch, &placed, frame)?;
+    check_bends(&along, loops.first().map_or(&[], Vec::as_slice))?;
+    let n = u32::try_from(origins.len()).unwrap_or(u32::MAX);
+    let made = kernel
+        .sweep(&loops, frame.normal, &along, placed.normal)
+        .map_err(|e| format!("the sweep failed: {e}"))?;
+    let names = carry(&made, &|source| {
+        let origin = if source < n {
+            FaceOrigin::Side {
+                curve: *origins.get(source as usize)?,
+            }
+        } else if source == n {
+            FaceOrigin::Start {
+                profile: key.clone(),
+            }
+        } else {
+            FaceOrigin::End {
+                profile: key.clone(),
+            }
+        };
+        Some(BTreeSet::from([FaceName {
+            feature: id,
+            origin,
+        }]))
+    });
+    Ok((made.body, names))
+}
+
+/// Builds a loft's body and its face names: the sides after the first
+/// sketch's curves, the ends after their outlines.
+fn loft_tool(
+    document: &Document,
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    feature: &Feature,
+    part: Option<&(Body, Names)>,
+) -> Result<(Body, Names), String> {
+    let Feature::Loft {
+        sketches, profiles, ..
+    } = feature
+    else {
+        return Err(String::from("not a loft"));
+    };
+    let mut sections = Vec::new();
+    let mut origins = Vec::new();
+    for (index, (sketch, key)) in sketches.iter().zip(profiles).enumerate() {
+        let record = document
+            .sketch(*sketch)
+            .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
+        let frame = resolve(document, &record.plane, part, kernel)
+            .map_err(|reason| format!("{} cannot be placed: {reason}", record.name))?;
+        check_projections(record, &frame, part, kernel)?;
+        let found = record.sketch.profiles();
+        let profile = found
+            .get(key)
+            .ok_or_else(|| format!("the outline it uses is no longer closed in {}", record.name))?;
+        if !profile.holes.is_empty() {
+            return Err(format!(
+                "the outline in {} has openings, which a loft cannot go through",
+                record.name
+            ));
+        }
+        let curves = loop_curves(&record.sketch, &frame, &profile.outer)?;
+        if index == 0 {
+            origins.extend(curves.iter().map(|(_, e)| *e));
+        }
+        sections.push((
+            curves.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+            frame.normal,
+        ));
+    }
+    let n = u32::try_from(origins.len()).unwrap_or(u32::MAX);
+    let made = kernel
+        .loft(&sections)
+        .map_err(|e| format!("the loft failed: {e}"))?;
+    let (Some(start), Some(end)) = (profiles.first(), profiles.last()) else {
+        return Err(String::from("a loft needs two sketches"));
+    };
+    let names = carry(&made, &|source| {
+        let origin = if source < n {
+            FaceOrigin::Side {
+                curve: *origins.get(source as usize)?,
+            }
+        } else if source == n {
+            FaceOrigin::Start {
+                profile: start.clone(),
+            }
+        } else {
+            FaceOrigin::End {
+                profile: end.clone(),
+            }
+        };
+        Some(BTreeSet::from([FaceName {
+            feature: id,
+            origin,
+        }]))
+    });
+    Ok((made.body, names))
 }
 
 /// The axis in sketch coordinates: a point on it and its direction.
@@ -2435,6 +2808,22 @@ pub fn rebuild_to_with(
                 Feature::Extrude { operation, .. } => {
                     let (tool, names) =
                         extrude_tool(document, kernel, entry.id, &entry.feature, &frame)?;
+                    (tool, names, *operation)
+                }
+                Feature::Sweep { operation, .. } => {
+                    let (tool, names) = sweep_tool(
+                        document,
+                        kernel,
+                        entry.id,
+                        &entry.feature,
+                        &frame,
+                        part.as_ref(),
+                    )?;
+                    (tool, names, *operation)
+                }
+                Feature::Loft { operation, .. } => {
+                    let (tool, names) =
+                        loft_tool(document, kernel, entry.id, &entry.feature, part.as_ref())?;
                     (tool, names, *operation)
                 }
                 Feature::Revolve { operation, .. } => {
@@ -3722,6 +4111,142 @@ mod tests {
             assert!(reason.contains(word), "{reason}");
             // Both bodies are left as they were.
             assert_eq!(r.others.len(), 1);
+        }
+    }
+
+    /// A square of side `a` at Z0 and one of side `b` on a plane `h` above,
+    /// both centred on the axis, lofted.
+    fn lofted(a: f64, b: f64, h: f64) -> (Document, FeatureId, SketchId) {
+        let mut d = Document::new("Loft");
+        let low = d.add_sketch("Low", Plane::Xy).unwrap();
+        d.edit_sketch(low, |s| Ok(rectangle(s, -a / 2.0, -a / 2.0, a, a)))
+            .unwrap();
+        let plane = d
+            .add_reference(Reference::WorkPlane {
+                name: "Up".into(),
+                base: OriginPlane::Xy,
+                offset: h,
+            })
+            .unwrap();
+        let high = d.add_sketch("High", Plane::Work(plane)).unwrap();
+        d.edit_sketch(high, |s| Ok(rectangle(s, -b / 2.0, -b / 2.0, b, b)))
+            .unwrap();
+        let profiles = [low, high]
+            .iter()
+            .flat_map(|s| default_profiles(&d.sketch(*s).unwrap().sketch))
+            .collect();
+        let id = d
+            .add_feature(Feature::Loft {
+                name: "Loft1".into(),
+                sketches: vec![low, high],
+                profiles,
+                operation: Operation::Join,
+            })
+            .unwrap();
+        (d, id, high)
+    }
+
+    #[test]
+    fn a_loft_between_two_squares_is_a_frustum_with_every_face_named() {
+        let (mut d, id, high) = lofted(20.0, 10.0, 12.0);
+        let r = rebuild(&d, &OpenCascade);
+        assert_eq!(
+            r.status.get(&id),
+            Some(&FeatureStatus::Ok),
+            "{:?}",
+            r.status
+        );
+        // h/3 (A1 + A2 + sqrt(A1 A2))
+        let v = r.properties.unwrap().volume;
+        assert!(
+            (v - 12.0 / 3.0 * (400.0 + 100.0 + 200.0)).abs() < 1e-6,
+            "{v}"
+        );
+        assert_eq!(r.faces.len(), 6);
+        assert!(
+            r.faces.iter().all(|names| !names.is_empty()),
+            "{:?}",
+            r.faces
+        );
+        // Neither sketch may be deleted from under it.
+        assert!(d.remove_sketch(high).is_err());
+    }
+
+    /// A square of side 4 about the origin in XY, and in XZ a path going up
+    /// 20 mm, then, when `bend` is given, a quarter circle of that radius.
+    fn swept(bend: Option<f64>, corner: bool) -> (Document, FeatureId) {
+        let mut d = Document::new("Sweep");
+        let outline = d.add_sketch("Outline", Plane::Xy).unwrap();
+        d.edit_sketch(outline, |s| Ok(rectangle(s, -2.0, -2.0, 4.0, 4.0)))
+            .unwrap();
+        let path = d.add_sketch("Path", Plane::Xz).unwrap();
+        d.edit_sketch(path, |s| {
+            let a = s.add_point(Point2::new(0.0, 0.0)).unwrap();
+            let b = s.add_point(Point2::new(0.0, 20.0)).unwrap();
+            s.add_line(a, b).unwrap();
+            if let Some(r) = bend {
+                let centre = s.add_point(Point2::new(r, 20.0)).unwrap();
+                let end = s.add_point(Point2::new(r, 20.0 + r)).unwrap();
+                // Anticlockwise from the far end back to the line's top.
+                s.add_arc(centre, end, b).unwrap();
+            }
+            if corner {
+                let c = s.add_point(Point2::new(15.0, 20.0)).unwrap();
+                s.add_line(b, c).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+        let profiles = default_profiles(&d.sketch(outline).unwrap().sketch);
+        let id = d
+            .add_feature(Feature::Sweep {
+                name: "Sweep1".into(),
+                sketch: outline,
+                profiles,
+                path,
+                operation: Operation::Join,
+            })
+            .unwrap();
+        (d, id)
+    }
+
+    #[test]
+    fn a_sweep_follows_a_line_and_a_tangent_arc() {
+        for (bend, length) in [
+            (None, 20.0),
+            (Some(10.0), 20.0 + 10.0 * std::f64::consts::FRAC_PI_2),
+        ] {
+            let (d, id) = swept(bend, false);
+            let r = rebuild(&d, &OpenCascade);
+            assert_eq!(
+                r.status.get(&id),
+                Some(&FeatureStatus::Ok),
+                "{:?}",
+                r.status
+            );
+            // Area times the length of the path of its centre.
+            let v = r.properties.unwrap().volume;
+            assert!((v - 16.0 * length).abs() < 1e-3, "{v} {length}");
+            assert!(
+                r.faces.iter().all(|names| !names.is_empty()),
+                "{:?}",
+                r.faces
+            );
+        }
+    }
+
+    #[test]
+    fn a_sweep_refuses_a_tight_bend_and_a_branch() {
+        for (bend, corner, word) in [
+            (Some(2.0), false, "too tight"),
+            (None, true, "sharp corner"),
+        ] {
+            let (d, id) = swept(bend, corner);
+            let r = rebuild(&d, &OpenCascade);
+            let Some(FeatureStatus::Failed { reason }) = r.status.get(&id) else {
+                panic!("{:?}", r.status)
+            };
+            assert!(reason.contains(word), "{reason}");
         }
     }
 }
