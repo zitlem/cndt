@@ -1238,7 +1238,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.add_operation",
-                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill).",
+                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill), waterline (level lines with a ball end mill, for steep walls) and pencil (a ball end mill along inside corners); the last two follow rough or surface.",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1250,7 +1250,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface or rough",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline or pencil",
                     },
                     ArgSpec {
                         name: "width",
@@ -1298,7 +1298,7 @@ impl Registry {
                         name: "stepdown",
                         kind: ArgKind::Number,
                         required: false,
-                        description: "For rough: the depth of a level (default half the cutter).",
+                        description: "For rough: the depth of a level (default half the cutter); for waterline: between levels (default a tenth).",
                     },
                     ArgSpec {
                         name: "allowance",
@@ -1351,6 +1351,21 @@ impl Registry {
                             stepover: optional_number(args, "stepover")?,
                             stepdown: optional_number(args, "stepdown")?,
                             allowance: optional_number(args, "allowance")?,
+                        },
+                        "waterline" => cndt_model::cam::OperationDef::Waterline {
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            stepdown: optional_number(args, "stepdown")?,
+                        },
+                        "pencil" => cndt_model::cam::OperationDef::Pencil {
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
                         },
                         "chamfer" => cndt_model::cam::OperationDef::Chamfer {
                             face: text(args, "face")?,

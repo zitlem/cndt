@@ -830,6 +830,10 @@ function operationText(op: CamOperation): string {
       return text.opSurface;
     case "rough":
       return text.opRough;
+    case "waterline":
+      return text.opWaterline;
+    case "pencil":
+      return text.opPencil;
     case "chamfer":
       return text.opChamfer(formatNumber(op.width));
   }
@@ -1126,6 +1130,8 @@ function renderSetups(state: DocumentState): void {
       ["face", text.addFace],
       ["rough", text.addRough],
       ["surface", text.addSurface],
+      ["waterline", text.addWaterline],
+      ["pencil", text.addPencil],
       ["contour", text.addContour],
       ["pocket", text.addPocket],
       ["rest", text.addRestPocket],

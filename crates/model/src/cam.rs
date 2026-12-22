@@ -392,6 +392,23 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allowance: Option<f64>,
     },
+    /// Follows the part's level lines with a ball end mill, for steep walls
+    /// (decision 0054). Comes after 3D roughing or surfacing.
+    Waterline {
+        /// The ball end mill; by default the library's largest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+        /// Millimetres between levels; by default a tenth of the cutter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stepdown: Option<f64>,
+    },
+    /// Runs a ball end mill along the part's inside corners (decision 0054).
+    /// Comes after 3D roughing or surfacing.
+    Pencil {
+        /// The ball end mill; by default the library's smallest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
     /// Faces the stock down to the part's face on the side machined.
     Face {
         /// The tool; by default the library's first face mill.

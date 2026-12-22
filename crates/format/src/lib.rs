@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 45;
+pub const SCHEMA_VERSION: u32 = 46;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -329,6 +329,26 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 26 && document.features().iter().any(|e| e.suppressed) {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain suppressed features",
+            manifest.schema_version
+        )));
+    }
+    // Version 45 knew nothing of waterline or pencil passes.
+    if manifest.schema_version < 46
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Waterline { .. }
+                        | cndt_model::cam::OperationDef::Pencil { .. }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain waterline or pencil passes",
             manifest.schema_version
         )));
     }
@@ -1962,6 +1982,35 @@ mod tests {
         let v44 = raw_zip(&[(MANIFEST, &manifest(44)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v44)).unwrap_err();
         assert!(error.to_string().contains("roughing"), "{error}");
+    }
+
+    #[test]
+    fn pencil_passes_need_version_46() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Pencil");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Pencil { tool: None },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v45 = raw_zip(&[(MANIFEST, &manifest(45)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v45)).unwrap_err();
+        assert!(error.to_string().contains("pencil"), "{error}");
     }
 
     #[test]
