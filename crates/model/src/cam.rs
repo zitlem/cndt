@@ -375,6 +375,23 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stepover: Option<f64>,
     },
+    /// Clears the stock above the part, from the spindle's side, with a flat
+    /// end mill in parallel passes by levels, leaving material for
+    /// finishing (decision 0053).
+    Rough {
+        /// The end mill; by default the library's largest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+        /// Millimetres between passes; by default 0.4 of the cutter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stepover: Option<f64>,
+        /// The depth of a level; by default half the cutter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stepdown: Option<f64>,
+        /// Millimetres left on the part; by default 0.5.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowance: Option<f64>,
+    },
     /// Faces the stock down to the part's face on the side machined.
     Face {
         /// The tool; by default the library's first face mill.

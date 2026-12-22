@@ -43,6 +43,15 @@ impl Field {
         out
     }
 
+    /// As [`Field::footprint`], for a flat end of radius `r`: every sample
+    /// under it holds the tip at its own height.
+    #[must_use]
+    pub fn disc(&self, r: f64) -> Vec<(isize, isize, f64)> {
+        let mut out = self.footprint(r);
+        out.iter_mut().for_each(|sample| sample.2 = 0.0);
+        out
+    }
+
     /// The lowest the ball's tip may go at grid point `(i, j)`.
     #[must_use]
     pub fn drop(&self, i: usize, j: usize, footprint: &[(isize, isize, f64)], top: f64) -> f64 {

@@ -297,5 +297,9 @@ A feature may be `{"type": "press_pull", "name", "face", "distance"}` or `{"type
 
 A tool's kind may be `{"type": "ball_mill"}`, and an operation `{"type": "surface", "tool", "stepover"}` (decision 0052).
 
+## Version 45
+
+An operation may be `{"type": "rough", "tool", "stepover", "stepdown", "allowance"}` (decision 0053).
+
 - **Why a version bump:** a version 43 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.

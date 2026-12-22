@@ -1238,7 +1238,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.add_operation",
-                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill).",
+                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill).",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1250,7 +1250,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer or surface",
+                        description: "face, contour, pocket, holes, chamfer, surface or rough",
                     },
                     ArgSpec {
                         name: "width",
@@ -1292,7 +1292,19 @@ impl Registry {
                         name: "stepover",
                         kind: ArgKind::Number,
                         required: false,
-                        description: "For surface: mm between passes (default a tenth of the cutter).",
+                        description: "For surface and rough: mm between passes (default 0.1 and 0.4 of the cutter).",
+                    },
+                    ArgSpec {
+                        name: "stepdown",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For rough: the depth of a level (default half the cutter).",
+                    },
+                    ArgSpec {
+                        name: "allowance",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For rough: mm left on the part (default 0.5).",
                     },
                     ArgSpec {
                         name: "step",
@@ -1329,6 +1341,16 @@ impl Registry {
                                 None
                             },
                             stepover: optional_number(args, "stepover")?,
+                        },
+                        "rough" => cndt_model::cam::OperationDef::Rough {
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            stepover: optional_number(args, "stepover")?,
+                            stepdown: optional_number(args, "stepdown")?,
+                            allowance: optional_number(args, "allowance")?,
                         },
                         "chamfer" => cndt_model::cam::OperationDef::Chamfer {
                             face: text(args, "face")?,
