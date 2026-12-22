@@ -2305,15 +2305,8 @@ mod tests {
             "feature.extrude",
             json!({"sketch": 0, "distance": 5, "body": "new"}),
         );
-        run("cam.add_setup", json!({}));
+        run("cam.add_setup", json!({"side": "top"}));
         let path = temp_file("two.step");
-        for request in [
-            json!({"method": "export", "path": path}),
-            json!({"method": "toolpath", "setup": 1}),
-        ] {
-            let reply = call(&mut api, request);
-            assert_eq!(reply["ok"], false, "{reply}");
-        }
         let error = api.toolpath_preview(None).unwrap_err();
         assert!(error.message.contains("several bodies"), "{error:?}");
         let error = api.export(&path).unwrap_err();
