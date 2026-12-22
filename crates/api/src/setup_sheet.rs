@@ -50,6 +50,7 @@ fn kind_name(kind: &ToolKind) -> String {
         ToolKind::SpotDrill => String::from("spot drill"),
         ToolKind::Drill => String::from("drill"),
         ToolKind::Tap { thread } => format!("tap {thread}"),
+        ToolKind::ThreadMill { pitch } => format!("thread mill, {pitch} mm pitch"),
         ToolKind::Reamer => String::from("reamer"),
         ToolKind::EndMill => String::from("end mill"),
         ToolKind::FaceMill => String::from("face mill"),

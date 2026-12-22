@@ -60,7 +60,7 @@ named below exist and pass · the page still loads headless with no `[[` marker 
       and `ci` exit 0.
 - [x] **D9 Fixtures: boxes and cylinders in a setup** (decision 0038). Done: a test per shape where a tool entering
       it blocks posting, failing without the code; setup sheet lists them; setups without fixtures byte-identical.
-- [ ] **D10 Installers**: turn on Tauri bundling for the three systems with OpenCascade included, built by CI on a
+- [x] **D10 Installers**: turn on Tauri bundling for the three systems with OpenCascade included, built by CI on a
       tag. Signing needs the owner's certificates. Done: each artifact starts on a machine without OpenCascade.
 
 ## E. Hygiene
@@ -159,7 +159,7 @@ From the "Known gap" in `docs/safety.md`. Same rules as above.
 
 Asked for by the owner on 2026-11-30. One decision record per item before code. Nothing here passes an exit gate.
 
-- [ ] **L1 Thread milling** (Phase 4).
+- [x] **L1 Thread milling** (Phase 4).
 - [ ] **L2 Rest machining** (Phase 4).
 - [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
 - [x] **L5 Siemens post** (Phase 4), unverified.

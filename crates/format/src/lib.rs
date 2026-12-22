@@ -70,7 +70,8 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 34: combine features (decision 0036).
 /// - 35: the body a setup machines (decision 0036).
 /// - 36: fixtures in a setup (decision 0038).
-pub const SCHEMA_VERSION: u32 = 36;
+/// - 37: thread mills (decision 0045).
+pub const SCHEMA_VERSION: u32 = 37;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";

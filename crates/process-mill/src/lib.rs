@@ -732,14 +732,35 @@ pub fn hole_program(
         }
     }
     for (designation, group) in taps {
-        let tool = library
-            .find(|t| {
-                t.kind
-                    == ToolKind::Tap {
-                        thread: designation.to_owned(),
-                    }
-            })
-            .ok_or_else(|| CamError::NoTool(format!("{designation} tap")))?;
+        let tap = library.find(|t| {
+            t.kind
+                == ToolKind::Tap {
+                    thread: designation.to_owned(),
+                }
+        });
+        // Without the tap, a thread mill of the pitch that fits the drilled
+        // hole, if there is one (decision 0045).
+        let Some(tool) = tap else {
+            let Some((size, _)) = group.first().and_then(|h| h.thread) else {
+                continue;
+            };
+            let (number, mill) = library
+                .tools
+                .iter()
+                .filter(|(_, t)| {
+                    matches!(t.kind, ToolKind::ThreadMill { pitch } if (pitch - size.pitch).abs() < 1e-6)
+                        && group.iter().all(|h| t.diameter <= h.diameter - 0.4)
+                })
+                .max_by(|a, b| a.1.diameter.total_cmp(&b.1.diameter).then(b.0.cmp(a.0)))
+                .map(|(n, t)| (*n, t))
+                .ok_or_else(|| {
+                    CamError::NoTool(format!("{designation} tap or thread mill that fits"))
+                })?;
+            operations.push(thread_mill_op(
+                number, mill, setup, &group, size, raw_top, bottom,
+            )?);
+            continue;
+        };
         let pitch = group
             .first()
             .and_then(|h| h.thread)
@@ -2813,6 +2834,98 @@ fn counterbore_op(
         name: format!("Counterbore {diameter} mm x {depth} mm"),
         steps,
     }
+}
+
+/// Mills right-hand internal threads with a single-point cutter (decision
+/// 0045): down the middle of the drilled hole, onto the wall on a half
+/// circle, up one pitch a turn anticlockwise (climb milling), off on a half
+/// circle and out.
+fn thread_mill_op(
+    number: u32,
+    tool: &Tool,
+    setup: &Setup,
+    holes: &[&Hole],
+    size: &threads::ThreadSize,
+    raw_top: Option<f64>,
+    bottom: f64,
+) -> Result<Operation, CamError> {
+    let pitch = size.pitch;
+    let major = size.major;
+    let lead = pitch / 4.0;
+    // The tool's centre circles at this radius; half of it for the leads.
+    let half = round3((major - tool.diameter) / 4.0);
+    let e = 2.0 * half;
+    // The programmed feed moves the tool's centre; the tooth, further out,
+    // goes faster by this ratio.
+    let feed = round3(tool.feed * (major - tool.diameter) / major);
+    let safe = round3(setup.safe_z.max(raw_top.unwrap_or(0.0) + setup.clearance));
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if tool.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                tool.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: tool.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    for hole in holes {
+        let c = hole.at;
+        let thread_depth = hole.thread.map_or(0.0, |(_, d)| d);
+        let start = round3(c.z - thread_depth);
+        let lowest = round3(start - lead);
+        // The bottom of the full-diameter hole, or past the part.
+        let floor = hole.depth.map_or(bottom - 1.0, |d| c.z - d);
+        if lowest < floor - 1e-9 {
+            return Err(CamError::Contour(format!(
+                "a {} thread {thread_depth} mm deep needs its hole drilled at least {} mm deep",
+                size.designation,
+                round3(thread_depth + lead)
+            )));
+        }
+        let at = |dx: f64, z: f64| Point3::new(round3(c.x + dx), round3(c.y), round3(z));
+        let turns = (((c.z - start) / pitch) - 1e-9).ceil().max(1.0) as usize;
+        steps.push(Step::Move(Move::Rapid { to: at(0.0, safe) }));
+        steps.push(Step::Move(Move::Linear {
+            to: at(0.0, lowest),
+            feed: tool.feed,
+        }));
+        steps.push(Step::Move(Move::Arc {
+            to: at(e, start),
+            center: at(half, start),
+            direction: ArcDirection::CounterClockwise,
+            feed,
+        }));
+        let mut z = start;
+        for turn in 1..=turns {
+            z = round3(start + pitch * turn as f64);
+            steps.push(Step::Move(Move::Arc {
+                to: at(e, z),
+                center: at(0.0, z),
+                direction: ArcDirection::CounterClockwise,
+                feed,
+            }));
+        }
+        steps.push(Step::Move(Move::Arc {
+            to: at(0.0, z + lead),
+            center: at(half, z + lead),
+            direction: ArcDirection::CounterClockwise,
+            feed,
+        }));
+        steps.push(Step::Move(Move::Rapid { to: at(0.0, safe) }));
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: format!("Thread mill {}", size.designation),
+        steps,
+    })
 }
 
 /// One tool's operation: change, spindle, coolant, then each cycle from

@@ -601,6 +601,11 @@ fn shape(kind: &ToolKind, diameter: f64) -> ToolShape {
             diameter: cndt_model::threads::thread(thread)
                 .map_or(diameter, cndt_model::threads::ThreadSize::tap_drill),
         },
+        // As for a tap: its orbit is simulated reaching only the tap
+        // drill's diameter, a little inside to stay clear of rounding.
+        ToolKind::ThreadMill { pitch } => ToolShape::Flat {
+            diameter: (diameter - pitch - 0.1).max(diameter / 2.0),
+        },
         ToolKind::Reamer | ToolKind::EndMill | ToolKind::FaceMill => ToolShape::Flat { diameter },
     }
 }
