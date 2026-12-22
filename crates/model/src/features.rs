@@ -59,6 +59,20 @@ pub enum RevolveAxis {
     },
 }
 
+/// Which body an extrude adds to or cuts (decision 0036). A body is named
+/// by the feature that made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BodyChoice {
+    /// Starts a new body.
+    New,
+    /// Joins or cuts the body this feature made.
+    Body {
+        /// The feature that made it.
+        feature: FeatureId,
+    },
+}
+
 /// A solid feature.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -96,6 +110,9 @@ pub enum Feature {
         distance_expression: Option<String>,
         /// Join or cut.
         operation: Operation,
+        /// Which body; without it, the part's first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<BodyChoice>,
     },
     /// Drills holes at sketch points, into the part along the sketch's
     /// normal: simple, counterbored, and tapped (decision 0010).
@@ -513,8 +530,15 @@ impl Feature {
                 Ok(())
             }
             Self::Extrude {
-                distance, profiles, ..
+                distance,
+                profiles,
+                operation,
+                body,
+                ..
             } => {
+                if *body == Some(BodyChoice::New) && *operation == Operation::Cut {
+                    return Err(String::from("a cut cannot start a new body"));
+                }
                 if !(distance.is_finite() && distance.abs() > 1e-9) {
                     return Err(format!(
                         "the extrude distance must be a non-zero number, not {distance}"
@@ -827,11 +851,29 @@ pub struct Rebuilt {
     pub status: BTreeMap<FeatureId, FeatureStatus>,
     /// Size of the body.
     pub properties: Option<BodyProperties>,
+    /// The feature that made `body`, which names it (decision 0036).
+    pub first: Option<FeatureId>,
+    /// The bodies after the first, in the order they were made. Planning,
+    /// export and the viewport do not handle these yet.
+    pub others: Vec<OtherBody>,
     /// Where each sketch sits: for a sketch a feature uses, as placed for
     /// the first such feature; otherwise on the finished part.
     pub frames: BTreeMap<SketchId, FrameStatus>,
     /// Each reference mesh that read, by its feature (decision 0018).
     pub references: BTreeMap<FeatureId, ReferenceMesh>,
+}
+
+/// A body after the first (decision 0036).
+#[derive(Debug, Clone)]
+pub struct OtherBody {
+    /// The feature that made it, which names it.
+    pub feature: FeatureId,
+    /// The solid.
+    pub body: Body,
+    /// The history names of each face.
+    pub faces: Vec<BTreeSet<FaceName>>,
+    /// Its size.
+    pub properties: Option<BodyProperties>,
 }
 
 /// A reference mesh as rebuilt: its triangles and its size.
@@ -2167,6 +2209,10 @@ pub fn rebuild_to_with(
     cancel: &dyn Fn() -> bool,
 ) -> Option<Rebuilt> {
     let mut part: Option<(Body, Names)> = None;
+    let mut first: Option<FeatureId> = None;
+    let mut others: Vec<(FeatureId, Body, Names)> = Vec::new();
+    // Features on a later body, which patterns cannot repeat yet.
+    let mut elsewhere: BTreeSet<FeatureId> = BTreeSet::new();
     let mut status = BTreeMap::new();
     let mut frames = BTreeMap::new();
     let mut tools: BTreeMap<FeatureId, Tool> = BTreeMap::new();
@@ -2188,6 +2234,12 @@ pub fn rebuild_to_with(
                 let name = document.feature(source).map_or("", Feature::name);
                 return Err(format!(
                     "it repeats {name}, which is suppressed; unsuppress {name} or delete this"
+                ));
+            }
+            if let Some(source) = entry.feature.source().filter(|s| elsewhere.contains(s)) {
+                let name = document.feature(source).map_or("", Feature::name);
+                return Err(format!(
+                    "it repeats {name}, which is not on the first body; that is not supported yet"
                 ));
             }
             let Some(sketch) = entry.feature.sketch() else {
@@ -2237,7 +2289,31 @@ pub fn rebuild_to_with(
             let record = document
                 .sketch(sketch)
                 .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
-            let placed = resolve(document, &record.plane, part.as_ref(), kernel);
+            // An extrude on a later body, or starting one.
+            let target = match &entry.feature {
+                Feature::Extrude {
+                    body: Some(BodyChoice::New),
+                    ..
+                } if part.is_some() => Some(None),
+                Feature::Extrude {
+                    body: Some(BodyChoice::Body { feature }),
+                    ..
+                } if first != Some(*feature) => {
+                    let index = others.iter().position(|(id, ..)| id == feature);
+                    Some(Some(index.ok_or_else(|| {
+                        format!("the body it names ({feature}) does not exist at this point")
+                    })?))
+                }
+                _ => None,
+            };
+            // A sketch on a face of the body it works on; a new body's sketch
+            // may lie on the first.
+            let on = target
+                .flatten()
+                .and_then(|index| others.get(index))
+                .map(|(_, body, names)| (body.clone(), names.clone()));
+            let on = on.as_ref().or(part.as_ref());
+            let placed = resolve(document, &record.plane, on, kernel);
             frames.entry(sketch).or_insert_with(|| match &placed {
                 Ok(frame) => FrameStatus::Ok { frame: *frame },
                 Err(reason) => FrameStatus::Failed {
@@ -2246,7 +2322,7 @@ pub fn rebuild_to_with(
             });
             let frame =
                 placed.map_err(|reason| format!("{} cannot be placed: {reason}", record.name))?;
-            check_projections(record, &frame, part.as_ref(), kernel)?;
+            check_projections(record, &frame, on, kernel)?;
             let (tool, names, operation) = match &entry.feature {
                 Feature::Extrude { operation, .. } => {
                     let (tool, names) =
@@ -2277,6 +2353,26 @@ pub fn rebuild_to_with(
                     return Err(String::from("this feature has no sketch"));
                 }
             };
+            if let Some(target) = target {
+                elsewhere.insert(entry.id);
+                match target {
+                    None => others.push((entry.id, tool, names)),
+                    Some(index) => {
+                        if let Some(other) = others.get_mut(index) {
+                            let (body, faces) = apply_tool(
+                                kernel,
+                                Some(&(other.1.clone(), other.2.clone())),
+                                &tool,
+                                &names,
+                                operation,
+                            )?;
+                            other.1 = body;
+                            other.2 = faces;
+                        }
+                    }
+                }
+                return Ok(part.clone());
+            }
             tools.insert(
                 entry.id,
                 Tool {
@@ -2291,6 +2387,9 @@ pub fn rebuild_to_with(
         })();
         match outcome {
             Ok(next) => {
+                if part.is_none() && next.is_some() {
+                    first = Some(entry.id);
+                }
                 part = next;
                 status.insert(entry.id, FeatureStatus::Ok);
             }
@@ -2320,6 +2419,16 @@ pub fn rebuild_to_with(
         faces,
         status,
         properties,
+        first,
+        others: others
+            .into_iter()
+            .map(|(feature, body, faces)| OtherBody {
+                feature,
+                properties: kernel.properties(&body).ok(),
+                body,
+                faces,
+            })
+            .collect(),
         frames,
         references,
     })
@@ -2356,6 +2465,7 @@ mod tests {
             distance,
             distance_expression: None,
             operation,
+            body: None,
         }
     }
 
@@ -3363,5 +3473,76 @@ mod tests {
             "{text}"
         );
         assert_eq!(serde_json::from_str::<Feature>(&text).unwrap(), f);
+    }
+
+    #[test]
+    fn a_new_body_is_separate_and_later_extrudes_can_name_it() {
+        let (mut d, _, _) = block();
+        let one = block().0;
+        let side = d.add_sketch("Side", Plane::Xy).unwrap();
+        d.edit_sketch(side, |s| Ok(rectangle(s, 200.0, 0.0, 10.0, 10.0)))
+            .unwrap();
+        let profiles = default_profiles(&d.sketch(side).unwrap().sketch);
+        let mut second = extrude("Second", side, profiles.clone(), 5.0, Operation::Join);
+        let Feature::Extrude { body, .. } = &mut second else {
+            unreachable!()
+        };
+        *body = Some(BodyChoice::New);
+        let id = d.add_feature(second).unwrap();
+        let r = rebuild(&d, &OpenCascade);
+        assert_eq!(
+            r.status.get(&id),
+            Some(&FeatureStatus::Ok),
+            "{:?}",
+            r.status
+        );
+        assert_eq!(r.first, Some(FeatureId(0)));
+        assert_eq!(r.others.len(), 1);
+        assert_eq!(r.others[0].feature, id);
+        // The first body is untouched.
+        let first = rebuild(&one, &OpenCascade);
+        assert_eq!(r.faces, first.faces);
+        assert!((r.others[0].properties.unwrap().volume - 500.0).abs() < 1e-6);
+        let names = r.others[0].faces.clone();
+
+        // A cut that names the second body leaves the first alone, and the
+        // second keeps its names through an edit of its distance.
+        let mut cut = extrude("Notch", side, profiles, 2.0, Operation::Cut);
+        let Feature::Extrude { body, .. } = &mut cut else {
+            unreachable!()
+        };
+        *body = Some(BodyChoice::Body { feature: id });
+        let notch = d.add_feature(cut).unwrap();
+        let r = rebuild(&d, &OpenCascade);
+        assert_eq!(
+            r.status.get(&notch),
+            Some(&FeatureStatus::Ok),
+            "{:?}",
+            r.status
+        );
+        assert!((r.others[0].properties.unwrap().volume - 300.0).abs() < 1e-6);
+        assert_eq!(r.faces, first.faces);
+        let mut taller = d.feature(id).unwrap().clone();
+        let Feature::Extrude { distance, .. } = &mut taller else {
+            unreachable!()
+        };
+        *distance = 9.0;
+        d.replace_feature(id, taller).unwrap();
+        let r = rebuild(&d, &OpenCascade);
+        for name in names
+            .iter()
+            .flatten()
+            .filter(|n| n.to_string().contains("side"))
+        {
+            assert!(r.others[0].faces.iter().any(|f| f.contains(name)), "{name}");
+        }
+
+        // Without the body it names, the cut says so.
+        d.remove_feature(id).unwrap();
+        let r = rebuild(&d, &OpenCascade);
+        assert!(matches!(
+            r.status.get(&notch),
+            Some(FeatureStatus::Failed { .. })
+        ));
     }
 }

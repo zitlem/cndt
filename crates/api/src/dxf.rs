@@ -191,6 +191,7 @@ impl Api {
     }
 
     fn section_curves(&self, z: f64) -> Result<Vec<(Curve, &'static str)>, ApiError> {
+        self.one_body()?;
         let body = self
             .rebuilt
             .body

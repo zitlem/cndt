@@ -3,8 +3,9 @@
 
 use cndt_model::sketch::{EntityId, Geometry, ProfileKey};
 use cndt_model::{
-    Document, EdgeTarget, Feature, FeatureEntry, FeatureId, HoleSpec, ImportData, ImportFormat,
-    MirrorPlane, ModelError, Operation, ReferenceId, RevolveAxis, SketchId, default_profiles,
+    BodyChoice, Document, EdgeTarget, Feature, FeatureEntry, FeatureId, HoleSpec, ImportData,
+    ImportFormat, MirrorPlane, ModelError, Operation, ReferenceId, RevolveAxis, SketchId,
+    default_profiles,
 };
 
 use crate::{Command, CommandError};
@@ -18,6 +19,7 @@ pub struct AddExtrude {
     expression: Option<String>,
     operation: Operation,
     name: Option<String>,
+    body: Option<BodyChoice>,
     created: Option<FeatureId>,
     undone: Option<(usize, FeatureEntry)>,
 }
@@ -40,6 +42,7 @@ impl AddExtrude {
             expression: None,
             operation,
             name,
+            body: None,
             created: None,
             undone: None,
         }
@@ -52,6 +55,13 @@ impl AddExtrude {
     #[must_use]
     pub fn with_expression(mut self, expression: Option<String>) -> Self {
         self.expression = expression;
+        self
+    }
+
+    /// Says which body it adds to or cuts (decision 0036).
+    #[must_use]
+    pub const fn with_body(mut self, body: Option<BodyChoice>) -> Self {
+        self.body = body;
         self
     }
 }
@@ -102,6 +112,7 @@ impl Command for AddExtrude {
             distance,
             distance_expression: self.expression.clone(),
             operation: self.operation,
+            body: self.body,
         };
         self.created = Some(document.add_feature(feature)?);
         Ok(())

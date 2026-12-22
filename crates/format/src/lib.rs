@@ -66,7 +66,8 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 30: splines in sketches (decision 0034).
 /// - 31: a vise body and floor (decision 0020).
 /// - 32: spline end tangent constraints (decision 0034).
-pub const SCHEMA_VERSION: u32 = 32;
+/// - 33: extrudes that start or name a body (decision 0036).
+pub const SCHEMA_VERSION: u32 = 33;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -878,6 +879,7 @@ mod tests {
                 distance: 20.0,
                 distance_expression: None,
                 operation: cndt_model::Operation::Join,
+                body: None,
             })
             .unwrap();
         let project = Project::new(document);
@@ -1164,6 +1166,7 @@ mod tests {
                 distance: 5.0,
                 distance_expression: None,
                 operation: Operation::Join,
+                body: None,
             })
             .unwrap();
         document.set_suppressed(id, true).unwrap();
@@ -1175,6 +1178,39 @@ mod tests {
         let v25 = raw_zip(&[(MANIFEST, &manifest(25)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v25)).unwrap_err();
         assert!(error.to_string().contains("suppressed"), "{error}");
+    }
+
+    #[test]
+    fn a_body_choice_round_trips_and_is_left_out_of_single_body_files() {
+        use cndt_model::sketch::Point2;
+        use cndt_model::{BodyChoice, Feature, Operation, Plane, default_profiles};
+        let mut document = Document::new("Two");
+        let sketch = document.add_sketch("Base", Plane::Xy).unwrap();
+        document
+            .edit_sketch(sketch, |s| {
+                let centre = s.add_point(Point2::new(0.0, 0.0))?;
+                s.add_circle(centre, 5.0)?;
+                Ok(())
+            })
+            .unwrap();
+        let profiles = default_profiles(&document.sketch(sketch).unwrap().sketch);
+        let extrude = |body| Feature::Extrude {
+            name: String::from("E"),
+            sketch,
+            profiles: profiles.clone(),
+            distance: 5.0,
+            distance_expression: None,
+            operation: Operation::Join,
+            body,
+        };
+        document.add_feature(extrude(None)).unwrap();
+        let json = serde_json::to_string(&document).unwrap();
+        assert!(!json.contains("\"body\""), "{json}");
+        document
+            .add_feature(extrude(Some(BodyChoice::New)))
+            .unwrap();
+        let project = Project::new(document);
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
     }
 
     #[test]
@@ -1204,6 +1240,7 @@ mod tests {
                 distance: 5.0,
                 distance_expression: None,
                 operation: Operation::Join,
+                body: None,
             })
             .unwrap();
         document
@@ -1248,6 +1285,7 @@ mod tests {
                 distance: 5.0,
                 distance_expression: None,
                 operation: Operation::Join,
+                body: None,
             })
             .unwrap();
         document
@@ -1292,6 +1330,7 @@ mod tests {
                 distance: 5.0,
                 distance_expression: None,
                 operation: Operation::Join,
+                body: None,
             })
             .unwrap();
         document

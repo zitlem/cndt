@@ -226,6 +226,8 @@ pub fn world<'a>(
         properties,
         frames,
         references: BTreeMap::new(),
+        first: rebuilt.first,
+        others: Vec::new(),
     };
     let mut turned_document = document.clone();
     if let Some(stock) = document.cam().stock {
@@ -414,6 +416,9 @@ pub enum CamError {
     Join(String),
     /// The planning was cancelled (decision 0035); nothing was changed.
     Cancelled,
+    /// The part has more than one body, and a setup cannot say which it
+    /// machines yet (decision 0036).
+    SeveralBodies,
 }
 
 impl fmt::Display for CamError {
@@ -426,6 +431,10 @@ impl fmt::Display for CamError {
             Self::Contour(reason) => write!(f, "the contour cannot be made: {reason}"),
             Self::Join(reason) => write!(f, "the setups cannot share one program: {reason}"),
             Self::Cancelled => write!(f, "the planning was cancelled"),
+            Self::SeveralBodies => write!(
+                f,
+                "the part has several bodies, and a setup cannot choose one yet"
+            ),
             Self::NoStock => write!(f, "facing needs the stock; set it first (cam.set_stock)"),
             Self::NoSetups => write!(
                 f,
@@ -2120,6 +2129,10 @@ pub fn detect(
     kernel: &dyn cndt_kernel::Kernel,
     setup_id: u32,
 ) -> Result<Detected, CamError> {
+    // Machining one body while another stands in the way would not be checked.
+    if !rebuilt.others.is_empty() {
+        return Err(CamError::SeveralBodies);
+    }
     let cam = document.cam();
     let position = cam
         .setups
@@ -2494,6 +2507,10 @@ fn plan_entry(
     entry: &cndt_model::cam::SetupEntry,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Planned, CamError> {
+    // Machining one body while another stands in the way would not be checked.
+    if !rebuilt.others.is_empty() {
+        return Err(CamError::SeveralBodies);
+    }
     // A side setup is planned on the part turned so that side is on top.
     let world = world(
         document,
@@ -2832,6 +2849,7 @@ mod tests {
             distance: 20.0,
             distance_expression: None,
             operation: Join::Join,
+            body: None,
         })
         .unwrap();
         let bottom = rebuild(&d, &OpenCascade)
@@ -3600,6 +3618,7 @@ mod tests {
             distance: -5.0,
             distance_expression: None,
             operation: Join::Cut,
+            body: None,
         })
         .unwrap();
         d.edit_cam(CamEdit::SetStock(cndt_model::cam::Stock {

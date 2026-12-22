@@ -28,3 +28,9 @@ Built in slices: (1) the body list and new-body extrude, (2) combine, (3) the se
 ## Consequences
 
 Face and edge names must stay unique across bodies. Every place that assumes one solid (kernel calls, CAM planning, projection, thumbnails) has to say which body it means. Single-body files stay byte-identical.
+
+## Slice 1 as built (TODO A4a)
+
+- `Feature::Extrude` has an optional `body`: `new`, or `body` naming the feature that made one (schema v33). Without it, the first body, as before.
+- Holes, blends, shells, revolves, imports, patterns and mirrors still act on the first body only; repeating a feature of a later body fails with a reason.
+- Until slice 3, planning refuses a part with several bodies, and STEP, STL and section export do too. The viewport shows the first body until slice 4.

@@ -21,10 +21,10 @@ pub mod threads;
 
 pub use cndt_sketch::{self as sketch, Sketch, SketchError};
 pub use features::{
-    Counterbore, EdgeTarget, FaceName, FaceOrigin, Feature, FeatureEntry, FeatureId, FeatureStatus,
-    Frame, FrameStatus, HoleDepth, HoleSpec, HoleSurface, ImportData, ImportFormat,
-    MAX_IMPORT_BYTES, MirrorPlane, Operation, Rebuilt, ReferenceMesh, RevolveAxis, Thread,
-    default_profiles, project_edge, rebuild, rebuild_to, rebuild_to_with,
+    BodyChoice, Counterbore, EdgeTarget, FaceName, FaceOrigin, Feature, FeatureEntry, FeatureId,
+    FeatureStatus, Frame, FrameStatus, HoleDepth, HoleSpec, HoleSurface, ImportData, ImportFormat,
+    MAX_IMPORT_BYTES, MirrorPlane, Operation, OtherBody, Rebuilt, ReferenceMesh, RevolveAxis,
+    Thread, default_profiles, project_edge, rebuild, rebuild_to, rebuild_to_with,
 };
 pub use projection::{ProjectedShape, Projection};
 pub use reference::{OriginPlane, Reference, ReferenceId};
@@ -1189,6 +1189,7 @@ mod tests {
             distance: 10.0,
             distance_expression: None,
             operation: Operation::Join,
+            body: None,
         };
         let a = document.add_feature(extrude("Extrude1")).unwrap();
         let b = document.add_feature(extrude("Extrude2")).unwrap();
@@ -1252,6 +1253,7 @@ mod tests {
             distance: 1.0,
             distance_expression: Some("thickness / 2".into()),
             operation: Operation::Join,
+            body: None,
         })
         .unwrap();
         // Changing a parameter moves everything that uses it.
