@@ -467,6 +467,9 @@ struct StateView<'a> {
     sketch_frames: &'a BTreeMap<SketchId, FrameStatus>,
     /// The rebuilt part, if any feature made one.
     body: Option<BodyView>,
+    /// Every body, first first, when there are several (decision 0036).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bodies: Vec<BodyEntry>,
     /// Goes up by one on every rebuild; fetch `body_mesh` again when it
     /// changes.
     body_revision: u64,
@@ -499,6 +502,15 @@ struct ToolAssemblyView {
     #[serde(flatten)]
     assembly: cndt_model::cam::Assembly,
     measured: bool,
+}
+
+/// One of several bodies, named by the feature that made it.
+#[derive(Debug, Serialize)]
+struct BodyEntry {
+    feature: FeatureId,
+    name: String,
+    /// Cubic millimetres.
+    volume: f64,
 }
 
 /// The part as front ends see it. Its triangles come from `body_mesh`.
@@ -1535,6 +1547,49 @@ impl Api {
         encode_mesh(&mesh)
     }
 
+    /// The mesh of a body after the first, by the feature that made it, in
+    /// the layout of [`Api::body_mesh`].
+    ///
+    /// # Errors
+    ///
+    /// `unknown_feature` when no such body exists.
+    pub fn other_body_mesh(&self, feature: u32) -> Result<Vec<u8>, ApiError> {
+        let other = self
+            .rebuilt
+            .others
+            .iter()
+            .find(|o| o.feature.0 == feature)
+            .ok_or_else(|| ApiError::new("unknown_feature", "there is no such body"))?;
+        let mesh = self.kernel.mesh(&other.body, self.deflection())?;
+        encode_mesh(&mesh)
+    }
+
+    fn body_list(&self) -> Vec<BodyEntry> {
+        let (Some(first), Some(properties)) = (self.rebuilt.first, self.rebuilt.properties) else {
+            return Vec::new();
+        };
+        if self.rebuilt.others.is_empty() {
+            return Vec::new();
+        }
+        let entry = |feature: FeatureId, volume: f64| BodyEntry {
+            feature,
+            name: self
+                .session
+                .document()
+                .feature(feature)
+                .map_or_else(String::new, |f| f.name().to_owned()),
+            volume,
+        };
+        std::iter::once(entry(first, properties.volume))
+            .chain(
+                self.rebuilt
+                    .others
+                    .iter()
+                    .map(|o| entry(o.feature, o.properties.map_or(0.0, |p| p.volume))),
+            )
+            .collect()
+    }
+
     /// A reference mesh's triangles (decision 0018), in the layout
     /// documented on [`Api::step_preview`], all one face.
     ///
@@ -1992,6 +2047,7 @@ impl Api {
                     .and_then(|body| self.kernel.edges(body).ok())
                     .unwrap_or_default(),
             }),
+            bodies: self.body_list(),
             body_revision: self.revision,
             stale_operations: self.stale_operations(),
             rollback: self.rollback,
@@ -2322,6 +2378,10 @@ mod tests {
         assert!(!path.exists());
 
         // Choosing a body lets the setup plan, on that body alone.
+        let listed = call(&mut api, json!({"method": "state"}));
+        assert_eq!(listed["result"]["bodies"][1]["feature"], 1, "{listed}");
+        assert!(api.other_body_mesh(1).is_ok());
+        assert!(api.other_body_mesh(0).is_err());
         let mut choose = |body: u32| {
             let reply = call(
                 &mut api,

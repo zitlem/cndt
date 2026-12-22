@@ -46,3 +46,8 @@ Face and edge names must stay unique across bodies. Every place that assumes one
 - `cam.set_setup_body` chooses the body. With several bodies and no choice, planning refuses.
 - Setups posted as one program, or simulated on carried stock, must machine the same body.
 - The verification report says how many bodies are ignored, including that collisions with them are not checked.
+
+## Slice 4 as built (TODO A4d)
+
+- The browser lists the bodies, the view draws them all (only the first can be picked), Extrude offers a new or a later body, a Combine panel joins them, and each setup chooses its body.
+- STEP, STL and section export still refuse a part with several bodies.

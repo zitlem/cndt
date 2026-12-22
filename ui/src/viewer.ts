@@ -541,6 +541,29 @@ export class Viewer {
   }
 
   /** Removes the model. */
+  /** Draws the bodies after the first. They cannot be picked. */
+  setOtherBodies(meshes: Mesh[]): void {
+    if (!this.model) return;
+    for (const mesh of meshes) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+      geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+      geometry.computeVertexNormals();
+      const surface = new THREE.Mesh(
+        geometry,
+        new THREE.MeshStandardMaterial({ color: 0x8c99a8, metalness: 0.25, roughness: 0.55 }),
+      );
+      surface.visible = !this.wireframe;
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry, 25),
+        new THREE.LineBasicMaterial({ color: 0x0e1013 }),
+      );
+      // Inside the model group, so hiding and clearing take them along.
+      this.model.add(surface, edges);
+    }
+    this.render();
+  }
+
   clear(): void {
     this.highlightFace(null);
     this.surface = null;
