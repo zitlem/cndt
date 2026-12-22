@@ -4,7 +4,8 @@
 //!
 //! A post is a plain-text TOML file (see `posts/` at the repository root)
 //! that a shop can read, edit, version and share. This is the declarative
-//! layer; a sandboxed script hook for unusual controllers comes later.
+//! layer; a post may add a sandboxed `script` (decision 0037) for what the
+//! templates cannot say.
 //!
 //! Safety (docs/safety.md):
 //! - Programs are validated before posting; an unsafe program is refused.
@@ -17,6 +18,7 @@
 //! - Output is deterministic: the same program and post give the same bytes.
 
 mod readback;
+mod script;
 pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
 
 use std::fmt;
@@ -44,6 +46,10 @@ pub struct PostDefinition {
     /// into rapid and feed moves, and cannot tap.
     #[serde(default)]
     pub cycles: Option<Cycles>,
+    /// A Rhai script that rewrites blocks and adds header comments
+    /// (decision 0037).
+    #[serde(default)]
+    pub script: Option<String>,
 }
 
 /// Canned-cycle templates. Placeholders: `{x}`, `{y}`, `{z}` (bottom),
@@ -247,6 +253,7 @@ impl Post {
             .try_into()
             .map_err(|error: toml::de::Error| PostError::InvalidDefinition(error.to_string()))?;
         check_definition(&definition)?;
+        compile_script(&definition)?;
         Ok(Self { definition })
     }
 
@@ -361,8 +368,13 @@ impl Post {
         notes: &[String],
     ) -> Result<String, PostError> {
         program.validate().map_err(PostError::Toolpath)?;
-        let mut out = Output::new(&self.definition);
         let def = &self.definition;
+        let script = compile_script(def)?;
+        let added = match &script {
+            Some(script) => script.header().map_err(script_failed)?,
+            None => Vec::new(),
+        };
+        let mut out = Output::new(def, script);
 
         if def.format.percent_wrapped {
             out.raw("%");
@@ -384,7 +396,7 @@ impl Post {
         }
         for line in &def.program.start {
             if line == "{header}" {
-                for text in header(def, app_version).iter().chain(notes) {
+                for text in header(def, app_version).iter().chain(&added).chain(notes) {
                     out.comment(text);
                 }
             } else {
@@ -420,8 +432,24 @@ impl Post {
         if def.format.percent_wrapped {
             out.raw("%");
         }
+        // A script that failed part way gives no program, not part of one.
+        if let Some(reason) = out.script_error.take() {
+            return Err(script_failed(reason));
+        }
         Ok(out.finish())
     }
+}
+
+fn compile_script(def: &PostDefinition) -> Result<Option<script::Script>, PostError> {
+    def.script
+        .as_deref()
+        .map(script::Script::compile)
+        .transpose()
+        .map_err(|reason| PostError::InvalidDefinition(format!("script: {reason}")))
+}
+
+fn script_failed(reason: String) -> PostError {
+    PostError::Unsupported(format!("post script: {reason}"))
 }
 
 /// The safety header (docs/safety.md, gates 5 and 6).
@@ -439,6 +467,9 @@ fn header(def: &PostDefinition, app_version: &str) -> Vec<String> {
         lines.push(String::from(
             "UNVERIFIED POST - PROVE OUT CAREFULLY BEFORE RUNNING",
         ));
+    }
+    if def.script.is_some() {
+        lines.push(String::from("POST HAS A SCRIPT THAT REWRITES BLOCKS"));
     }
     if app_version.starts_with("0.") {
         lines.push(String::from("PREVIEW BUILD - NOT FOR PRODUCTION"));
@@ -731,10 +762,13 @@ struct Output<'a> {
     rpm: f64,
     /// The tool in the spindle, to compensate again after going home.
     tool: Option<u32>,
+    script: Option<script::Script>,
+    /// The first failure of the script.
+    script_error: Option<String>,
 }
 
 impl<'a> Output<'a> {
-    fn new(def: &'a PostDefinition) -> Self {
+    fn new(def: &'a PostDefinition, script: Option<script::Script>) -> Self {
         Self {
             def,
             lines: Vec::new(),
@@ -746,6 +780,8 @@ impl<'a> Output<'a> {
             pending_length_compensation: None,
             rpm: 0.0,
             tool: None,
+            script,
+            script_error: None,
         }
     }
 
@@ -754,9 +790,20 @@ impl<'a> Output<'a> {
     }
 
     fn block(&mut self, text: &str) {
-        if text.is_empty() {
+        if text.is_empty() || self.script_error.is_some() {
             return;
         }
+        let rewritten = match &self.script {
+            Some(script) => match script.block(text) {
+                Ok(line) => Some(line),
+                Err(reason) => {
+                    self.script_error = Some(reason);
+                    return;
+                }
+            },
+            None => None,
+        };
+        let text = rewritten.as_deref().unwrap_or(text);
         match (self.next_number, self.def.format.line_numbers) {
             (Some(current), Some(numbers)) => {
                 self.lines.push(format!("N{current} {text}"));

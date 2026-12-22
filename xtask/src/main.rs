@@ -66,6 +66,8 @@ const ALLOWED_LICENSES: &[&str] = &[
     "LGPL-2.1-or-later",
     "MIT",
     "MPL-2.0",
+    // MPL 2.0 or any later version (smartstring, used by rhai).
+    "MPL-2.0+",
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Unlicense",
