@@ -243,3 +243,10 @@ A setup may carry `"fixtures"`, a list of `{"name", "x", "y", "top", "shape"}` w
 
 - **Why a version bump:** a version 35 build refuses the unknown field as damaged, and must not open a file whose fixtures it would not check.
 - **Migration:** none needed.
+
+## Version 37
+
+A tool's kind may be `{"type": "thread_mill", "pitch": mm}` (decision 0045).
+
+- **Why a version bump:** a version 36 build refuses the unknown kind as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

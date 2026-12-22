@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// What a tool is, for picking the right one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolKind {
     /// A 90° spot drill.
@@ -19,6 +19,12 @@ pub enum ToolKind {
     Tap {
         /// Such as `M6x1.0`.
         thread: String,
+    },
+    /// A single-point thread mill, for right-hand internal threads of one
+    /// pitch (decision 0045).
+    ThreadMill {
+        /// Millimetres.
+        pitch: f64,
     },
     /// A reamer.
     Reamer,
@@ -113,6 +119,8 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
         }
         // A tap in a tapping holder.
         ToolKind::Tap { .. } => (2.0 * d, 60.0, d, (40.0, 70.0)),
+        // One tooth on a neck.
+        ToolKind::ThreadMill { pitch } => (*pitch, 3.0 * d + 15.0, 0.7 * d, holder(d)),
         ToolKind::ChamferMill => (d / 2.0 + 2.0, 30.0, d, holder(d)),
     };
     Assembly {
@@ -883,6 +891,13 @@ impl Cam {
             }
         }
         for (number, tool) in &self.tools {
+            if let ToolKind::ThreadMill { pitch } = tool.kind
+                && !(pitch.is_finite() && pitch > 0.0 && pitch <= 10.0)
+            {
+                return Err(format!(
+                    "tool {number}'s pitch must be more than 0 and at most 10 mm, not {pitch}"
+                ));
+            }
             if *number == 0 || *number > 999 {
                 return Err(format!("tool numbers run from 1 to 999, not {number}"));
             }
