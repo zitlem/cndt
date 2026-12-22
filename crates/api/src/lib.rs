@@ -192,6 +192,10 @@ pub enum Request {
         /// How to read a program that states neither G20 nor G21.
         #[serde(default)]
         inch: bool,
+        /// A folder of shared macros, searched for a called program that is
+        /// not beside the file.
+        #[serde(default)]
+        macros: Option<PathBuf>,
     },
     /// The verification report (decision 0016): the setups (all, in
     /// order, if left out) as one program through `post`, on `machine` if
@@ -1395,7 +1399,12 @@ impl Api {
 const BACKPLOT_LIMIT: u64 = 20 * 1024 * 1024;
 
 impl Api {
-    fn backplot(&mut self, path: &Path, inch: bool) -> Result<Value, ApiError> {
+    fn backplot(
+        &mut self,
+        path: &Path,
+        inch: bool,
+        macros: Option<&Path>,
+    ) -> Result<Value, ApiError> {
         let io = |e: std::io::Error| {
             ApiError::new("io", format!("could not read {}: {e}", path.display()))
         };
@@ -1414,11 +1423,13 @@ impl Api {
                 "this is not a text G-code program (a Mazatrol program cannot be drawn yet)",
             ));
         }
-        // Programs it calls are looked for in the same folder.
+        // Programs it calls are looked for in the same folder, then in the
+        // shared one.
         let folder = path.parent().unwrap_or_else(|| Path::new("."));
         let plot =
             cndt_gcode::interpret_with(&String::from_utf8_lossy(&content), inch, &mut |called| {
                 called_program(folder, called)
+                    .or_else(|| macros.and_then(|shared| called_program(shared, called)))
             });
         let (segments, starts) = plot.segments();
         let drawn: Vec<_> = segments
@@ -1806,8 +1817,8 @@ impl Api {
                     Err(error) => failure(error),
                 };
             }
-            Request::Backplot { path, inch } => {
-                return match self.backplot(&path, inch) {
+            Request::Backplot { path, inch, macros } => {
+                return match self.backplot(&path, inch, macros.as_deref()) {
                     Ok(value) => success(value),
                     Err(error) => failure(error),
                 };
@@ -2254,7 +2265,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_step", &["path", "operation", "name"]),
     ("import_mesh", &["path", "name"]),
     ("export_dxf", &["path", "sketch", "section"]),
-    ("backplot", &["path", "inch"]),
+    ("backplot", &["path", "inch", "macros"]),
     ("post_source", &["post"]),
     ("post_preview", &["definition", "setup", "setups"]),
     ("read_post", &["path"]),

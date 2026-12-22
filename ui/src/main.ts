@@ -2497,7 +2497,8 @@ element("backplot-open").addEventListener(
     if (!path) return;
     // A program that states neither G20 nor G21 is read in the chosen units.
     const inch = element<HTMLSelectElement>("backplot-units").value === "inch";
-    const report = await request<BackplotReport>({ method: "backplot", path, inch });
+    const macros = macroFolder();
+    const report = await request<BackplotReport>({ method: "backplot", path, inch, ...(macros ? { macros } : {}) });
     await showToolpath(null);
     shownPath = await backplotToolpath();
     scrubOperation = null;
@@ -2512,6 +2513,33 @@ element("backplot-open").addEventListener(
   }),
 );
 element("backplot-close").addEventListener("click", closeBackplot);
+
+/** The shared macro folder is the user's, not the project's, so it stays with the app. */
+const MACRO_KEY = "cndt.macroFolder";
+
+function macroFolder(): string | null {
+  return globalThis.localStorage?.getItem(MACRO_KEY) ?? null;
+}
+
+function showMacroFolder(): void {
+  const folder = macroFolder();
+  element("backplot-macros").title = folder ? text.macroFolder(folder) : text.chooseMacroFolder;
+  element("backplot-macros-forget").hidden = folder === null;
+}
+
+element("backplot-macros").addEventListener(
+  "click",
+  guarded(async () => {
+    const folder = await open({ title: text.chooseMacroFolder, directory: true });
+    if (typeof folder === "string") globalThis.localStorage?.setItem(MACRO_KEY, folder);
+    showMacroFolder();
+  }),
+);
+element("backplot-macros-forget").addEventListener("click", () => {
+  globalThis.localStorage?.removeItem(MACRO_KEY);
+  showMacroFolder();
+});
+showMacroFolder();
 element("draw-what").addEventListener(
   "change",
   guarded(async () => {
