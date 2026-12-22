@@ -2561,9 +2561,74 @@ const SURFACE_DEPTH_PER_PASS: f64 = 0.25;
 const SURFACE_SAMPLE: f64 = 0.1;
 const SURFACE_SAMPLES_MOST: usize = 1_500_000;
 
-/// Parallel passes along X with a ball end mill over the part's box, level
-/// by level, so that no pass takes more than a level from the stock above
-/// the part (decision 0052).
+/// Default spacing of roughing passes and the widest allowed, as fractions
+/// of the cutter; the default and largest level; the material left on the
+/// part; and how steeply a pass ramps into a level.
+const ROUGH_STEPOVER: f64 = 0.4;
+const ROUGH_STEPOVER_MOST: f64 = 0.75;
+const ROUGH_DEPTH_PER_PASS: f64 = 0.5;
+const ROUGH_ALLOWANCE: f64 = 0.5;
+const ROUGH_RAMP_DEGREES: f64 = 5.0;
+/// The shortest stretch roughing ramps into; shorter ones are left.
+const ROUGH_SHORTEST: f64 = 0.5;
+
+/// What a roughing operation adds to surfacing's choices.
+struct Rough {
+    stepdown: Option<f64>,
+    allowance: Option<f64>,
+}
+
+/// The moves of a ramp from `above` down onto the start of `run`, going to
+/// and fro along it, as the legs between its turns.
+fn ramp_legs(run: &[[f64; 2]], above: f64) -> Vec<Vec<[f64; 2]>> {
+    let slope = ROUGH_RAMP_DEGREES.to_radians().tan();
+    let mut legs: Vec<Vec<[f64; 2]>> = Vec::new();
+    let Some(&[x, z]) = run.first() else {
+        return legs;
+    };
+    let mut height = above + 0.2;
+    let mut last = [x, z.max(height)];
+    let mut forward = true;
+    let mut i = 0_usize;
+    let mut leg = vec![last];
+    // Back at the start with the ramp below the run there: done.
+    while run.len() > 1 && !(i == 0 && height <= z) {
+        if forward && i + 1 == run.len() || !forward && i == 0 {
+            forward = !forward;
+            legs.push(std::mem::replace(&mut leg, vec![last]));
+        }
+        i = if forward { i + 1 } else { i - 1 };
+        let Some(&[x, z]) = run.get(i) else { break };
+        height -= (x - last[0]).abs() * slope;
+        last = [x, z.max(height)];
+        leg.push(last);
+    }
+    legs.push(leg);
+    legs
+}
+
+/// [`surface::simplify`] for a stretch running either way along X.
+fn simplified(run: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let forward = run
+        .first()
+        .zip(run.last())
+        .is_none_or(|(a, b)| a[0] <= b[0]);
+    if forward {
+        surface::simplify(run)
+    } else {
+        let mut ordered = run.to_vec();
+        ordered.reverse();
+        let mut kept = surface::simplify(&ordered);
+        kept.reverse();
+        kept
+    }
+}
+
+/// Parallel passes along X over the part's box, level by level, so that no
+/// pass takes more than a level from the stock above the part: with a ball
+/// end mill onto the surface (decision 0052), or, roughing, with a flat end
+/// mill that leaves material on it (decision 0053).
+#[allow(clippy::too_many_arguments)]
 fn surface_op(
     rebuilt: &Rebuilt,
     kernel: &dyn cndt_kernel::Kernel,
@@ -2572,32 +2637,68 @@ fn surface_op(
     tool: Option<u32>,
     stepover: Option<f64>,
     raw_top: Option<f64>,
+    rough: Option<Rough>,
 ) -> Result<Operation, CamError> {
     let bad = |reason: String| CamError::Contour(reason);
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
-    let ball = |t: &Tool| t.kind == ToolKind::BallMill;
+    let (kind, wanted) = if rough.is_some() {
+        (ToolKind::EndMill, "end mill")
+    } else {
+        (ToolKind::BallMill, "ball end mill")
+    };
+    let ball = |t: &Tool| t.kind == kind;
     let (number, cutter) = match tool {
         Some(n) => library
             .tools
             .get(&n)
             .filter(|t| ball(t))
             .map(|t| (n, t))
-            .ok_or_else(|| bad(format!("tool {n} is not a ball end mill")))?,
+            .ok_or_else(|| bad(format!("tool {n} is not a {wanted}")))?,
         None => library
             .tools
             .iter()
             .filter(|(_, t)| ball(t))
             .max_by(|a, b| a.1.diameter.total_cmp(&b.1.diameter).then(b.0.cmp(a.0)))
             .map(|(n, t)| (*n, t))
-            .ok_or_else(|| CamError::NoTool(String::from("ball end mill: add one to the tools")))?,
+            .ok_or_else(|| CamError::NoTool(format!("{wanted}: add one to the tools")))?,
     };
     let r = cutter.diameter / 2.0;
-    let stepover = stepover.unwrap_or(cutter.diameter * SURFACE_STEPOVER);
-    let most = cutter.diameter * SURFACE_STEPOVER_MOST;
+    let (usual, widest) = if rough.is_some() {
+        (ROUGH_STEPOVER, ROUGH_STEPOVER_MOST)
+    } else {
+        (SURFACE_STEPOVER, SURFACE_STEPOVER_MOST)
+    };
+    let stepover = stepover.unwrap_or(cutter.diameter * usual);
+    let most = cutter.diameter * widest;
     if !(stepover.is_finite() && stepover >= 0.05 && stepover <= most) {
         return Err(bad(format!(
             "the stepover must be from 0.05 to {} mm, not {stepover}",
             round3(most)
+        )));
+    }
+    let allowance = rough
+        .as_ref()
+        .map_or(0.0, |x| x.allowance.unwrap_or(ROUGH_ALLOWANCE));
+    if !(allowance.is_finite() && (0.0..=r).contains(&allowance)) {
+        return Err(bad(format!(
+            "the material left must be from 0 to {} mm, not {allowance}",
+            round3(r)
+        )));
+    }
+    let level_most = cutter.diameter
+        * if rough.is_some() {
+            ROUGH_DEPTH_PER_PASS
+        } else {
+            SURFACE_DEPTH_PER_PASS
+        };
+    let stepdown = rough
+        .as_ref()
+        .and_then(|x| x.stepdown)
+        .unwrap_or(level_most);
+    if !(stepdown.is_finite() && stepdown >= 0.05 && stepdown <= cutter.diameter) {
+        return Err(bad(format!(
+            "the depth of a level must be from 0.05 to {} mm, not {stepdown}",
+            round3(cutter.diameter)
         )));
     }
     // The part's box as the program sees it.
@@ -2663,7 +2764,13 @@ fn surface_op(
         step,
         z: heights.iter().map(|h| h.unwrap_or(floor)).collect(),
     };
-    let footprint = field.footprint(r);
+    // A flat end rests on whatever is highest under it; roughing keeps it
+    // the allowance away, to the side and below.
+    let footprint = if rough.is_some() {
+        field.disc(r + allowance)
+    } else {
+        field.footprint(r)
+    };
     let stride = ((stepover / step[1]).floor() as usize).max(1);
     let mut rows: Vec<usize> = (0..ny).step_by(stride).collect();
     if rows.last() != Some(&(ny - 1)) {
@@ -2675,15 +2782,13 @@ fn surface_op(
         .iter()
         .map(|&j| {
             (0..nx)
-                .map(|i| up(field.drop(i, j, &footprint, high)))
+                .map(|i| up(field.drop(i, j, &footprint, high) + allowance))
                 .collect()
         })
         .collect();
     let lowest = drops.iter().flatten().copied().fold(f64::MAX, f64::min);
     let top = raw_top.unwrap_or(0.0).max(high).max(0.0);
-    let passes = ((top - lowest) / (cutter.diameter * SURFACE_DEPTH_PER_PASS))
-        .ceil()
-        .max(1.0) as usize;
+    let passes = ((top - lowest) / stepdown).ceil().max(1.0) as usize;
     let safe = round3(setup.safe_z.max(top + setup.clearance));
     let ramp_feed = cutter.feed / 2.0;
     let mut steps = vec![
@@ -2730,36 +2835,48 @@ fn surface_op(
                 runs.iter_mut().for_each(|run| run.reverse());
             }
             for run in runs {
-                let forward = run
-                    .first()
-                    .zip(run.last())
-                    .is_none_or(|(a, b)| a[0] <= b[0]);
-                let kept = if forward {
-                    surface::simplify(&run)
-                } else {
-                    let mut ordered = run;
-                    ordered.reverse();
-                    let mut kept = surface::simplify(&ordered);
-                    kept.reverse();
-                    kept
-                };
+                if rough.is_some()
+                    && run
+                        .first()
+                        .zip(run.last())
+                        .is_none_or(|(a, b)| (b[0] - a[0]).abs() < ROUGH_SHORTEST)
+                {
+                    continue;
+                }
+                let kept = simplified(&run);
                 let Some(&[x, z]) = kept.first() else {
                     continue;
                 };
                 let at = |x: f64, z: f64| Point3::new(round3(x), y, z);
+                let cut = |x: f64, z: f64, feed: f64| {
+                    Step::Move(Move::Linear {
+                        to: at(x, up(z)),
+                        feed,
+                    })
+                };
                 steps.push(Step::Move(Move::Rapid { to: at(x, safe) }));
                 steps.push(Step::Move(Move::Rapid {
                     to: at(x, round3(top + 0.5)),
                 }));
-                steps.push(Step::Move(Move::Linear {
-                    to: at(x, up(z)),
-                    feed: ramp_feed,
-                }));
+                if rough.is_some() {
+                    // A flat end mill is not plunged: it ramps in.
+                    let legs = ramp_legs(&run, above);
+                    let start = legs.first().and_then(|l| l.first());
+                    if let Some(&[x, z]) = start {
+                        steps.push(cut(x, z, ramp_feed));
+                    }
+                    for leg in &legs {
+                        for &[x, z] in simplified(leg).iter().skip(1) {
+                            steps.push(cut(x, z, ramp_feed));
+                            moves += 1;
+                        }
+                    }
+                    steps.push(cut(x, z, ramp_feed));
+                } else {
+                    steps.push(cut(x, z, ramp_feed));
+                }
                 for &[x, z] in kept.iter().skip(1) {
-                    steps.push(Step::Move(Move::Linear {
-                        to: at(x, up(z)),
-                        feed: cutter.feed,
-                    }));
+                    steps.push(cut(x, z, cutter.feed));
                 }
                 moves += kept.len();
                 if let Some(&[x, _]) = kept.last() {
@@ -2776,7 +2893,15 @@ fn surface_op(
     }
     steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
     Ok(Operation {
-        name: format!("Surface {} mm stepover", round3(stepover)),
+        name: if rough.is_some() {
+            format!(
+                "Rough {} mm levels, {} mm left",
+                round3(stepdown),
+                round3(allowance)
+            )
+        } else {
+            format!("Surface {} mm stepover", round3(stepover))
+        },
         steps,
     })
 }
@@ -3345,7 +3470,8 @@ pub fn detect(
     let same = |a: &OperationDef, b: &OperationDef| match (a, b) {
         (OperationDef::Face { .. }, OperationDef::Face { .. })
         | (OperationDef::Holes, OperationDef::Holes)
-        | (OperationDef::Surface { .. }, OperationDef::Surface { .. }) => true,
+        | (OperationDef::Surface { .. }, OperationDef::Surface { .. })
+        | (OperationDef::Rough { .. }, OperationDef::Rough { .. }) => true,
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,
@@ -3666,6 +3792,27 @@ fn plan_entry(
                     tool,
                     stepover,
                     raw_top(document, &setup, faced),
+                    None,
+                )?);
+            }
+            OperationDef::Rough {
+                tool,
+                stepover,
+                stepdown,
+                allowance,
+            } => {
+                program.operations.push(surface_op(
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    tool,
+                    stepover,
+                    raw_top(document, &setup, faced),
+                    Some(Rough {
+                        stepdown,
+                        allowance,
+                    }),
                 )?);
             }
             OperationDef::Face { tool } => {

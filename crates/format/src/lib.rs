@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -329,6 +329,20 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 26 && document.features().iter().any(|e| e.suppressed) {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain suppressed features",
+            manifest.schema_version
+        )));
+    }
+    // Version 44 knew nothing of 3D roughing.
+    if manifest.schema_version < 45
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| matches!(o.operation, cndt_model::cam::OperationDef::Rough { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain 3D roughing",
             manifest.schema_version
         )));
     }
@@ -1914,6 +1928,40 @@ mod tests {
         let v43 = raw_zip(&[(MANIFEST, &manifest(43)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v43)).unwrap_err();
         assert!(error.to_string().contains("surfacing"), "{error}");
+    }
+
+    #[test]
+    fn roughing_needs_version_45() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Rough");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Rough {
+                    tool: None,
+                    stepover: None,
+                    stepdown: None,
+                    allowance: None,
+                },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v44 = raw_zip(&[(MANIFEST, &manifest(44)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v44)).unwrap_err();
+        assert!(error.to_string().contains("roughing"), "{error}");
     }
 
     #[test]
