@@ -88,6 +88,17 @@ def main():
     else:
         # linuxdeploy finds the libraries itself, through LD_LIBRARY_PATH.
         bundle["targets"] = ["appimage"]
+        # linuxdeploy leaves the C++ runtime to the system, but these
+        # libraries are newer than the one an older system has. Its licence
+        # (GPL with the GCC runtime exception) is in the list with the rest.
+        bundle["linux"] = {
+            "appimage": {
+                "files": {
+                    f"/usr/lib/{name}": str(prefix / "lib" / name)
+                    for name in ("libstdc++.so.6", "libgcc_s.so.1")
+                }
+            }
+        }
     CONFIG.write_text(json.dumps({"bundle": bundle}, indent=2), encoding="utf-8")
 
 
