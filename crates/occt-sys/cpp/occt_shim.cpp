@@ -1589,10 +1589,10 @@ int cndt_occt_face_prism(
         TopTools_IndexedMapOfShape map;
         TopExp::MapShapes(solid, TopAbs_FACE, map);
         auto record = std::make_unique<cndt_history>();
-        const int far = map.FindIndex(prism.LastShape());
-        if (far > 0) {
+        const int at_end = map.FindIndex(prism.LastShape());
+        if (at_end > 0) {
             record->pairs.push_back(0);
-            record->pairs.push_back(static_cast<std::uint32_t>(far - 1));
+            record->pairs.push_back(static_cast<std::uint32_t>(at_end - 1));
         }
         TopTools_IndexedDataMapOfShapeListOfShape beside;
         TopExp::MapShapesAndAncestors(shape->shape, TopAbs_EDGE, TopAbs_FACE, beside);
