@@ -1,0 +1,65 @@
+# Siemens SINUMERIK milling post for CNDT.
+#
+# UNVERIFIED: this post has not been run on a real controller. Do not set
+# `verified = true` until its output has cut a test part on the named
+# controller, and record that run as docs/safety.md describes.
+#
+# Written for the Siemens language (not ISO dialect) of 828D and 840D sl,
+# and deliberately plain: drilling is written as rapid and feed moves, so
+# no canned cycle's parameters can be wrong, and tapping is refused.
+# Check before the first run: that G53 G0 Z0 is clear of the part on your
+# machine, and that D1 is the length offset you set for each tool.
+
+[post]
+id = "siemens-mill"
+name = "Siemens milling"
+version = "0.1.0"
+verified = false
+
+[format]
+decimals = 3
+feed_decimals = 1
+trim_zeros = true
+keep_decimal_point = false
+comment = { open = "; ", close = "", uppercase = false }
+percent_wrapped = false
+program_number_digits = 0
+
+[program]
+start = [
+    "{header}",
+    "G71 G17 G40 G90 G94",
+    "{work_offset}",
+]
+end = [
+    "M9",
+    "M5",
+    "G53 G0 Z0 D0",
+    "M30",
+]
+# G54 to G57 only: on a Siemens control G58 and G59 are programmed shifts,
+# not work offsets.
+highest_work_offset = 4
+
+[codes]
+rapid = "G0"
+linear = "G1"
+arc_cw = "G2"
+arc_ccw = "G3"
+spindle_cw = "M3 S{rpm}"
+spindle_ccw = "M4 S{rpm}"
+spindle_off = "M5"
+coolant_flood = "M8"
+coolant_mist = "M7"
+coolant_off = "M9"
+stop = "M0"
+optional_stop = "M1"
+# With G4, F is a time in seconds, not a feed.
+dwell = "G4 F{seconds}"
+tool_change = [
+    "M5",
+    "G53 G0 Z0 D0",
+    "T{tool} M6",
+]
+tool_length_compensation = "D1"
+home = ["G53 G0 Z0 D0"]

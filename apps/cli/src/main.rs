@@ -24,7 +24,7 @@ other:
   post <file.cndt> [post] [setup] [--machine <id>] [--setups <id,id,...>] [--override]
        [--prove-out <mm>]
                                             print G-code for a setup (post: fanuc-mill, haas-mill,
-                                            linuxcnc-mill, mazak-smoothg or grbl; setup id); with a
+                                            linuxcnc-mill, siemens-mill, mazak-smoothg or grbl; setup id); with a
                                             machine (mazak-hcn-5000), check its limits first; with
                                             --setups, several sides in one program; a program
                                             verification finds problems in is refused unless

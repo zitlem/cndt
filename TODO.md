@@ -162,7 +162,7 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [x] **L1 Thread milling** (Phase 4).
 - [ ] **L2 Rest machining** (Phase 4).
 - [ ] **L3 Adaptive clearing** (Phase 4), then **L4 trochoidal slotting**.
-- [ ] **L5 Siemens post** (Phase 4), unverified.
+- [x] **L5 Siemens post** (Phase 4), unverified.
 - [ ] **L6 Sweep**, **L7 loft**, **L8 direct edit** (Phase 4).
 - [!] **L9 Turning and mill-turn** (decision 0041, developed together with milling): lathe setups, core operations,
       posts, simulation.

@@ -381,3 +381,16 @@ fn a_broken_machine_limit_refuses_the_post_and_the_override_does_not_lift_it() {
     }));
     assert_eq!(verify["result"]["verdict"], "problems", "{verify}");
 }
+
+#[test]
+fn the_siemens_post_passes_verification_and_has_no_canned_cycles() {
+    let mut s = block();
+    s.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "contour", "face": "f0/start/4-5-6-7"}),
+    );
+    let reply = s.call(json!({"method": "post", "post": "siemens-mill", "setup": 0}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    assert!(gcode.contains("G71 ") && !gcode.contains("G8"), "{gcode}");
+}

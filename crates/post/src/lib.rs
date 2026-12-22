@@ -157,6 +157,11 @@ pub struct ProgramLines {
     pub start: Vec<String>,
     /// Lines at the end.
     pub end: Vec<String>,
+    /// The highest work offset this control takes as `G54` onwards, 1
+    /// (G54) to 6 (G59); a program using a higher one is refused. By
+    /// default all six.
+    #[serde(default)]
+    pub highest_work_offset: Option<u8>,
 }
 
 /// The codes for each kind of step.
@@ -368,6 +373,25 @@ impl Post {
         notes: &[String],
     ) -> Result<String, PostError> {
         program.validate().map_err(PostError::Toolpath)?;
+        if let Some(highest) = self.definition.program.highest_work_offset {
+            let used = program
+                .operations
+                .iter()
+                .flat_map(|o| &o.steps)
+                .filter_map(|step| match step {
+                    Step::Event(Event::WorkOffset { offset }) => Some(*offset),
+                    _ => None,
+                })
+                .chain([program.work_offset])
+                .find(|offset| *offset > highest);
+            if let Some(offset) = used {
+                return Err(PostError::Unsupported(format!(
+                    "G{} is not a work offset on this control; use G54 to G{}",
+                    53 + u32::from(offset),
+                    53 + u32::from(highest)
+                )));
+            }
+        }
         let def = &self.definition;
         let script = compile_script(def)?;
         let added = match &script {
@@ -483,6 +507,10 @@ const SHIPPED: &[(&str, &str)] = &[
     ("fanuc-mill", include_str!("../../../posts/fanuc-mill.toml")),
     ("grbl", include_str!("../../../posts/grbl.toml")),
     ("haas-mill", include_str!("../../../posts/haas-mill.toml")),
+    (
+        "siemens-mill",
+        include_str!("../../../posts/siemens-mill.toml"),
+    ),
     (
         "linuxcnc-mill",
         include_str!("../../../posts/linuxcnc-mill.toml"),
