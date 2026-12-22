@@ -10,6 +10,7 @@ from. Writes apps/desktop/tauri.release.conf.json, which `tauri build
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -76,8 +77,13 @@ def main():
         bundle["macOS"] = {"frameworks": mac_libraries(binary, prefix / "lib")}
     elif sys.platform == "win32":
         # The environment holds OpenCascade and what it needs, nothing else.
+        # Copied beside the build first: Tauri drops the drive letter of an
+        # absolute path, and the environment is on another drive.
+        copies = OUT / "dlls"
+        copies.mkdir(exist_ok=True)
         for dll in sorted((prefix / "Library" / "bin").glob("*.dll")):
-            resources[str(dll)] = dll.name
+            shutil.copy2(dll, copies / dll.name)
+            resources[f"../../target/packaging/dlls/{dll.name}"] = dll.name
         bundle["targets"] = ["nsis"]
     else:
         # linuxdeploy finds the libraries itself, through LD_LIBRARY_PATH.
