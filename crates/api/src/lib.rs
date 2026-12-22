@@ -797,6 +797,19 @@ impl Api {
         }
     }
 
+    /// Refuses what only handles one body, rather than leave the others out
+    /// without saying (decision 0036).
+    fn one_body(&self) -> Result<(), ApiError> {
+        if self.rebuilt.others.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::new(
+                "several_bodies",
+                "the part has several bodies, and only one can be exported so far",
+            ))
+        }
+    }
+
     /// Fingerprint of the rebuilt part: its triangles and its face names.
     fn geometry_fingerprint(&self) -> Option<u64> {
         let mut cached = self.geometry.lock().ok()?;
@@ -2270,6 +2283,42 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cndt-api-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)
+    }
+
+    #[test]
+    fn several_bodies_are_refused_where_only_one_would_be_used() {
+        let mut api = Api::new();
+        let mut run = |command: &str, args: Value| {
+            let reply = call(
+                &mut api,
+                json!({"method": "execute", "command": command, "args": args}),
+            );
+            assert_eq!(reply["ok"], true, "{command}: {reply}");
+        };
+        run("sketch.create", json!({"plane": "xy"}));
+        run(
+            "sketch.add_rectangle",
+            json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 20, "y": 10}}),
+        );
+        run("feature.extrude", json!({"sketch": 0, "distance": 5}));
+        run(
+            "feature.extrude",
+            json!({"sketch": 0, "distance": 5, "body": "new"}),
+        );
+        run("cam.add_setup", json!({}));
+        let path = temp_file("two.step");
+        for request in [
+            json!({"method": "export", "path": path}),
+            json!({"method": "toolpath", "setup": 1}),
+        ] {
+            let reply = call(&mut api, request);
+            assert_eq!(reply["ok"], false, "{reply}");
+        }
+        let error = api.toolpath_preview(None).unwrap_err();
+        assert!(error.message.contains("several bodies"), "{error:?}");
+        let error = api.export(&path).unwrap_err();
+        assert_eq!(error.kind, "several_bodies");
+        assert!(!path.exists());
     }
 
     #[test]

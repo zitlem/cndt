@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use cndt_model::sketch::{Constraint, ConstraintId, EntityId, Point2};
-use cndt_model::{Parameter, Plane, ProjectedShape, SketchId, Unit};
+use cndt_model::{BodyChoice, Parameter, Plane, ProjectedShape, SketchId, Unit};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -212,6 +212,12 @@ impl Registry {
                         required: false,
                         description: "Defaults to the next ExtrudeN.",
                     },
+                    ArgSpec {
+                        name: "body",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "\"new\" to start a body, or the number of the feature that made the body to join or cut; by default the first body.",
+                    },
                 ],
                 build: |args| {
                     let operation = if args.contains_key("operation") {
@@ -230,9 +236,15 @@ impl Registry {
                         None
                     };
                     let (distance, expression) = number_or_expression(args, "distance")?;
+                    let body = if args.contains_key("body") {
+                        Some(body_choice(&text(args, "body")?)?)
+                    } else {
+                        None
+                    };
                     Ok(Box::new(
                         AddExtrude::new(sketch_id(args)?, profiles, distance, operation, name)
-                            .with_expression(expression),
+                            .with_expression(expression)
+                            .with_body(body),
                     ))
                 },
             },
@@ -2073,6 +2085,18 @@ fn text(args: &Map<String, Value>, key: &str) -> Result<String, String> {
         Some(_) => Err(format!("{key:?} must be a string")),
         None => Err(format!("missing argument {key:?}")),
     }
+}
+
+/// `"new"`, or the number of the feature that made a body.
+fn body_choice(text: &str) -> Result<BodyChoice, String> {
+    if text == "new" {
+        return Ok(BodyChoice::New);
+    }
+    text.parse()
+        .map(|id| BodyChoice::Body {
+            feature: FeatureId(id),
+        })
+        .map_err(|_| format!("\"body\" must be \"new\" or a feature number, not {text:?}"))
 }
 
 fn number(args: &Map<String, Value>, key: &str) -> Result<f64, String> {

@@ -15,6 +15,7 @@ impl Api {
     /// (`.stl`) by the extension. Replies with the format and, for STL, the
     /// triangle count.
     pub(crate) fn export(&self, path: &Path) -> Result<serde_json::Value, ApiError> {
+        self.one_body()?;
         let body = self
             .rebuilt
             .body

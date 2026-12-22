@@ -215,3 +215,10 @@ A sketch constraint may be `{"type": "spline_tangent", "spline": id, "end": "sta
 
 - **Why a version bump:** a version 31 build refuses the unknown constraint type as damaged; with the bump it says to update instead.
 - **Migration:** none needed. A version 31 or older file with such a constraint is refused as damaged; one without is read as before.
+
+## Version 33
+
+An extrude may carry `"body"`: `{"kind": "new"}` or `{"kind": "body", "feature": id}` (decision 0036). It is left out for the first body, so a single-body design is written as before.
+
+- **Why a version bump:** a version 32 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
