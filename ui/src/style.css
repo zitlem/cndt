@@ -360,6 +360,10 @@ button:disabled {
   margin: 0;
 }
 
+.model-info[hidden] {
+  display: none;
+}
+
 .model-info dt {
   color: var(--text-muted);
 }
@@ -1245,6 +1249,10 @@ span.ribbon-label {
   padding: 0 6px;
   font-size: 10px;
   color: var(--text-muted);
+}
+
+.ribbon-field[hidden] {
+  display: none;
 }
 
 .ribbon-field input {
