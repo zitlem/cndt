@@ -2770,7 +2770,7 @@ fn ball_mill(
                 size.then(b.0.cmp(a.0))
             })
             .map(|(n, t)| (*n, t))
-            .ok_or_else(|| CamError::NoTool(String::from("ball end mill: add one to the tools"))),
+            .ok_or_else(|| CamError::NoTool(String::from("ball end mill"))),
     }
 }
 

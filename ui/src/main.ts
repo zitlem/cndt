@@ -330,6 +330,22 @@ const LENGTH_FIELDS = [
   "hole-thread-depth",
 ];
 
+/** Adds a ball end mill under the first free tool number from 15. */
+function addBallMill(): Promise<DocumentState> {
+  const tools = current?.document.cam?.tools ?? {};
+  let number = 15;
+  while (tools[String(number)] !== undefined) number += 1;
+  const diameter = inInches() ? toMm(0.25) : 6;
+  return execute("cam.set_tool", {
+    number,
+    kind: "ball_mill",
+    diameter,
+    rpm: 10000,
+    feed: 900,
+    description: inInches() ? "1/4 in ball end mill" : "6 mm ball end mill",
+  });
+}
+
 /** The stock a first setup gets: round figures in the project's units. */
 function usualStock(): { side: number; top: number; bottom: number } {
   return inInches() ? { side: toMm(0.1), top: toMm(0.1), bottom: toMm(0.125) } : { side: 2, top: 2, bottom: 3 };
@@ -1307,6 +1323,11 @@ function renderSetups(state: DocumentState): void {
           ui.viewportHint.hidden = false;
           return;
         }
+        // These cut with a ball end mill, which the starting library has not.
+        const balls = Object.values(current?.document.cam?.tools ?? {}).some(
+          (tool) => (tool as { kind?: { type?: string } }).kind?.type === "ball_mill",
+        );
+        if (!balls && ["surface", "waterline", "pencil"].includes(type)) render(await addBallMill());
         render(await execute("cam.add_operation", { setup: id, type }));
         if (shownSetup === id) await showToolpath(id);
       }),
