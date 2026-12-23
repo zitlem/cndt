@@ -4567,6 +4567,12 @@ fn plan_entry(
     entry: &cndt_model::cam::SetupEntry,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Planned, CamError> {
+    // Planned by their own planners; milling them flat would mislead.
+    if entry.setup.wrap.is_some() {
+        return Err(CamError::Contour(String::from(
+            "a wrapped setup has no flat toolpath to draw or simulate: verify or post it",
+        )));
+    }
     let rebuilt = setup_body(rebuilt, entry.setup.body)?;
     let rebuilt = rebuilt.as_ref();
     // A side setup is planned on the part turned so that side is on top.
