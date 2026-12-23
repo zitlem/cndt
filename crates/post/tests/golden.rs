@@ -1013,3 +1013,27 @@ fn a_post_without_probing_refuses_it_and_it_is_never_proved_out() {
     let error = load("haas-mill").run(&spinning, APP_VERSION).unwrap_err();
     assert!(error.to_string().contains("probe off first"), "{error}");
 }
+
+#[test]
+fn mach_posts_match_golden_read_back_and_refuse_tapping() {
+    for id in ["mach3-mill", "mach4-mill"] {
+        check_golden(id);
+        compare(id, &format!("{id}-cycles"), &cycles(false));
+        let post = load(id);
+        for program in [sample(), cycles(false)] {
+            let output = post.run(&program, APP_VERSION).unwrap();
+            post.read_back(&output).unwrap().validate().unwrap();
+            assert_eq!(check_clear(&output), None, "{id}");
+        }
+        let error = post.run(&cycles(true), APP_VERSION).unwrap_err();
+        assert!(
+            error.to_string().contains("no rigid tapping"),
+            "{id}: {error}"
+        );
+        let error = post.run(&compensated(), APP_VERSION).unwrap_err();
+        assert!(
+            error.to_string().contains("no cutter compensation"),
+            "{id}: {error}"
+        );
+    }
+}

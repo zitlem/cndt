@@ -1212,6 +1212,8 @@ const TARGETS: Target[] = [
   MAZAK_HCN_5000,
   { key: "fanuc-mill", label: text.targetNames["fanuc-mill"], post: "fanuc-mill" },
   { key: "haas-mill", label: text.targetNames["haas-mill"], post: "haas-mill" },
+  { key: "mach3-mill", label: text.targetNames["mach3-mill"], post: "mach3-mill" },
+  { key: "mach4-mill", label: text.targetNames["mach4-mill"], post: "mach4-mill" },
   { key: "linuxcnc-mill", label: text.targetNames["linuxcnc-mill"], post: "linuxcnc-mill" },
   { key: "siemens-mill", label: text.targetNames["siemens-mill"], post: "siemens-mill" },
   { key: "mazak-smoothg", label: text.targetNames["mazak-smoothg"], post: "mazak-smoothg" },

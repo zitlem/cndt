@@ -67,8 +67,13 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 ### D. More machining
 - [x] D1 3D finishing patterns: scallop, spiral, radial, morph between curves.
 - [x] D2 Probing cycles for work offset and feature checks, for posts that define them.
-- [ ] D3 More mill posts from public manuals (for example Okuma, Heidenhain, Mach3, Mach4), each
-      with golden files and marked unverified.
+- [x] D3 More mill posts from public manuals: Mach3 and Mach4, with golden files, marked
+      unverified.
+- [!] D3b Okuma and Heidenhain posts. Blocked: both differ from the Fanuc dialect the template
+      engine and read-back assume (Okuma selects work offsets with `G15 H` and uses `G53` to cancel
+      length offset; Heidenhain is its own conversational language or an ISO variant). Each needs a
+      dialect in the engine and the read-back, written from the manual and checked by someone who
+      has the control. Writing them from memory could crash a machine.
 
 ### E. Assemblies
 - [ ] E1 Components that hold bodies, placed in one project.
@@ -121,3 +126,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - C3: done with C1: `cndt drawing` and the panel write PDF, DXF R12 and SVG; the DXF was read back by CNDT's importer and the PDF rendered by macOS. PDF text is strokes, so it cannot be searched.
 - D1: done (decision 0070, schema 61): spiral, radial, constant scallop and morph between two sketch curves, all dropped onto the same height field as parallel passes. Verified on a filleted block through `cndt api`. Tool lifts between paths; scallop spacing is approximate.
 - D2: done (decision 0071, schema 62): probe Z, X or Y faces and bores, to set the work offset or check, as Renishaw-style `G65 P98xx` calls on Fanuc and Haas, with golden files and read-back; other posts refuse. Tried through `cndt api`. The macros' own motion is not simulated and nothing has run on a machine. No bosses, webs or corners.
+- D3: done for Mach3 and Mach4 (no tapping, no compensation, on purpose); read back and checked. Okuma and Heidenhain split off as D3b and blocked.

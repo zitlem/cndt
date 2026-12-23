@@ -355,7 +355,9 @@ impl Reader {
                 // Plane, cutter and length compensation, feed mode, path
                 // blending (LinuxCNC G64 P), cancel, return and absolute:
                 // none moves the tool.
-                "17" | "49" | "94" | "43" | "80" | "98" | "90" | "64" | "61" => {}
+                // G91.1 sets arc centres relative to the start, which is
+                // how they are written and read.
+                "17" | "49" | "94" | "43" | "80" | "98" | "90" | "91.1" | "64" | "61" => {}
                 "40" => {
                     if std::mem::take(&mut self.compensated) {
                         self.finish_cycle();

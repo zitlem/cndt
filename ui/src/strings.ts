@@ -964,6 +964,8 @@ export const ui = {
     "mazak-hcn-5000": "Mazak HCN-5000",
     "fanuc-mill": "Fanuc",
     "haas-mill": "Haas",
+    "mach3-mill": "Mach3",
+    "mach4-mill": "Mach4",
     "linuxcnc-mill": "LinuxCNC",
     "siemens-mill": "Siemens",
     "mazak-smoothg": "Mazak SmoothG",

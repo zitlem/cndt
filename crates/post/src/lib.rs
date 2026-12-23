@@ -121,8 +121,10 @@ pub struct Cycles {
     pub drill: String,
     /// Peck drilling, such as `G83 X{x} Y{y} Z{z} R{r} Q{peck} F{feed}`.
     pub peck: String,
-    /// Rigid tapping, such as `G84 X{x} Y{y} Z{z} R{r} F{feed}`.
-    pub tap: String,
+    /// Rigid tapping, such as `G84 X{x} Y{y} Z{z} R{r} F{feed}`. Leave out
+    /// for a control that cannot tap rigidly: tapping is then refused.
+    #[serde(default)]
+    pub tap: Option<String>,
     /// A line before a tapping cycle, such as Fanuc's `M29 S{rpm}`.
     #[serde(default)]
     pub tap_prefix: Option<String>,
@@ -875,19 +877,21 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
             ("cycles.retract", cycles.retract.as_str(), &[][..]),
             ("cycles.drill", cycles.drill.as_str(), hole),
             ("cycles.peck", cycles.peck.as_str(), peck),
-            (
+            ("cycles.ream", cycles.ream.as_str(), hole),
+            ("cycles.repeat", cycles.repeat.as_str(), &["x", "y"][..]),
+            ("cycles.cancel", cycles.cancel.as_str(), &[][..]),
+        ]);
+        if let Some(tap) = &cycles.tap {
+            checks.push((
                 "cycles.tap",
-                cycles.tap.as_str(),
+                tap.as_str(),
                 if cycles.tap_each_hole {
                     &["x", "y", "z", "r", "feed", "pitch", "rpm"][..]
                 } else {
                     hole
                 },
-            ),
-            ("cycles.ream", cycles.ream.as_str(), hole),
-            ("cycles.repeat", cycles.repeat.as_str(), &["x", "y"][..]),
-            ("cycles.cancel", cycles.cancel.as_str(), &[][..]),
-        ]);
+            ));
+        }
         if let Some(prefix) = &cycles.tap_prefix {
             checks.push(("cycles.tap_prefix", prefix.as_str(), &["rpm"][..]));
         }
@@ -930,7 +934,13 @@ fn inch_problem(def: &PostDefinition) -> Option<String> {
     }
     let cycles = def.cycles.iter().flat_map(|c| {
         [
-            &c.retract, &c.drill, &c.peck, &c.tap, &c.ream, &c.repeat, &c.cancel,
+            &c.retract,
+            &c.drill,
+            &c.peck,
+            c.tap.as_ref().unwrap_or(&c.cancel),
+            &c.ream,
+            &c.repeat,
+            &c.cancel,
         ]
         .into_iter()
         .chain(c.tap_prefix.iter())
@@ -1335,13 +1345,19 @@ impl<'a> Output<'a> {
         let Some(cycles) = self.def.cycles.clone() else {
             return self.expanded_cycle(cycle, start);
         };
+        if matches!(cycle.kind, CycleKind::Tap { .. }) && cycles.tap.is_none() {
+            return Err(String::from(
+                "this post has no rigid tapping cycle; tap these holes by hand or use a post that has one",
+            ));
+        }
+        let tap = cycles.tap.clone().unwrap_or_default();
         if let (CycleKind::Tap { pitch }, true) = (cycle.kind, cycles.tap_each_hole) {
-            return self.tap_each_hole(cycle, start, pitch, &cycles.tap);
+            return self.tap_each_hole(cycle, start, pitch, &tap);
         }
         let (template, peck) = match cycle.kind {
             CycleKind::Drill => (&cycles.drill, None),
             CycleKind::Peck { step } => (&cycles.peck, Some(step)),
-            CycleKind::Tap { .. } => (&cycles.tap, None),
+            CycleKind::Tap { .. } => (&tap, None),
             CycleKind::Ream => (&cycles.ream, None),
         };
         if let (CycleKind::Tap { .. }, Some(prefix)) = (cycle.kind, &cycles.tap_prefix) {
