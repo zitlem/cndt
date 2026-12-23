@@ -2432,6 +2432,52 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.set_tilt",
+                description: "Turn a setup to any angle on a tilting rotary table: C about Z, then A about X. With neither, the tilt is removed.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "a",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "A axis in degrees, -120 to 120.",
+                    },
+                    ArgSpec {
+                        name: "c",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "C axis in degrees, 0 up to 360.",
+                    },
+                    ArgSpec {
+                        name: "table",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "The program turns the table there; otherwise the operator holds the part so.",
+                    },
+                ],
+                build: |args| {
+                    let (a, c) = (optional_number(args, "a")?, optional_number(args, "c")?);
+                    let table = args.contains_key("table") && boolean(args, "table")?;
+                    let tilt = (a.is_some() || c.is_some()).then(|| cndt_model::cam::Tilt {
+                        a: a.unwrap_or(0.0),
+                        c: c.unwrap_or(0.0),
+                        table,
+                    });
+                    cam(
+                        "cam.set_tilt",
+                        cndt_model::cam::CamEdit::SetTilt {
+                            setup: id(args, "setup")?,
+                            tilt,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.remove_operation",
                 description: "Delete an operation from a setup.",
                 args: &[
@@ -4556,6 +4602,7 @@ mod tests {
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
             ("cam.add_lathe_setup", json!({"stock_diameter": 30})),
             ("cam.add_wire_setup", json!({"diameter": 0.25})),
+            ("cam.set_tilt", json!({"setup": 0, "a": 30, "c": 90})),
             ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
             (

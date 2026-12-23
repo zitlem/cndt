@@ -1194,6 +1194,11 @@ int cndt_occt_face_plane(
         }
         const gp_Pln plane = surface.Plane();
         gp_Dir normal = plane.Axis().Direction();
+        // The surface's normal is X cross Y, which runs against the axis of
+        // a left-handed frame (as a chamfer's plane can be).
+        if (!plane.Position().Direct()) {
+            normal.Reverse();
+        }
         if (f.Orientation() == TopAbs_REVERSED) {
             normal.Reverse();
         }

@@ -2290,6 +2290,7 @@ impl Command for EditCam {
             E::AddSetup { .. } => "Add setup",
             E::AddLatheSetup { .. } => "Add lathe setup",
             E::AddWireSetup { .. } => "Add wire setup",
+            E::SetTilt { .. } => "Tilt setup",
             E::RemoveSetup(_) => "Delete setup",
             E::SetRepeat { .. } => "Repeat setup",
             E::AddOperation { .. } => "Add operation",

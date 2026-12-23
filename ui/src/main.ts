@@ -1143,6 +1143,37 @@ function openRib(editing: number | null): void {
   });
 }
 
+/** A setup's table orientation: typed angles, or a face to turn to the spindle. */
+function openTilt(setup: number, tilt: { a: number; c: number; table?: boolean } | undefined): void {
+  const faces = (current?.body?.faces ?? [])
+    .map((names) => names[0])
+    .filter((name): name is string => name !== undefined);
+  const face: OpField = {
+    key: "tilt_face",
+    kind: "choice",
+    choices: ["", ...faces],
+    labels: [text.useAngles, ...faces],
+    value: "",
+  };
+  const a: OpField = { key: "a", kind: "number", length: false, value: tilt ? String(tilt.a) : "" };
+  const c: OpField = { key: "c", kind: "number", length: false, value: tilt ? String(tilt.c) : "" };
+  const table: OpField = { key: "table", kind: "flag", value: tilt?.table ?? false };
+  openForm(text.tiltSettings, [face, a, c, table], async () => {
+    const args: Record<string, unknown> = { setup, table: table.value === true };
+    if (face.value !== "") {
+      const angles = await request<{ a: number; c: number }>({ method: "face_angles", face: face.value });
+      args["a"] = angles.a;
+      args["c"] = angles.c;
+    } else {
+      // Both empty takes the tilt away.
+      if (a.value.trim() !== "") args["a"] = Number(a.value);
+      if (c.value.trim() !== "") args["c"] = Number(c.value);
+    }
+    render(await execute("cam.set_tilt", args));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
 function openRepeat(setup: number, own: number, repeat: number[], byTool: boolean): void {
   const fields = repeatFields(own, repeat, byTool);
   openForm(text.repeatSettings, fields, async () => {
@@ -1277,6 +1308,8 @@ const TARGETS: Target[] = [
   MAZAK_HCN_5000,
   { key: "fanuc-mill", label: text.targetNames["fanuc-mill"], post: "fanuc-mill" },
   { key: "haas-mill", label: text.targetNames["haas-mill"], post: "haas-mill" },
+  { key: "fanuc-5axis", label: text.targetNames["fanuc-5axis"], post: "fanuc-5axis" },
+  { key: "haas-5axis", label: text.targetNames["haas-5axis"], post: "haas-5axis" },
   { key: "mach3-mill", label: text.targetNames["mach3-mill"], post: "mach3-mill" },
   { key: "mach4-mill", label: text.targetNames["mach4-mill"], post: "mach4-mill" },
   { key: "linuxcnc-mill", label: text.targetNames["linuxcnc-mill"], post: "linuxcnc-mill" },
@@ -1474,7 +1507,17 @@ function renderSetups(state: DocumentState): void {
     repeat.addEventListener("click", () =>
       openRepeat(id, setup.work_offset, setup.repeat ?? [], setup.repeat_by_tool ?? false),
     );
-    head.append(name, show, controller, post, repeat, remove);
+    head.append(name, show, controller, post, repeat);
+    if (setup.lathe === undefined && setup.wire === undefined) {
+      const tilt = globalThis.document.createElement("button");
+      tilt.type = "button";
+      tilt.className = "secondary";
+      tilt.textContent = text.tiltMark;
+      tilt.title = text.tiltSettings;
+      tilt.addEventListener("click", () => openTilt(id, setup.tilt));
+      head.append(tilt);
+    }
+    head.append(remove);
     const ops = globalThis.document.createElement("ol");
     ops.className = "ops";
     for (const op of setup.operations) {

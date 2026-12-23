@@ -93,7 +93,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] G2 Taper and four-axis shapes.
 
 ### H. Four and five axis
-- [ ] H1 Machine kinematics and indexed (3+2) setups at any angle.
+- [x] H1 Machine kinematics and indexed (3+2) setups at any angle.
 - [ ] H2 Continuous fourth-axis wrapping.
 - [ ] H3 Simulation that handles tilted tools. Nothing from H4 posts without it.
 - [ ] H4 Basic five-axis surfacing (swarf and constant tilt).
@@ -130,3 +130,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - E1 to E3: done together (decision 0072, schema 63): components placing the design's bodies, rigid, revolute and slider joints on a parent's face with limits, and interference by boolean common. Tried through `cndt api` and `crates/api/tests/assembly.rs`. The panel and assembly view were not clicked in the app. No linked part files, mates or closed linkages.
 - F1 to F6: done together (decision 0073, schema 64): lathe setups and machine, face, rough, finish, groove, part off, axis drilling, outside threads, radial simulation, Fanuc and Haas lathe posts with read-back and golden files, and C-axis face drilling on the Haas post. Tried through `cndt api` and `crates/api/tests/lathe.rs`. Limits: no internal turning or boring, no constant surface speed, no canned cycles; live tooling is axial drilling only and its holes are checked against the part, not simulated; the UI was not clicked. Nothing has run on a lathe.
 - G1, G2: done (decision 0074, schema 65): wire setups, outline and opening cuts with lead, offset, bridge stop and distance check; taper to 30° and four-axis between two face outlines; generic wire post with read-back and golden file. Tried through `cndt api`. One rough pass only; the post is a generic starting point, not any machine's. Found on the way, not caused by this work and not fixed: a slot drawn inside an outline fails to extrude (same on `main`).
+- H1: done (decision 0075, schema 66): A/C trunnion machine, tilted setups by angle or from a face, table turns in new `haas-5axis` and `fanuc-5axis` posts (three-axis posts still refuse them, as an existing test insisted). Also fixed an existing bug: `face_plane` gave chamfer faces an inward normal. Only the table-on-table A/C arrangement; no tilted-work-plane or tool-centre-point codes.

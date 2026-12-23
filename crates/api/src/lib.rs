@@ -262,6 +262,12 @@ pub enum Request {
         /// The file to write.
         path: PathBuf,
     },
+    /// The A and C that turn flat face `face` to the spindle. Replies
+    /// `{a, c}`.
+    FaceAngles {
+        /// The face, by name.
+        face: String,
+    },
     /// The pairs of components that share material (decision 0072).
     /// Replies `{clashes}`.
     Interference,
@@ -610,6 +616,11 @@ const SHIPPED_POSTS: &[(&str, &str)] = &[
     ("fanuc-mill", include_str!("../../../posts/fanuc-mill.toml")),
     ("grbl", include_str!("../../../posts/grbl.toml")),
     ("haas-mill", include_str!("../../../posts/haas-mill.toml")),
+    (
+        "fanuc-5axis",
+        include_str!("../../../posts/fanuc-5axis.toml"),
+    ),
+    ("haas-5axis", include_str!("../../../posts/haas-5axis.toml")),
     ("mach3-mill", include_str!("../../../posts/mach3-mill.toml")),
     ("mach4-mill", include_str!("../../../posts/mach4-mill.toml")),
     (
@@ -631,6 +642,10 @@ const SHIPPED_MACHINES: &[(&str, &str)] = &[
     (
         "mazak-hcn-5000",
         include_str!("../../../machines/mazak-hcn-5000.toml"),
+    ),
+    (
+        "generic-trunnion",
+        include_str!("../../../machines/generic-trunnion.toml"),
     ),
     (
         "generic-lathe",
@@ -1748,6 +1763,27 @@ impl Api {
         encode_mesh(&mesh)
     }
 
+    fn face_angles(&self, name: &str) -> Result<(f64, f64), ApiError> {
+        let bad = |why: &str| ApiError::new("cam", why);
+        let body = self
+            .rebuilt
+            .body
+            .as_ref()
+            .ok_or_else(|| bad("there is no part"))?;
+        let index = self
+            .rebuilt
+            .faces
+            .iter()
+            .position(|names| names.iter().any(|n| n.to_string() == name))
+            .and_then(|i| u32::try_from(i).ok())
+            .ok_or_else(|| bad("that face no longer exists"))?;
+        let (_, normal) = self
+            .kernel
+            .face_plane(body, index)
+            .map_err(|_| bad("pick a flat face"))?;
+        Ok(cndt_process_mill::tilt_to(normal))
+    }
+
     /// The assembly's components where they are, as one mesh in the layout
     /// of [`Api::body_mesh`].
     ///
@@ -2111,6 +2147,12 @@ impl Api {
             Request::Export { path } => {
                 return match self.export(&path) {
                     Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::FaceAngles { face } => {
+                return match self.face_angles(&face) {
+                    Ok((a, c)) => success(serde_json::json!({ "a": a, "c": c })),
                     Err(error) => failure(error),
                 };
             }
@@ -2516,6 +2558,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_mesh", &["path", "name"]),
     ("drawing", &[]),
     ("interference", &[]),
+    ("face_angles", &["face"]),
     ("export_drawing", &["path"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
@@ -3416,7 +3459,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 90, "{names:?}");
+        assert_eq!(names.len(), 91, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

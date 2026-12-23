@@ -631,6 +631,21 @@ pub struct WireSetup {
     pub gap: f64,
 }
 
+/// A setup turned by a tilting and a rotating table (decision 0075): the
+/// part turns `c` degrees about Z, then tilts `a` degrees about X.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tilt {
+    /// The A axis.
+    pub a: f64,
+    /// The C axis.
+    pub c: f64,
+    /// The machine's table turns there itself, rather than the operator
+    /// holding the part that way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -900,6 +915,9 @@ pub struct SetupDef {
     /// A wire EDM setup (decision 0074).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire: Option<WireSetup>,
+    /// Any orientation, for a side set up as `turned` (decision 0075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<Tilt>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -1132,6 +1150,13 @@ pub enum CamEdit {
         /// 1 (G54) to 6 (G59).
         work_offset: u8,
     },
+    /// Sets a setup's table orientation (decision 0075), or takes it away.
+    SetTilt {
+        /// The setup.
+        setup: u32,
+        /// The orientation.
+        tilt: Option<Tilt>,
+    },
     /// Removes a setup and its operations.
     RemoveSetup(u32),
     /// Sets the further work offsets a setup repeats at (decision 0062).
@@ -1280,6 +1305,7 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        tilt: None,
                         wire: None,
                         lathe: None,
                         repeat: Vec::new(),
@@ -1354,6 +1380,7 @@ impl Cam {
                         body: None,
                         vise: None,
                         fixtures: Vec::new(),
+                        tilt: None,
                         wire: None,
                         lathe: Some(lathe),
                         operations: Vec::new(),
@@ -1402,11 +1429,37 @@ impl Cam {
                         vise: None,
                         fixtures: Vec::new(),
                         lathe: None,
+                        tilt: None,
                         wire: Some(wire),
                         operations: Vec::new(),
                     },
                 });
                 return Ok(Some(id));
+            }
+            CamEdit::SetTilt { setup, tilt } => {
+                let entry = self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?;
+                if let Some(t) = tilt {
+                    if !(t.a.is_finite()
+                        && t.c.is_finite()
+                        && (-120.0..=120.0).contains(&t.a)
+                        && (0.0..360.0).contains(&t.c))
+                    {
+                        return Err(String::from(
+                            "A is from -120 to 120 degrees and C from 0 up to 360",
+                        ));
+                    }
+                    if entry.setup.lathe.is_some() || entry.setup.wire.is_some() {
+                        return Err(String::from("only a milling setup is tilted"));
+                    }
+                    entry.setup.side = Side::Turned;
+                    entry.setup.angle = None;
+                    entry.setup.index = None;
+                }
+                entry.setup.tilt = tilt;
             }
             CamEdit::RemoveSetup(id) => {
                 let before = self.setups.len();
@@ -1603,7 +1656,7 @@ impl Cam {
                         def.name
                     ));
                 }
-                (Side::Turned, None) => {
+                (Side::Turned, None) if def.tilt.is_none() => {
                     return Err(format!("{}: a turned setup needs its angle", def.name));
                 }
                 (_, Some(_)) => {

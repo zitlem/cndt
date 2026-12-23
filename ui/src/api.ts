@@ -183,6 +183,7 @@ export interface Cam {
       name: string;
       side: "top" | "bottom" | "front" | "back" | "left" | "right";
       work_offset: number;
+      tilt?: { a: number; c: number; table?: boolean };
       wire?: { diameter: number; gap: number };
       lathe?: { axis: string; stock_diameter: number; face_stock: number; behind: number };
       repeat?: number[];

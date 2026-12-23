@@ -97,6 +97,51 @@ pub struct Setup {
 /// A rotation matrix, by rows.
 pub type Rows = [[f64; 3]; 3];
 
+/// The rotation a setup's part is turned by before it is planned: its tilt
+/// if it has one (decision 0075), else its side's.
+#[must_use]
+pub fn turn_for(def: &SetupDef) -> Option<Rows> {
+    let Some(tilt) = def.tilt else {
+        return turn_of(def.side, def.angle);
+    };
+    let (sa, ca) = cndt_geom::trig::sin_cos_degrees(tilt.a);
+    let (sc, cc) = cndt_geom::trig::sin_cos_degrees(tilt.c);
+    // About Z first, then about X.
+    Some([
+        [cc, -sc, 0.0],
+        [ca * sc, ca * cc, -sa],
+        [sa * sc, sa * cc, ca],
+    ])
+}
+
+/// The A and C that bring a face with this outward `normal` to the spindle,
+/// rounded to a millionth of a degree so the stored figures plan the same
+/// everywhere.
+#[must_use]
+pub fn tilt_to(normal: [f64; 3]) -> (f64, f64) {
+    let [x, y, z] = normal;
+    let round = |v: f64| (v * 1e6).round() / 1e6;
+    let across = x.hypot(y);
+    if across < 1e-9 {
+        return (if z >= 0.0 { 0.0 } else { 180.0 }, 0.0);
+    }
+    // C brings the normal over the −Y axis, A tilts it up.
+    let c = (-90.0 - y.atan2(x).to_degrees()).rem_euclid(360.0);
+    let a = -across.atan2(z).to_degrees();
+    (round(a), round(c).rem_euclid(360.0))
+}
+
+/// The table turns that put a tilted setup to the spindle.
+fn tilt_steps(tilt: cndt_model::cam::Tilt) -> [Step; 2] {
+    let index = |axis: &str, angle: f64| {
+        Step::Event(Event::Index {
+            axis: axis.to_owned(),
+            angle,
+        })
+    };
+    [index("A", tilt.a), index("C", tilt.c)]
+}
+
 /// The rotation that turns `side` of the part to face the spindle, so the
 /// spindle looks down −Z onto it as onto the top. `None` for the top and
 /// the bottom, which keep their own mappings. A turned side (decision 0032)
@@ -315,7 +360,7 @@ impl Setup {
             work_offset: def.work_offset,
             safe_z: 10.0,
             clearance: 2.0,
-            turn: turn_of(def.side, def.angle),
+            turn: turn_for(def),
         })
     }
 
@@ -4048,12 +4093,7 @@ pub fn detect(
         .ok_or(CamError::UnknownSetup(setup_id))?;
     let rebuilt = setup_body(rebuilt, entry.setup.body)?;
     let rebuilt = rebuilt.as_ref();
-    let world = world(
-        document,
-        rebuilt,
-        kernel,
-        turn_of(entry.setup.side, entry.setup.angle),
-    )?;
+    let world = world(document, rebuilt, kernel, turn_for(&entry.setup))?;
     let (document, rebuilt) = (world.document.as_ref(), world.rebuilt.as_ref());
     let cam = document.cam();
     let setup = Setup::from_def(&entry.setup, rebuilt).ok_or(CamError::NoPart)?;
@@ -4310,6 +4350,17 @@ pub fn plan_setup_with(
         None => cam.setups.first().ok_or(CamError::NoSetups)?,
     };
     let mut planned = plan_entry(document, rebuilt, kernel, entry, cancel)?;
+    if let Some(tilt) = entry.setup.tilt.filter(|t| t.table) {
+        let mut steps = vec![Step::Event(Event::Home)];
+        steps.extend(tilt_steps(tilt));
+        planned.program.operations.insert(
+            0,
+            Operation {
+                name: format!("Table to A{} C{}", round3(tilt.a), round3(tilt.c)),
+                steps,
+            },
+        );
+    }
     // A side the table turns to: turn it there first, whatever B was.
     if let Some(angle) = entry.setup.index {
         planned.program.operations.insert(
@@ -4418,6 +4469,14 @@ pub fn plan_setups_with(
                 angle,
             }));
             format!("Table to B{} for {}", round3(angle), def.name)
+        } else if let Some(tilt) = def.tilt.filter(|t| t.table) {
+            steps.extend(tilt_steps(tilt));
+            format!(
+                "Table to A{} C{} for {}",
+                round3(tilt.a),
+                round3(tilt.c),
+                def.name
+            )
         } else {
             steps.push(Step::Event(Event::Comment {
                 text: format!(
@@ -4454,12 +4513,7 @@ fn plan_entry(
     let rebuilt = setup_body(rebuilt, entry.setup.body)?;
     let rebuilt = rebuilt.as_ref();
     // A side setup is planned on the part turned so that side is on top.
-    let world = world(
-        document,
-        rebuilt,
-        kernel,
-        turn_of(entry.setup.side, entry.setup.angle),
-    )?;
+    let world = world(document, rebuilt, kernel, turn_for(&entry.setup))?;
     let (document, rebuilt) = (world.document.as_ref(), world.rebuilt.as_ref());
     let cam = document.cam();
     let setup = Setup::from_def(&entry.setup, rebuilt).ok_or(CamError::NoPart)?;
@@ -4753,7 +4807,17 @@ fn plan_entry(
             round3(angle)
         ));
     }
-    if entry.setup.side == Side::Turned {
+    if let Some(tilt) = entry.setup.tilt {
+        notes.push(format!(
+            "{} is tilted A{} C{}. Set {} at the front-left top corner of the turned part and \
+             check which way A and C turn on the machine before running it.",
+            entry.setup.name,
+            round3(tilt.a),
+            round3(tilt.c),
+            format_args!("G{}", 53 + u32::from(entry.setup.work_offset))
+        ));
+    }
+    if entry.setup.side == Side::Turned && entry.setup.tilt.is_none() {
         notes.push(format!(
             "{} is turned {}° about model Y: its simulation starts from the box round the \
              turned raw stock, not from what the other setups left, so it can show rapids \

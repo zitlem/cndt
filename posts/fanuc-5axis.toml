@@ -1,0 +1,13 @@
+# Fanuc with an A/C trunnion, for machines with tilting and rotating table axes
+# (decision 0075). The fanuc-mill post plus the codes that turn A and C.
+#
+# UNVERIFIED: not run on a real controller. Check which way A and C turn.
+
+[post]
+extends = "fanuc-mill"
+id = "fanuc-5axis"
+name = "Fanuc with an A/C trunnion"
+version = "0.1.0"
+
+[codes]
+index = "G0 {axis}{angle}"

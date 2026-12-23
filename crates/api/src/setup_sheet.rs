@@ -64,7 +64,13 @@ fn kind_name(kind: &ToolKind) -> String {
 }
 
 /// How the side is reached, in words an operator can follow.
-fn reach(side: Side, index: Option<f64>, flip_y: bool, angle: Option<f64>) -> String {
+fn reach(
+    side: Side,
+    index: Option<f64>,
+    flip_y: bool,
+    angle: Option<f64>,
+    tilted: Option<(f64, f64)>,
+) -> String {
     let which = match side {
         Side::Top => String::from("top face to the spindle, as modelled"),
         Side::Bottom => format!(
@@ -75,6 +81,10 @@ fn reach(side: Side, index: Option<f64>, flip_y: bool, angle: Option<f64>) -> St
         Side::Back => String::from("back face (model +Y) to the spindle"),
         Side::Left => String::from("left face (model -X) to the spindle"),
         Side::Right => String::from("right face (model +X) to the spindle"),
+        Side::Turned if tilted.is_some() => {
+            let (a, c) = tilted.unwrap_or_default();
+            format!("part turned C{c} then tilted A{a}")
+        }
         Side::Turned => format!(
             "the face {}° round from the top about model Y to the spindle",
             num(angle.unwrap_or(0.0))
@@ -183,6 +193,7 @@ impl Api {
                     def.index,
                     def.flip_about == cndt_model::cam::FlipAxis::Y,
                     def.angle,
+                    def.tilt.map(|t| (t.a, t.c)),
                 ),
             );
             fact(

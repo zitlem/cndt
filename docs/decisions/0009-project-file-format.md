@@ -438,3 +438,10 @@ A setup may hold `"wire": {"diameter", "gap"}`, and an operation may be `{"type"
 
 - **Why a version bump:** a version 64 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 66
+
+A setup may hold `"tilt": {"a", "c", "table"}` (decision 0075).
+
+- **Why a version bump:** a version 65 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
