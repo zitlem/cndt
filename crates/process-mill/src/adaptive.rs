@@ -106,10 +106,13 @@ struct Step {
     length: f64,
     /// The points newly covered at its end, relative to its start.
     crescent: Vec<(i64, i64)>,
+    /// The crescent again, as distances in the grid's rows, each with the
+    /// side of travel it is on: what [`choose`] reads, for speed.
+    beside: Vec<(isize, i8)>,
 }
 
-/// The steps, anticlockwise from +X.
-fn steps() -> Vec<Step> {
+/// The steps, anticlockwise from +X, on a grid `nx` points wide.
+fn steps(nx: i64) -> Vec<Step> {
     let reach = 6;
     let mut v: Vec<(i64, i64)> = Vec::new();
     for dx in -reach..=reach {
@@ -137,9 +140,18 @@ fn steps() -> Vec<Step> {
                     }
                 }
             }
+            // Offsets and coordinates are a few dozen cells: they fit.
+            let beside = crescent
+                .iter()
+                .map(|&(x, y)| {
+                    let side = (dx * (y - dy) - dy * (x - dx)).signum();
+                    ((y * nx + x) as isize, side as i8)
+                })
+                .collect();
             Step {
                 dx,
                 dy,
+                beside,
                 length: ((dx * dx + dy * dy) as f64).sqrt(),
                 crescent,
             }
@@ -173,19 +185,30 @@ fn choose(
         if !grid.allowed(to.0, to.1) || !grid.allowed(mid.0, mid.1) {
             continue;
         }
+        // `at` is inside the pocket, and the grid reaches further past it
+        // than any crescent, so a row's distance never wraps into the next.
+        // A point off the grid holds no material.
+        let base = (at.1 * grid.nx + at.0) as isize;
+        let most = target * ENGAGEMENT_SLACK;
+        // The fewest points that make the step too wide; counting stops
+        // there, the step being refused whatever else it would take.
+        let too_many = (most * step.length).max(0.0) as i64 + 2;
         let (mut taken, mut side) = (0_i64, 0_i64);
-        for &(x, y) in &step.crescent {
-            if grid.material(at.0 + x, at.1 + y) {
+        for &(offset, which) in &step.beside {
+            let material = base
+                .checked_add(offset)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| grid.material.get(i));
+            if material == Some(&true) {
                 taken += 1;
-                side += (step.dx * (y - step.dy) - step.dy * (x - step.dx)).signum();
+                side += i64::from(which);
+                if taken >= too_many {
+                    break;
+                }
             }
         }
         let width = taken as f64 / step.length;
-        if taken < 2
-            || width < target * least
-            || width > target * ENGAGEMENT_SLACK
-            || (climb && side > taken / 4)
-        {
+        if taken < 2 || width < target * least || width > most || (climb && side > taken / 4) {
             continue;
         }
         let off = (width - target).abs();
@@ -462,7 +485,7 @@ pub fn plan(polygon: &[[f64; 2]], radius: f64, engagement: f64) -> Result<Plan, 
         }
     }
 
-    let steps = steps();
+    let steps = steps(nx);
     let target = engagement / h;
     let mut here = (cx + turn, cy);
     // Heading +Y: anticlockwise round the helix, climbing outwards.
