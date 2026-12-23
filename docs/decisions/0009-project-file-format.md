@@ -382,3 +382,10 @@ A feature may be `{"type": "draft", "name", "faces", "neutral", "angle"}` (decis
 
 - **Why a version bump:** a version 56 build refuses it as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 58
+
+A feature may be `{"type": "rib", "name", "sketch", "thickness", "flip"}` (decision 0067).
+
+- **Why a version bump:** a version 57 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

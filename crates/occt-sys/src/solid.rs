@@ -191,6 +191,14 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_solid_at(
+        shape: *const ShapeHandle,
+        point_in: *const f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_draft(
         shape: *const ShapeHandle,
         list: *const u32,
@@ -898,6 +906,37 @@ pub fn face_prism(shape: &Shape, face: u32, distance: f64) -> Result<Made, OcctE
             shape.ptr.as_ptr(),
             face,
             distance,
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
+/// The solid of `shape` with `point` inside it. History source `i` is input
+/// face `i`.
+///
+/// # Errors
+///
+/// "no solid there" when none holds the point.
+pub fn solid_at(shape: &Shape, point: [f64; 3]) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `point` holds three numbers; the out-pointers
+    // are valid locals; `err` is writable for `err.len()` bytes; the shim
+    // catches exceptions.
+    let code = unsafe {
+        cndt_occt_solid_at(
+            shape.ptr.as_ptr(),
+            point.as_ptr(),
             &mut out,
             &mut history,
             err.as_mut_ptr().cast::<c_char>(),

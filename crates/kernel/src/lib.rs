@@ -303,6 +303,14 @@ pub trait Kernel: fmt::Debug + Send + Sync {
     /// [`KernelError::Modelling`] if the face is not flat.
     fn face_prism(&self, body: &Body, face: u32, distance: f64) -> Result<Made, KernelError>;
 
+    /// The solid of `body` with `point` inside it, or `None` when no solid
+    /// holds it. History source `i` is input face `i`.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] if the body cannot be examined.
+    fn solid_at(&self, body: &Body, point: Point3) -> Result<Option<Made>, KernelError>;
+
     /// Slopes faces by `angle` radians about where they meet the neutral
     /// plane through `point` with unit normal `pull`; a positive angle takes
     /// material away on the side `pull` points to. History source `i` is
@@ -844,6 +852,14 @@ impl Kernel for OpenCascade {
         cndt_occt_sys::face_prism(&body.0, face, distance)
             .map(made)
             .map_err(modelling)
+    }
+
+    fn solid_at(&self, body: &Body, point: Point3) -> Result<Option<Made>, KernelError> {
+        match cndt_occt_sys::solid_at(&body.0, xyz(point)) {
+            Ok(found) => Ok(Some(made(found))),
+            Err(e) if e.to_string().contains("no solid there") => Ok(None),
+            Err(e) => Err(modelling(e)),
+        }
     }
 
     fn draft(

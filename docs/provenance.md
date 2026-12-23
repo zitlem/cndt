@@ -100,3 +100,4 @@ Never: decompiled or disassembled code, leaked source, or proprietary file-forma
 | Sketch | Single-line text: Hershey Roman Simplex glyph data, scaled and turned (decision 0064) | A. V. Hershey, U. S. National Bureau of Standards; converted from the public `.jhf` distribution | Hershey font use restriction (free with acknowledgement, see `NOTICE`) | 2026-12-23 |
 | CAM | Engraving along sketch curves and single-line text on a face (decision 0065) | Common engraving practice; own implementation | — | 2026-12-23 |
 | Solids | Draft of faces about a neutral plane (decision 0066) | OpenCascade 7.9.3 documentation, `BRepOffsetAPI_DraftAngle` | LGPL-2.1 with exception (OpenCascade) | 2026-12-23 |
+| Solids | Rib: prism from an open chain less the part, keeping the piece beside the chain (`BRepClass3d_SolidClassifier`) (decision 0067) | Own method; OpenCascade 7.9.3 documentation | LGPL-2.1 with exception (OpenCascade) | 2026-12-23 |

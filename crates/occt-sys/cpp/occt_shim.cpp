@@ -37,6 +37,7 @@
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <gp_Pln.hxx>
@@ -1642,6 +1643,60 @@ int cndt_occt_face_prism(
         return kKernelError;
     } catch (const std::exception& exception) {
         set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// The solid of `shape` that holds `point` strictly inside it. Returns
+// kModelFailed with "no solid there" when none does.
+//
+// History sources: input face `i` is `i`.
+int cndt_occt_solid_at(
+    const cndt_shape* shape,
+    const double* point_in,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || point_in == nullptr || out == nullptr || history == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        for (TopExp_Explorer it(shape->shape, TopAbs_SOLID); it.More(); it.Next()) {
+            BRepClass3d_SolidClassifier where(it.Current());
+            where.Perform(point(point_in), 1e-7);
+            if (where.State() != TopAbs_IN) {
+                continue;
+            }
+            TopTools_IndexedMapOfShape map;
+            TopExp::MapShapes(it.Current(), TopAbs_FACE, map);
+            auto record = std::make_unique<cndt_history>();
+            for (int i = 1; i <= inputs.Extent(); ++i) {
+                const int same = map.FindIndex(inputs(i));
+                if (same > 0) {
+                    record->pairs.push_back(static_cast<std::uint32_t>(i - 1));
+                    record->pairs.push_back(static_cast<std::uint32_t>(same - 1));
+                }
+            }
+            auto made = std::make_unique<cndt_shape>();
+            made->shape = it.Current();
+            *out = made.release();
+            *history = record.release();
+            return kOk;
+        }
+        set_error(err, err_len, "no solid there");
+        return kModelFailed;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
         return kKernelError;
     } catch (...) {
         set_error(err, err_len, "unknown C++ exception");

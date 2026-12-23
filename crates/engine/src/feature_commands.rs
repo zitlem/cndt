@@ -1224,6 +1224,123 @@ impl Command for AddDeleteFaces {
     }
 }
 
+/// Adds a rib at the end of the timeline (decision 0067).
+#[derive(Debug, Clone)]
+pub struct AddRib {
+    sketch: SketchId,
+    thickness: f64,
+    flip: bool,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddRib {
+    /// A web `thickness` wide from `sketch`'s chain to the part.
+    #[must_use]
+    pub const fn new(sketch: SketchId, thickness: f64, flip: bool, name: Option<String>) -> Self {
+        Self {
+            sketch,
+            thickness,
+            flip,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddRib {
+    fn name(&self) -> &'static str {
+        "feature.rib"
+    }
+
+    fn label(&self) -> String {
+        String::from("Rib")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("Rib"));
+        self.created = Some(document.add_feature(Feature::Rib {
+            name,
+            sketch: self.sketch,
+            thickness: self.thickness,
+            flip: self.flip,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Changes a rib's thickness and side.
+#[derive(Debug, Clone)]
+pub struct EditRib {
+    id: FeatureId,
+    thickness: f64,
+    flip: bool,
+    previous: Option<Feature>,
+}
+
+impl EditRib {
+    /// Gives rib feature `id` a new thickness and side.
+    #[must_use]
+    pub const fn new(id: FeatureId, thickness: f64, flip: bool) -> Self {
+        Self {
+            id,
+            thickness,
+            flip,
+            previous: None,
+        }
+    }
+}
+
+impl Command for EditRib {
+    fn name(&self) -> &'static str {
+        "feature.edit_rib"
+    }
+
+    fn label(&self) -> String {
+        String::from("Edit rib")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let mut feature = document
+            .feature(self.id)
+            .cloned()
+            .ok_or(ModelError::UnknownFeature(self.id))?;
+        match &mut feature {
+            Feature::Rib {
+                thickness, flip, ..
+            } => (*thickness, *flip) = (self.thickness, self.flip),
+            _ => {
+                return Err(
+                    ModelError::InvalidFeature(String::from("that feature is not a rib")).into(),
+                );
+            }
+        }
+        self.previous = Some(document.replace_feature(self.id, feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.replace_feature(self.id, previous)?;
+        Ok(())
+    }
+}
+
 /// Adds a draft at the end of the timeline (decision 0066).
 #[derive(Debug, Clone)]
 pub struct AddDraft {

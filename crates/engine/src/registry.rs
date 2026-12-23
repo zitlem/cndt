@@ -18,7 +18,7 @@ use crate::{
     PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
     SetPattern, SetUnits, SketchEdit, SuppressFeature,
 };
-use crate::{AddDeleteFaces, AddDraft, AddPressPull, EditDraft, EditPressPull};
+use crate::{AddDeleteFaces, AddDraft, AddPressPull, AddRib, EditDraft, EditPressPull, EditRib};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
@@ -627,6 +627,75 @@ impl Registry {
                     Ok(Box::new(EditPressPull::new(
                         FeatureId(id(args, "feature")?),
                         number(args, "distance")?,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.rib",
+                description: "Add a web from a sketch's open chain of lines and arcs to the part, half its thickness each side of the sketch plane.",
+                args: &[
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The sketch holding the chain.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "flip",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Fill to the other side, when both sides could.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next RibN.",
+                    },
+                ],
+                build: |args| {
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddRib::new(
+                        sketch_id(args)?,
+                        number(args, "thickness")?,
+                        args.contains_key("flip") && boolean(args, "flip")?,
+                        name,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.edit_rib",
+                description: "Change a rib's thickness and side.",
+                args: &[
+                    FEATURE,
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "flip",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Fill to the other side.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditRib::new(
+                        FeatureId(id(args, "feature")?),
+                        number(args, "thickness")?,
+                        args.contains_key("flip") && boolean(args, "flip")?,
                     )))
                 },
             },
@@ -3897,6 +3966,8 @@ mod tests {
                 json!({"faces": ["f0/side/e1"], "neutral": "f0/start/1", "angle": 2}),
             ),
             ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
+            ("feature.rib", json!({"sketch": 0, "thickness": 3})),
+            ("feature.edit_rib", json!({"feature": 0, "thickness": 4})),
             ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),
             (
                 "cam.set_vise",

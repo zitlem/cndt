@@ -131,6 +131,7 @@ export type Feature =
       hash: string;
     }
   | { type: "sweep"; name: string; sketch: number; path: number; operation: "join" | "cut" }
+  | { type: "rib"; name: string; sketch: number; thickness: number; flip?: boolean }
   | { type: "draft"; name: string; faces: string[]; neutral: string; angle: number }
   | { type: "loft"; name: string; sketches: number[]; operation: "join" | "cut" }
   | { type: "combine"; name: string; target: number; tools: number[]; operation: "join" | "cut" | "intersect"; keep_tools: boolean }

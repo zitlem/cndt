@@ -23,7 +23,7 @@ pub use solid::{
     Blend, BooleanOp, Curve, Exchange, Made, Properties, Segment, Shape, blend, boolean, defeature,
     draft, edge_polylines, edges, extrude, face_loops, face_outline, face_plane, face_prism,
     heights, loft, mesh, mirror, properties, read_solid, revolve, revolve_profile, rotate,
-    section_loops, section_outline, shell, sweep, translate, write_step,
+    section_loops, section_outline, shell, solid_at, sweep, translate, write_step,
 };
 
 use std::ffi::{CStr, CString, c_char, c_int};

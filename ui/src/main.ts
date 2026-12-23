@@ -774,6 +774,7 @@ function renderFeatures(state: DocumentState): void {
   ui.pressButton.disabled = !state.body;
   ui.deleteFacesButton.disabled = !state.body;
   element<HTMLButtonElement>("draft").disabled = !state.body;
+  element<HTMLButtonElement>("rib").disabled = !state.body;
   ui.combineButton.disabled = (state.bodies?.length ?? 0) < 2;
   const built = state.rollback ?? features.length;
   const order = timelineOrder(
@@ -869,6 +870,7 @@ function renderFeatures(state: DocumentState): void {
       else if (feature.type === "hole") openHole(id);
       else if (feature.type === "extrude") openExtrude(id);
       else if (feature.type === "revolve") openRevolve(id);
+      else if (feature.type === "rib") openRib(id);
       else openBlend(feature.type === "press_pull" ? "press" : feature.type, id);
     });
     item.addEventListener("keydown", (event) => {
@@ -1037,6 +1039,40 @@ function openEngrave(setup: number): void {
   openForm(text.addEngrave, [field], async () => {
     render(await execute("cam.add_operation", { setup, type: "engrave", sketch: Number(field.value) }));
     if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
+/** The rib form: which sketch, how thick, and which side. */
+function openRib(editing: number | null): void {
+  const feature = current?.document.features?.find((f) => f.id === editing)?.feature;
+  const rib = feature?.type === "rib" ? feature : null;
+  const sketches = Object.entries(current?.document.sketches ?? {});
+  const last = sketches[sketches.length - 1];
+  if (!last) {
+    showError(new Error(text.noSketchForRib));
+    return;
+  }
+  const fields: OpField[] = [
+    { key: "thickness", kind: "number", length: true, value: String(rib?.thickness ?? (inInches() ? toMm(0.125) : 3)) },
+    { key: "flip", kind: "flag", value: rib?.flip ?? false },
+  ];
+  if (!rib) {
+    fields.unshift({
+      key: "rib_sketch",
+      kind: "choice",
+      choices: sketches.map(([key]) => key),
+      labels: sketches.map(([, record]) => record.name),
+      value: last[0],
+    });
+  }
+  openForm(text.rib, fields, async () => {
+    const value = (key: string) => fields.find((f) => f.key === key)?.value;
+    const args = { thickness: Number(value("thickness")), flip: value("flip") === true };
+    render(
+      rib
+        ? await execute("feature.edit_rib", { feature: editing, ...args })
+        : await execute("feature.rib", { sketch: Number(value("rib_sketch")), ...args }),
+    );
   });
 }
 
@@ -1585,6 +1621,7 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
   }
   if (feature.type === "fillet") return text.filletDetail(len(feature.radius));
   if (feature.type === "press_pull") return text.pressDetail(len(feature.distance));
+  if (feature.type === "rib") return text.ribDetail(len(feature.thickness));
   if (feature.type === "draft") return text.draftDetail(feature.angle, feature.faces.length);
   if (feature.type === "delete_faces") return text.deleteFacesDetail(feature.faces.length);
   if (feature.type === "shell") return text.shellDetail(len(feature.thickness), feature.faces.length);
@@ -3046,6 +3083,7 @@ ui.shellButton.addEventListener("click", () => openBlend("shell", null));
 ui.pressButton.addEventListener("click", () => openBlend("press", null));
 ui.deleteFacesButton.addEventListener("click", () => openBlend("delete", null));
 element("draft").addEventListener("click", () => openBlend("draft", null));
+element("rib").addEventListener("click", () => openRib(null));
 element("cam-add-top").addEventListener(
   "click",
   guarded(async () => {
@@ -4365,6 +4403,8 @@ const commandButtons: Record<string, string> = {
   "feature.edit_press_pull": "press-pull",
   "feature.delete_faces": "delete-faces",
   "feature.draft": "draft",
+  "feature.rib": "rib",
+  "feature.edit_rib": "rib",
   "feature.edit_draft": "draft",
   "feature.import": "insert-step",
   "sketch.create": "new-sketch",

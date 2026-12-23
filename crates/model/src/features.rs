@@ -254,6 +254,19 @@ pub enum Feature {
         /// Millimetres along the face's outward normal; negative is inward.
         distance: f64,
     },
+    /// A web from an open chain of lines and arcs to the part, `thickness`
+    /// wide about the sketch's plane (decision 0067).
+    Rib {
+        /// Shown in the timeline, such as `Rib1`.
+        name: String,
+        /// The sketch holding the chain.
+        sketch: SketchId,
+        /// Millimetres, half each side of the sketch's plane.
+        thickness: f64,
+        /// Fill to the other side of the chain, when both sides could.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+    },
     /// Slopes faces so a moulded or cast part comes free (decision 0066).
     Draft {
         /// Shown in the timeline, such as `Draft1`.
@@ -535,6 +548,7 @@ impl Feature {
             | Self::PressPull { name, .. }
             | Self::DeleteFaces { name, .. }
             | Self::Draft { name, .. }
+            | Self::Rib { name, .. }
             | Self::Fillet { name, .. }
             | Self::Import { name, .. }
             | Self::Reference { name, .. } => name,
@@ -572,7 +586,8 @@ impl Feature {
             Self::Extrude { sketch, .. }
             | Self::Revolve { sketch, .. }
             | Self::Hole { sketch, .. }
-            | Self::Sweep { sketch, .. } => Some(*sketch),
+            | Self::Sweep { sketch, .. }
+            | Self::Rib { sketch, .. } => Some(*sketch),
             Self::Loft { sketches, .. } => sketches.first().copied(),
             Self::Chamfer { .. }
             | Self::Fillet { .. }
@@ -793,6 +808,14 @@ impl Feature {
                 }
                 if face.is_empty() || face.len() > 200 || face.chars().any(char::is_control) {
                     return Err(String::from("a face is named by a damaged face name"));
+                }
+                Ok(())
+            }
+            Self::Rib { thickness, .. } => {
+                if !(thickness.is_finite() && *thickness >= 0.01) {
+                    return Err(format!(
+                        "a rib's thickness must be at least 0.01 mm, not {thickness}"
+                    ));
                 }
                 Ok(())
             }
@@ -2434,6 +2457,231 @@ fn shell_feature(
 
 /// Pushes or pulls a face, or deletes faces (decision 0051). A moved face
 /// keeps its name, so what refers to it follows it.
+/// The curves of a sketch's one open chain, in running order from one free
+/// end to the other.
+fn open_chain(sketch: &Sketch, frame: &Frame) -> Result<Vec<(Curve, EntityId)>, String> {
+    let one = || {
+        String::from("a rib needs one open chain of lines and arcs in its sketch, and nothing else")
+    };
+    let mut ends: BTreeMap<EntityId, Vec<EntityId>> = BTreeMap::new();
+    let mut curves: BTreeMap<EntityId, (EntityId, EntityId)> = BTreeMap::new();
+    for (id, entity) in sketch.entities() {
+        if entity.construction {
+            continue;
+        }
+        match entity.geometry {
+            Geometry::Point { .. } | Geometry::Text { .. } => {}
+            Geometry::Line { start, end } | Geometry::Arc { start, end, .. } => {
+                curves.insert(id, (start, end));
+                ends.entry(start).or_default().push(id);
+                ends.entry(end).or_default().push(id);
+            }
+            _ => return Err(one()),
+        }
+    }
+    if ends.values().any(|v| v.len() > 2) {
+        return Err(one());
+    }
+    let mut free = ends.iter().filter(|(_, v)| v.len() == 1).map(|(p, _)| *p);
+    let (Some(first), Some(_), None) = (free.next(), free.next(), free.next()) else {
+        return Err(one());
+    };
+    let mut at = first;
+    let mut left = curves.clone();
+    let mut run = Vec::new();
+    while let Some(next) = ends
+        .get(&at)
+        .and_then(|v| v.iter().find(|c| left.contains_key(c)).copied())
+    {
+        let Some((start, end)) = left.remove(&next) else {
+            break;
+        };
+        let reversed = start != at;
+        run.push(cndt_sketch::LoopCurve {
+            entity: next,
+            reversed,
+        });
+        at = if reversed { start } else { end };
+    }
+    if !left.is_empty() {
+        return Err(one());
+    }
+    let l = Loop {
+        curves: run,
+        area: 0.0,
+    };
+    loop_curves(sketch, frame, &l)
+}
+
+/// The web a rib adds: the piece between its chain and the part.
+fn rib_tool(
+    document: &Document,
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    feature: &Feature,
+    frame: &Frame,
+    part: &Body,
+) -> Result<(Body, Names), String> {
+    let Feature::Rib {
+        sketch,
+        thickness,
+        flip,
+        ..
+    } = feature
+    else {
+        return Err(String::from("not a rib"));
+    };
+    let record = document
+        .sketch(*sketch)
+        .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
+    let chain = open_chain(&record.sketch, frame)?;
+    let ends = |c: &Curve| match *c {
+        Curve::Line { start, end } | Curve::Arc { start, end, .. } => Some((start, end)),
+        _ => None,
+    };
+    // An arc runs anticlockwise about the normal, whichever way the chain
+    // takes it, so the chain's own ends come from the points it passes.
+    let walk = |i: usize| chain.get(i).and_then(|(c, _)| ends(c));
+    let sub = |a: Point3, b: Point3| [a.x - b.x, a.y - b.y, a.z - b.z];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let length = |v: [f64; 3]| dot(v, v).sqrt();
+    let same = |a: Point3, b: Point3| length(sub(a, b)) < 1e-6;
+    let (mut from, mut to) = walk(0).ok_or("the chain is empty")?;
+    if let Some((a, b)) = walk(1)
+        && (same(from, a) || same(from, b))
+    {
+        std::mem::swap(&mut from, &mut to);
+    }
+    let first = from;
+    let mut last = to;
+    for i in 1..chain.len() {
+        let (a, b) = walk(i).ok_or("the chain is broken")?;
+        last = if same(a, last) { b } else { a };
+    }
+    let chord = sub(last, first);
+    if length(chord) < 1e-6 {
+        return Err(String::from("the rib's chain ends where it starts"));
+    }
+    let n = frame.normal;
+    // In the sketch plane, square to the chord.
+    let side = [
+        n[1] * chord[2] - n[2] * chord[1],
+        n[2] * chord[0] - n[0] * chord[2],
+        n[0] * chord[1] - n[1] * chord[0],
+    ];
+    let side = side.map(|v| v / length(side));
+    let properties = kernel.properties(part).map_err(|e| e.to_string())?;
+    let far = 2.0 * length(sub(properties.bounds.max, properties.bounds.min)) + 2.0 * length(chord);
+    let half = thickness / 2.0;
+    let back = |p: Point3| Point3::new(p.x - n[0] * half, p.y - n[1] * half, p.z - n[2] * half);
+    let shifted = |c: &Curve| match *c {
+        Curve::Line { start, end } => Curve::Line {
+            start: back(start),
+            end: back(end),
+        },
+        Curve::Arc { center, start, end } => Curve::Arc {
+            center: back(center),
+            start: back(start),
+            end: back(end),
+        },
+        ref other => other.clone(),
+    };
+    let attempt = |sign: f64| -> Result<Option<(Body, Names)>, String> {
+        let d = side.map(|v| v * sign);
+        let out = |p: Point3| Point3::new(p.x + d[0] * far, p.y + d[1] * far, p.z + d[2] * far);
+        let mut outline: Vec<Curve> = chain.iter().map(|(c, _)| shifted(c)).collect();
+        for (start, end) in [
+            (last, out(last)),
+            (out(last), out(first)),
+            (out(first), first),
+        ] {
+            outline.push(Curve::Line {
+                start: back(start),
+                end: back(end),
+            });
+        }
+        let count = u32::try_from(outline.len()).unwrap_or(u32::MAX);
+        let prism = kernel
+            .extrude(&[outline], n, *thickness)
+            .map_err(|e| format!("the rib could not be made: {e}"))?;
+        let curves = u32::try_from(chain.len()).unwrap_or(u32::MAX);
+        let key = ProfileKey(chain.iter().map(|(_, e)| *e).collect());
+        let name = |origin| {
+            BTreeSet::from([FaceName {
+                feature: id,
+                origin,
+            }])
+        };
+        let prism_names = carry(&prism, &|source| {
+            let origin = if source < curves {
+                FaceOrigin::Side {
+                    curve: chain.get(source as usize)?.1,
+                }
+            } else if source < count {
+                FaceOrigin::Pushed {
+                    of: format!("rib-edge-{}", source - curves),
+                }
+            } else if source == count {
+                FaceOrigin::Start {
+                    profile: key.clone(),
+                }
+            } else {
+                FaceOrigin::End {
+                    profile: key.clone(),
+                }
+            };
+            Some(name(origin))
+        });
+        let cut = kernel
+            .boolean(&prism.body, part, BooleanOp::Cut)
+            .map_err(|e| e.to_string())?;
+        let split = u32::try_from(prism_names.len()).unwrap_or(u32::MAX);
+        let cut_names = carry(&cut, &|source| {
+            (source < split)
+                .then(|| prism_names.get(source as usize).cloned())
+                .flatten()
+        });
+        // Just inside the web, beside the middle of the chain's first curve.
+        let (a, b) = walk(0).ok_or("the chain is empty")?;
+        let middle = Point3::new(
+            (a.x + b.x) / 2.0 + d[0] * 1e-3,
+            (a.y + b.y) / 2.0 + d[1] * 1e-3,
+            (a.z + b.z) / 2.0 + d[2] * 1e-3,
+        );
+        let Some(piece) = kernel
+            .solid_at(&cut.body, middle)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
+        };
+        // A web that runs all the way to the far end has nothing to stop it.
+        let reach = far * 0.999;
+        let beyond = Point3::new(
+            (first.x + last.x) / 2.0 + d[0] * reach,
+            (first.y + last.y) / 2.0 + d[1] * reach,
+            (first.z + last.z) / 2.0 + d[2] * reach,
+        );
+        if kernel
+            .solid_at(&piece.body, beyond)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let names = carry(&piece, &|source| cut_names.get(source as usize).cloned());
+        Ok(Some((piece.body, names)))
+    };
+    let order = if *flip { [-1.0, 1.0] } else { [1.0, -1.0] };
+    for sign in order {
+        if let Some(found) = attempt(sign)? {
+            return Ok(found);
+        }
+    }
+    Err(String::from(
+        "the rib meets nothing: its chain must lie beside the part with both ends reaching it",
+    ))
+}
+
 fn direct_edit(
     kernel: &dyn Kernel,
     id: FeatureId,
@@ -3039,6 +3287,14 @@ pub fn rebuild_to_with(
                     let (tool, names) =
                         loft_tool(document, kernel, entry.id, &entry.feature, part.as_ref())?;
                     (tool, names, *operation)
+                }
+                Feature::Rib { .. } => {
+                    let (body, _) = part.as_ref().ok_or_else(|| {
+                        String::from("there is no body to add a rib to; add an extrude first")
+                    })?;
+                    let (tool, names) =
+                        rib_tool(document, kernel, entry.id, &entry.feature, &frame, body)?;
+                    (tool, names, Operation::Join)
                 }
                 Feature::Revolve { operation, .. } => {
                     let (tool, names) =
