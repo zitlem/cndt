@@ -40,6 +40,7 @@ import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
 import { parseBody } from "./vise";
+import { Preview } from "./preview";
 import { convertField, fieldMm, inInches, inShownUnits, parseLength, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
 import { firstSentence, matchEntries, type PaletteEntry } from "./palette";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
@@ -437,7 +438,7 @@ function render(next: DocumentState): void {
   renderFeatures(next);
   renderSetups(next);
   renderTools(next);
-  void showBody(next);
+  bodyLoaded = showBody(next);
   editor.update(next);
   updateSketchUi();
 
@@ -563,6 +564,8 @@ function renderWork(state: DocumentState): void {
 }
 
 let shownRevision = -1;
+/** Resolves when the part on screen matches the last rendered state. */
+let bodyLoaded: Promise<void> = Promise.resolve();
 let bodyShown = false;
 let bodyTriangles: { mesh: import("./api").Mesh } | null = null;
 
@@ -1605,6 +1608,92 @@ type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete";
 let blending: { kind: BlendKindUi; faces: number[]; edges: number[]; editing: number | null } | null =
   null;
 
+/** Takes one change back, for a preview's Cancel. */
+async function undoOne(): Promise<void> {
+  render(await request<DocumentState>({ method: "undo" }));
+}
+
+/** Runs a command for a preview and returns the feature it made or changed. */
+async function previewed(command: string, args: Record<string, unknown>, feature: number | null): Promise<number> {
+  const next = await execute(command, feature === null ? args : { ...args, feature });
+  render(next);
+  return feature ?? (next.document.features ?? []).at(-1)!.id;
+}
+
+/** The chamfer, fillet or shell being shaped. */
+let blendPreview: Preview | null = null;
+
+/** Names of the picked faces, each its face's own. */
+function pickedFaces(): string[] {
+  return (blending?.faces ?? []).map((f) => {
+    const name = uniqueFaceName(f);
+    if (!name) throw new Error(text.pickedFaceNoName);
+    return name;
+  });
+}
+
+/** The arguments of a new chamfer or fillet from the picks. */
+function blendArgs(size: number): Record<string, unknown> {
+  const faces = pickedFaces();
+  // An edge is named by its two faces; that pair must meet only there.
+  const joins = current?.body?.edges ?? [];
+  const edges = (blending?.edges ?? []).map((e) => {
+    const [a, b] = joins[e] ?? [-1, -1];
+    const na = uniqueFaceName(a);
+    const nb = uniqueFaceName(b);
+    const same = joins.filter(([x, y]) => (x === a && y === b) || (x === b && y === a)).length;
+    if (!na || !nb || a === b || same !== 1) throw new Error(text.pickedEdgeNoName);
+    return [na, nb];
+  });
+  const args: Record<string, unknown> = { [blending?.kind === "chamfer" ? "distance" : "radius"]: size };
+  if (faces.length > 0) args["faces"] = faces;
+  if (edges.length > 0) args["edges"] = edges;
+  return args;
+}
+
+/** Sends what the chamfer, fillet or shell panel says, if it says enough. */
+async function sendBlend(made: number | null): Promise<number | null> {
+  const size = fieldMm(ui.blendSize.value);
+  if (!blending || !Number.isFinite(size) || size <= 0) return null;
+  const existing = blending.editing ?? made;
+  const shell = blending.kind === "shell";
+  if (existing !== null) {
+    return previewed(shell ? "feature.edit_shell" : "feature.edit_blend", shell ? { thickness: size } : { size }, existing);
+  }
+  if (blending.faces.length === 0 && blending.edges.length === 0) return null;
+  const made_ = shell
+    ? await previewed("feature.shell", { faces: pickedFaces(), thickness: size }, null)
+    : await previewed(`feature.${blending.kind}`, blendArgs(size), null);
+  // The picks are of the part as it was: their marks would be in the wrong place.
+  viewer.highlightFaces([]);
+  viewer.highlightEdges([]);
+  return made_;
+}
+
+function updateBlendPreview(): void {
+  const preview = blendPreview;
+  if (preview) guarded(() => preview.update())();
+}
+
+/** A click that adds or removes a chamfer, fillet or shell pick. The preview
+ * comes off first, so the click lands on the part being picked from. */
+async function pickForBlend(x: number, y: number): Promise<void> {
+  await blendPreview?.drop();
+  await bodyLoaded;
+  if (!blending) return;
+  // An edge near the pointer wins over the face under it.
+  const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(x, y);
+  if (edge !== null) {
+    blending.edges = blending.edges.includes(edge) ? blending.edges.filter((e) => e !== edge) : [...blending.edges, edge];
+  } else {
+    const face = viewer.faceAt(x, y);
+    if (face === null) return;
+    blending.faces = blending.faces.includes(face) ? blending.faces.filter((f) => f !== face) : [...blending.faces, face];
+  }
+  syncBlend();
+  await blendPreview?.update();
+}
+
 function syncBlend(): void {
   if (!blending) return;
   const faces = blending.faces.length;
@@ -1672,6 +1761,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
     ui.blendSize.value = inInches() ? convertField(usual, true) : usual;
   }
   viewer.canvas.style.cursor = feature === null ? "pointer" : "";
+  blendPreview = kind === "chamfer" || kind === "fillet" || kind === "shell" ? new Preview(sendBlend, undoOne) : null;
   ui.blendDialog.hidden = false;
   syncBlend();
 }
@@ -1734,7 +1824,9 @@ async function pushPress(): Promise<void> {
 /** Undoes what the panel did to the part, then closes it. */
 async function cancelBlend(): Promise<void> {
   const live = press;
+  const preview = blendPreview;
   closeBlend();
+  await preview?.drop();
   if (!live) return;
   // Let a send in flight finish, so its change is undone too.
   while (live.busy) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1746,6 +1838,7 @@ async function cancelBlend(): Promise<void> {
 function closeBlend(): void {
   if (press) viewer.setHandle(null);
   press = null;
+  blendPreview = null;
   blending = null;
   ui.blendDialog.hidden = true;
   viewer.canvas.style.cursor = "";
@@ -1819,11 +1912,15 @@ function openHole(feature: number | null): void {
   syncHoleFields();
   ui.holeDialog.hidden = false;
   ui.holeType.focus();
+  const preview = new Preview(sendHole, undoOne);
+  holePreview = preview;
+  if (feature === null) guarded(() => preview.update())();
 }
 
 function closeHole(): void {
   ui.holeDialog.hidden = true;
   editingHole = null;
+  holePreview = null;
 }
 
 function holeArgs(): Record<string, unknown> {
@@ -2055,11 +2152,15 @@ function openRevolve(feature: number | null): void {
   ui.revolveDialog.hidden = false;
   ui.revolveAngle.focus();
   ui.revolveAngle.select();
+  const preview = new Preview(sendRevolve, undoOne);
+  revolvePreview = preview;
+  if (feature === null) guarded(() => preview.update())();
 }
 
 function closeRevolve(): void {
   ui.revolveDialog.hidden = true;
   editingRevolve = null;
+  revolvePreview = null;
 }
 
 function updateSketchUi(): void {
@@ -2416,22 +2517,46 @@ ui.extrudeButton.addEventListener("click", () => {
   ui.blendTitle.textContent = text.extrudeFace;
 });
 ui.holeButton.addEventListener("click", () => openHole(null));
-element("hole-cancel").addEventListener("click", closeHole);
+element("hole-cancel").addEventListener("click", guarded(cancelHole));
 for (const input of [ui.holeType, ui.holeThrough, ui.holeSketch]) input.addEventListener("change", syncHoleFields);
 ui.holeDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeHole();
+  if (event.key === "Escape") guarded(cancelHole)();
 });
 ui.holeDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   guarded(async () => {
-    const next =
-      editingHole === null
-        ? await execute("feature.hole", { sketch: Number(ui.holeSketch.value), ...holeArgs() })
-        : await execute("feature.edit_hole", { feature: editingHole, ...holeArgs() });
+    const preview = holePreview;
+    if (!preview) return;
+    await preview.update();
     closeHole();
-    render(next);
   })();
 });
+ui.holeDialog.addEventListener("change", (event) => {
+  const preview = holePreview;
+  if (!preview) return;
+  guarded(async () => {
+    // Holes are made on one sketch: another one starts again.
+    if (event.target === ui.holeSketch) await preview.drop();
+    await preview.update();
+  })();
+});
+
+/** The hole being shaped. */
+let holePreview: Preview | null = null;
+
+async function sendHole(made: number | null): Promise<number | null> {
+  const existing = editingHole ?? made;
+  if (existing !== null) return previewed("feature.edit_hole", holeArgs(), existing);
+  const sketch = ui.holeSketch.value;
+  if (!current || freePoints(sketch, current).length === 0) return null;
+  return previewed("feature.hole", { sketch: Number(sketch), ...holeArgs() }, null);
+}
+
+async function cancelHole(): Promise<void> {
+  const preview = holePreview;
+  closeHole();
+  await preview?.drop();
+}
 element("extrude-cancel").addEventListener("click", guarded(cancelExtrude));
 
 /** On a face, the normal points out of the part: a cut goes in (negative)
@@ -2570,27 +2695,49 @@ ui.extrudeDialog.addEventListener("submit", (event) => {
 
 ui.revolveButton.addEventListener("click", () => openRevolve(null));
 ui.revolveSketch.addEventListener("change", () => fillRevolveAxes(ui.revolveSketch.value));
-element("revolve-cancel").addEventListener("click", closeRevolve);
+element("revolve-cancel").addEventListener("click", guarded(cancelRevolve));
 ui.revolveDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeRevolve();
+  if (event.key === "Escape") guarded(cancelRevolve)();
 });
 ui.revolveDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   guarded(async () => {
-    // A number of degrees, or an expression of the parameters.
-    const entered = ui.revolveAngle.value.trim();
-    const angle = Number.isFinite(Number(entered)) && entered !== "" ? Number(entered) : entered;
-    const operation = ui.revolveOperation.value;
-    const axis = ui.revolveAxis.value;
-    const turn = axis.startsWith("line:") ? { axis_line: Number(axis.slice(5)) } : { axis };
-    const next =
-      editingRevolve === null
-        ? await execute("feature.revolve", { sketch: Number(ui.revolveSketch.value), angle, operation, ...turn })
-        : await execute("feature.edit_revolve", { feature: editingRevolve, angle, operation, ...turn });
+    const preview = revolvePreview;
+    if (!preview) return;
+    await preview.update();
     closeRevolve();
-    render(next);
   })();
 });
+ui.revolveDialog.addEventListener("change", (event) => {
+  const preview = revolvePreview;
+  if (!preview) return;
+  guarded(async () => {
+    if (event.target === ui.revolveSketch) await preview.drop();
+    await preview.update();
+  })();
+});
+
+/** The revolve being shaped. */
+let revolvePreview: Preview | null = null;
+
+async function sendRevolve(made: number | null): Promise<number | null> {
+  // A number of degrees, or an expression of the parameters.
+  const entered = ui.revolveAngle.value.trim();
+  if (entered === "") return null;
+  const angle = Number.isFinite(Number(entered)) ? Number(entered) : entered;
+  const operation = ui.revolveOperation.value;
+  const axis = ui.revolveAxis.value;
+  const turn = axis.startsWith("line:") ? { axis_line: Number(axis.slice(5)) } : { axis };
+  const existing = editingRevolve ?? made;
+  if (existing !== null) return previewed("feature.edit_revolve", { angle, operation, ...turn }, existing);
+  return previewed("feature.revolve", { sketch: Number(ui.revolveSketch.value), angle, operation, ...turn }, null);
+}
+
+async function cancelRevolve(): Promise<void> {
+  const preview = revolvePreview;
+  closeRevolve();
+  await preview?.drop();
+}
 
 function showPlaneMenu(): void {
   ui.planeMenu.hidden = false;
@@ -2690,7 +2837,7 @@ function uniqueFaceName(face: number): string | null {
 viewer.canvas.addEventListener("pointermove", (event) => {
   if (picking === "face") viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
   else if (picking === "plane") viewer.planeAt(event.clientX, event.clientY);
-  else if (blending && blending.editing === null && !press) {
+  else if (blending && blending.editing === null && !press && !blendPreview?.applied) {
     // Only chamfers and fillets pick edges.
     const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
     viewer.highlightEdges(blending.edges, edge);
@@ -2699,25 +2846,23 @@ viewer.canvas.addEventListener("pointermove", (event) => {
 });
 
 viewer.canvas.addEventListener("click", (event) => {
-  if (!blending || blending.editing !== null || press) return;
-  // An edge near the pointer wins over the face under it.
-  const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
-  if (edge !== null) {
-    blending.edges = blending.edges.includes(edge)
-      ? blending.edges.filter((e) => e !== edge)
-      : [...blending.edges, edge];
-  } else {
-    const face = viewer.faceAt(event.clientX, event.clientY);
-    if (face === null) return;
-    if (blending.kind === "press") {
-      if (!press) guarded(async () => startPress(face))();
-      return;
-    }
-    blending.faces = blending.faces.includes(face)
-      ? blending.faces.filter((f) => f !== face)
-      : [...blending.faces, face];
+  if (!blending || press || dragged(event)) return;
+  // While editing, the picks stay as they were made.
+  if (blending.editing !== null) return;
+  const { clientX, clientY } = event;
+  if (blending.kind === "press") {
+    const face = viewer.faceAt(clientX, clientY);
+    if (face !== null) guarded(async () => startPress(face))();
+    return;
   }
-  syncBlend();
+  if (blending.kind === "delete") {
+    const face = viewer.faceAt(clientX, clientY);
+    if (face === null) return;
+    blending.faces = blending.faces.includes(face) ? blending.faces.filter((f) => f !== face) : [...blending.faces, face];
+    syncBlend();
+    return;
+  }
+  guarded(() => pickForBlend(clientX, clientY))();
 });
 
 ui.chamferButton.addEventListener("click", () => openBlend("chamfer", null));
@@ -3110,7 +3255,9 @@ ui.filletButton.addEventListener("click", () => openBlend("fillet", null));
 element("blend-cancel").addEventListener("click", guarded(cancelBlend));
 ui.blendSize.addEventListener("input", () => {
   const distance = parseLength(ui.blendSize.value);
-  if (!press || distance === null) return;
+  if (distance === null) return;
+  if (blendPreview) updateBlendPreview();
+  if (!press) return;
   viewer.moveHandle(distance);
   guarded(pushPress)();
 });
@@ -3128,6 +3275,12 @@ ui.blendDialog.addEventListener("submit", (event) => {
       while (live.busy) await new Promise((resolve) => setTimeout(resolve, 20));
       closeBlend();
       return;
+    }
+    const preview = blendPreview;
+    if (preview) {
+      await preview.update();
+      // What is on the part is what was asked for.
+      if (preview.applied) return closeBlend();
     }
     const size = fieldMm(ui.blendSize.value);
     let next: DocumentState;
@@ -3149,46 +3302,9 @@ ui.blendDialog.addEventListener("submit", (event) => {
           next = await execute("feature.press_pull", { face, distance: size });
         }
       }
-    } else if (blending.kind === "shell") {
-      if (blending.editing !== null) {
-        next = await execute("feature.edit_shell", { feature: blending.editing, thickness: size });
-      } else {
-        if (blending.faces.length === 0) throw new Error(text.pickOneFace);
-        const faces = blending.faces.map((f) => {
-          const name = uniqueFaceName(f);
-          if (!name) throw new Error(text.pickedFaceNoName);
-          return name;
-        });
-        next = await execute("feature.shell", { faces, thickness: size });
-      }
-    } else if (blending.editing !== null) {
-      next = await execute("feature.edit_blend", { feature: blending.editing, size });
     } else {
-      if (blending.faces.length === 0 && blending.edges.length === 0) {
-        throw new Error(text.pickOne);
-      }
-      const faces = blending.faces.map((f) => {
-        const name = uniqueFaceName(f);
-        if (!name) throw new Error(text.pickedFaceNoName);
-        return name;
-      });
-      // An edge is named by its two faces; that pair must meet only there.
-      const joins = current?.body?.edges ?? [];
-      const edges = blending.edges.map((e) => {
-        const [a, b] = joins[e] ?? [-1, -1];
-        const na = uniqueFaceName(a);
-        const nb = uniqueFaceName(b);
-        const same = joins.filter(([x, y]) => (x === a && y === b) || (x === b && y === a)).length;
-        if (!na || !nb || a === b || same !== 1) {
-          throw new Error(text.pickedEdgeNoName);
-        }
-        return [na, nb];
-      });
-      const key = blending.kind === "chamfer" ? "distance" : "radius";
-      const args: Record<string, unknown> = { [key]: size };
-      if (faces.length > 0) args["faces"] = faces;
-      if (edges.length > 0) args["edges"] = edges;
-      next = await execute(`feature.${blending.kind}`, args);
+      // Nothing could be previewed: nothing was picked.
+      throw new Error(blending.kind === "shell" ? text.pickOneFace : text.pickOne);
     }
     closeBlend();
     render(next);
