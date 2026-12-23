@@ -78,13 +78,13 @@ export type ViewName = keyof typeof VIEWS;
 /** What can be shown or hidden, like layers. */
 /** Line and grid colours for each theme; shaded surfaces read on both. */
 const PALETTES = {
-  dark: { gridMajor: 0x3a4149, gridMinor: 0x262b31, ground: 0x30363d, cut: 0x4fd1c5, rapid: 0xf6c343, sketch: 0x8fc1ff, construction: 0xc98a4b },
-  light: { gridMajor: 0xa9b1ba, gridMinor: 0xd3d8de, ground: 0x8a939c, cut: 0x0e8379, rapid: 0xb07a00, sketch: 0x1d5fd1, construction: 0x9a5a1c },
+  dark: { gridMajor: 0x3a4149, gridMinor: 0x262b31, ground: 0x30363d, cut: 0x4fd1c5, rapid: 0xf6c343, sketch: 0x8fc1ff, construction: 0xc98a4b, wire: 0xe6edf3 },
+  light: { gridMajor: 0xa9b1ba, gridMinor: 0xd3d8de, ground: 0x8a939c, cut: 0x0e8379, rapid: 0xb07a00, sketch: 0x1d5fd1, construction: 0x9a5a1c, wire: 0x1b2026 },
 } as const;
 
 type Role = "cut" | "rapid" | "sketch" | "construction";
 
-export type Layer = "bodies" | "sketches" | "toolpaths" | "grid" | "references";
+export type Layer = "bodies" | "sketches" | "toolpaths" | "grid" | "origin" | "references";
 
 /** A face of the view cube: its label, and the view it turns to. */
 const CUBE_FACES: { name: ViewName; label: string }[] = [
@@ -223,6 +223,8 @@ export class Viewer {
   private readonly cube: ViewCube;
   private readonly hidden = new Set<Layer>();
   private wireframe = false;
+  /** The X, Y and Z axes at program zero. */
+  private readonly axes = new THREE.AxesHelper(20);
   private readonly raycaster = new THREE.Raycaster();
   private sketches = new THREE.Group();
   /** Reference meshes (decision 0018): shown beside the part, never part of it. */
@@ -253,7 +255,7 @@ export class Viewer {
     this.grid = new THREE.GridHelper(200, 20, this.palette.gridMajor, this.palette.gridMinor);
     this.grid.rotation.x = Math.PI / 2;
     this.scene.add(this.grid);
-    this.scene.add(new THREE.AxesHelper(20));
+    this.scene.add(this.axes);
     this.scene.add(this.sketches);
     this.scene.add(this.references);
 
@@ -298,7 +300,7 @@ export class Viewer {
     );
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(geometry, 25),
-      new THREE.LineBasicMaterial({ color: 0x0e1013 }),
+      this.edgeMaterial(),
     );
     this.surface = surface;
     this.triangleFaces = mesh.triangleFaces;
@@ -681,7 +683,7 @@ export class Viewer {
       surface.visible = !this.wireframe;
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geometry, 25),
-        new THREE.LineBasicMaterial({ color: 0x0e1013 }),
+        this.edgeMaterial(),
       );
       // Inside the model group, so hiding and clearing take them along.
       this.model.add(surface, edges);
@@ -713,8 +715,29 @@ export class Viewer {
     if (layer === "sketches") this.sketches.visible = visible;
     if (layer === "toolpaths" && this.toolpath) this.toolpath.visible = visible;
     if (layer === "grid") this.grid.visible = visible;
+    if (layer === "origin") this.axes.visible = visible;
     if (layer === "references") this.references.visible = visible;
     this.render();
+  }
+
+  /** Part edges: dark over shaded faces, and the theme's contrast when there
+   * are no faces behind them. */
+  private edgeColour(): number {
+    return this.wireframe ? this.palette.wire : 0x0e1013;
+  }
+
+  private edgeMaterial(): THREE.LineBasicMaterial {
+    const material = new THREE.LineBasicMaterial({ color: this.edgeColour() });
+    material.userData.edge = true;
+    return material;
+  }
+
+  private colourEdges(): void {
+    this.model?.traverse((object) => {
+      if (!(object instanceof THREE.LineSegments)) return;
+      const material = object.material as THREE.LineBasicMaterial;
+      if (material.userData.edge) material.color.setHex(this.edgeColour());
+    });
   }
 
   /** Replaces the reference meshes: see-through, so the part shows inside. */
@@ -774,6 +797,7 @@ export class Viewer {
       const role = material.userData.role as Role | undefined;
       if (role) material.color.setHex(this.palette[role]);
     });
+    this.colourEdges();
     this.render();
   }
 
@@ -785,7 +809,11 @@ export class Viewer {
   /** Shaded faces with edges, or edges only. */
   setWireframe(on: boolean): void {
     this.wireframe = on;
-    if (this.surface) this.surface.visible = !on;
+    // Every body's faces, not only the first one's.
+    this.model?.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.visible = !on;
+    });
+    this.colourEdges();
     this.render();
   }
 

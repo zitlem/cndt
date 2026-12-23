@@ -395,6 +395,7 @@ export const page = {
   "nav-fit.title": "Fit",
   "nav-wire.title": "Shaded, or edges only",
   "layer.grid.title": "Grid",
+  "layer.origin.title": "Origin axes",
   "timeline.aria": "Timeline",
   "playback.aria": "Step through the history",
   "tl-start.title": "To the beginning",
