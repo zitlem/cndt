@@ -519,3 +519,55 @@ fn inch_tapping_reads_back_on_every_post_that_taps() {
         assert!(!review.contains("not read back"), "{post}: {review}");
     }
 }
+
+/// A new inch project's own library drills and taps a 1/4-20 hole
+/// (decision 0057).
+#[test]
+fn an_inch_project_taps_a_quarter_twenty_with_its_own_tools() {
+    let mut s = Session { api: Api::new() };
+    s.exec("document.set_units", json!({"units": "inch"}));
+    s.exec("sketch.create", json!({"plane": "xy", "name": "Block"}));
+    s.exec(
+        "sketch.add_rectangle",
+        json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 50.8, "y": 38.1}}),
+    );
+    s.exec("feature.extrude", json!({"sketch": 0, "distance": 19.05}));
+    let probe =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"plane": "xy"}}));
+    let top = probe["result"]["body"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|names| names.as_array().unwrap())
+        .filter_map(Value::as_str)
+        .find(|n| n.starts_with("f0/end/"))
+        .unwrap()
+        .to_owned();
+    let state =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"face": top}}));
+    let sketch = state["result"]["document"]["next_sketch"].as_u64().unwrap() - 1;
+    s.exec(
+        "sketch.add_point",
+        json!({"sketch": sketch, "at": {"x": 6, "y": 6}}),
+    );
+    s.exec(
+        "feature.hole",
+        json!({"sketch": sketch, "thread": "1/4-20", "thread_depth": 12.7, "depth": 16}),
+    );
+    s.exec(
+        "cam.set_stock",
+        json!({"side": 2.54, "top": 2.54, "bottom": 3.175}),
+    );
+    s.exec("cam.add_setup", json!({"side": "top"}));
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "face"}));
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "holes"}));
+    let reply = s.call(json!({"method": "post", "post": "mazak-smoothg", "setup": 0}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let gcode = reply["result"]["gcode"].as_str().unwrap();
+    assert!(gcode.contains("NO. 7 DRILL"), "{gcode}");
+    assert!(gcode.contains("1/4-20 UNC TAP"), "{gcode}");
+    // 20 threads per inch at 500 rpm is 25 in/min.
+    assert!(gcode.contains("G84.2") && gcode.contains("F25."), "{gcode}");
+    let verify = s.call(json!({"method": "verify", "post": "mazak-smoothg", "setups": [0]}));
+    assert_ne!(verify["result"]["verdict"], "problems", "{verify}");
+}

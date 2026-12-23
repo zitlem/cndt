@@ -314,3 +314,8 @@ The document may hold `"length_units": "inch"` (decision 0055): the units
 lengths are shown, typed and posted in. Every stored length stays
 millimetres. A document without it is in millimetres, so older projects open
 unchanged. An expression may hold `in(…)`, a length written in inches.
+
+## Version 48
+
+A tapped hole or a tap tool may name a Unified thread such as `1/4-20`
+(decision 0057).

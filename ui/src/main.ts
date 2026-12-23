@@ -330,6 +330,11 @@ const LENGTH_FIELDS = [
   "hole-thread-depth",
 ];
 
+/** The stock a first setup gets: round figures in the project's units. */
+function usualStock(): { side: number; top: number; bottom: number } {
+  return inInches() ? { side: toMm(0.1), top: toMm(0.1), bottom: toMm(0.125) } : { side: 2, top: 2, bottom: 3 };
+}
+
 /** The starting values of fields in an inch project, in place of the
  * millimetre ones converted to odd figures. */
 const INCH_DEFAULTS: Record<string, string> = {
@@ -340,7 +345,7 @@ const INCH_DEFAULTS: Record<string, string> = {
   "extrude-distance": "0.5",
   "pattern-spacing-x": "0.75",
   "pattern-spacing-y": "0.75",
-  "hole-diameter": "0.25",
+  "hole-diameter": "0.265625",
   "hole-cb-diameter": "0.4375",
   "hole-cb-depth": "0.25",
   "hole-depth": "0.625",
@@ -395,6 +400,9 @@ function applyUnits(inches: boolean): void {
   if (millimetres) millimetres.textContent = unit();
   element("status-units").textContent = inches ? text.inches : text.millimetres;
   element("settings-units").textContent = text.unitsSetting(inches ? text.inches : text.millimetres);
+  for (const id of ["hole-thread", "tool-thread"]) {
+    element<HTMLSelectElement>(id).value = inches ? "1/4-20" : "M6x1.0";
+  }
   // A tool or extrude being edited holds values in the old units.
   closeTool();
   editor.draw();
@@ -2896,7 +2904,7 @@ element("cam-add-top").addEventListener(
   "click",
   guarded(async () => {
     // The first setup also brings the test block's stock allowances.
-    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", { side: 2, top: 2, bottom: 3 }));
+    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", usualStock()));
     const setups = current?.document.cam?.setups?.length ?? 0;
     const table = element<HTMLSelectElement>("cam-turn").value === "table";
     // On the B table each side keeps its own offset, set at its angle.
@@ -2911,7 +2919,7 @@ element("cam-add-top").addEventListener(
 element("cam-add-bottom").addEventListener(
   "click",
   guarded(async () => {
-    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", { side: 2, top: 2, bottom: 3 }));
+    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", usualStock()));
     const setups = current?.document.cam?.setups?.length ?? 0;
     const table = element<HTMLSelectElement>("cam-turn").value === "table";
     // The B table turns a part standing on the pallet about its upright
@@ -2923,7 +2931,7 @@ element("cam-add-bottom").addEventListener(
 element("cam-add-side").addEventListener(
   "click",
   guarded(async () => {
-    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", { side: 2, top: 2, bottom: 3 }));
+    if (!current?.document.cam?.stock) render(await execute("cam.set_stock", usualStock()));
     const setups = current?.document.cam?.setups?.length ?? 0;
     const table = element<HTMLSelectElement>("cam-turn").value === "table";
     const side = element<HTMLSelectElement>("cam-side").value;
