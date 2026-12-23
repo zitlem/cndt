@@ -108,7 +108,7 @@ class ViewCube {
   private readonly cube: THREE.Mesh;
   private readonly raycaster = new THREE.Raycaster();
 
-  constructor(host: HTMLElement, onPick: (view: ViewName) => void) {
+  constructor(host: HTMLElement, onPick: (view: ViewName) => void, onTurn: (dx: number, dy: number) => void) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setSize(104, 104, false);
@@ -120,7 +120,24 @@ class ViewCube {
     this.cube = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), materials);
     this.scene.add(this.cube);
     this.camera.up.set(0, 0, 1);
+    // Dragging the cube turns the view; a press that stays put picks a face.
+    let last: { x: number; y: number } | null = null;
+    let travelled = 0;
+    canvas.addEventListener("pointerdown", (event) => {
+      last = { x: event.clientX, y: event.clientY };
+      travelled = 0;
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!last || event.buttons === 0) return;
+      const dx = event.clientX - last.x;
+      const dy = event.clientY - last.y;
+      travelled += Math.hypot(dx, dy);
+      last = { x: event.clientX, y: event.clientY };
+      onTurn(dx, dy);
+    });
     canvas.addEventListener("click", (event) => {
+      if (travelled > 4) return;
       const rect = canvas.getBoundingClientRect();
       const pointer = new THREE.Vector2(
         ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -244,7 +261,11 @@ export class Viewer {
     this.controls.enableDamping = true;
     this.controls.addEventListener("change", () => this.render());
 
-    this.cube = new ViewCube(host, (view) => this.look(view));
+    this.cube = new ViewCube(
+      host,
+      (view) => this.look(view),
+      (dx, dy) => this.turn(dx, dy),
+    );
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -746,6 +767,19 @@ export class Viewer {
   look(view: ViewName): void {
     const { from, up } = VIEWS[view];
     this.fit(new THREE.Vector3(...from).normalize(), new THREE.Vector3(...up));
+  }
+
+  /** Turns the view about the target by a drag of this many pixels, Z up. */
+  private turn(dx: number, dy: number): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const radius = offset.length();
+    const about = Math.atan2(offset.y, offset.x) - dx * 0.012;
+    const down = THREE.MathUtils.clamp(Math.acos(offset.z / radius) - dy * 0.012, 0.001, Math.PI - 0.001);
+    offset.set(Math.sin(down) * Math.cos(about), Math.sin(down) * Math.sin(about), Math.cos(down)).multiplyScalar(radius);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+    this.render();
   }
 
   /** Points the camera at the whole model, from an isometric-style view
