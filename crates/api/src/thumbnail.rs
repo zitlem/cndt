@@ -12,9 +12,9 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use cndt_geom::TriangleMesh;
 
 /// Width and height of the picture, in pixels.
-pub const SIZE: usize = 384;
+pub const SIZE: usize = 768;
 /// Empty border around the part, in pixels.
-const MARGIN: f32 = 20.0;
+const MARGIN: f32 = 40.0;
 /// The entry name under `extensions/` that holds the picture.
 pub const ENTRY: &str = "preview/thumbnail.png";
 
@@ -144,7 +144,7 @@ fn rasterise(mesh: &TriangleMesh) -> Option<Vec<u8>> {
     Some(pixels)
 }
 
-/// Darkens the pixels where one face meets another or the background, two
+/// Darkens the pixels where one face meets another or the background, four
 /// pixels wide so the line survives being shown small.
 fn outline(pixels: &mut [u8], faces: &[u32]) {
     for (at, face) in faces.iter().enumerate() {
@@ -153,9 +153,13 @@ fn outline(pixels: &mut [u8], faces: &[u32]) {
         if [right, below].into_iter().flatten().all(|n| n == face) {
             continue;
         }
-        for near in [at, at + 1, at + SIZE] {
-            if let Some(p) = pixels.get_mut(near * 3..near * 3 + 3) {
-                p.copy_from_slice(&EDGE);
+        // A square around the boundary, so slanted lines stay solid.
+        for row in 0..4 {
+            for column in 0..4 {
+                let near = (at + row * SIZE + column).saturating_sub(SIZE + 1);
+                if let Some(p) = pixels.get_mut(near * 3..near * 3 + 3) {
+                    p.copy_from_slice(&EDGE);
+                }
             }
         }
     }
@@ -366,8 +370,8 @@ mod tests {
         let png = render(&cube()).unwrap();
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 13, 10, 26, 10]);
         assert_eq!(render(&cube()).unwrap(), png, "same part, same bytes");
-        assert_eq!(&png[16..20], &384_u32.to_be_bytes());
-        assert_eq!(&png[20..24], &384_u32.to_be_bytes());
+        assert_eq!(&png[16..20], &768_u32.to_be_bytes());
+        assert_eq!(&png[20..24], &768_u32.to_be_bytes());
         assert!(png.ends_with(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]));
     }
 
