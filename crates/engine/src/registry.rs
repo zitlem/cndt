@@ -64,6 +64,9 @@ pub enum ArgKind {
     /// A list of CAM operations as the document stores them, such as
     /// `[{"type": "face"}, {"type": "pocket", "floor": "f1/end/e0"}]`.
     Operations,
+    /// One CAM operation as the document stores it, such as
+    /// `{"type": "pocket", "floor": "f1/end/e0"}`.
+    Definition,
     /// A list of curves in sketch coordinates, such as
     /// `[{"type": "line", "start": [0, 0], "end": [10, 0]}]`; arcs have
     /// `center`, `start` and `end` (counter-clockwise), circles `center`
@@ -1291,6 +1294,12 @@ impl Registry {
                         description: "For pocket: mm the roughing leaves on the walls, taken off by one full-depth finishing lap.",
                     },
                     ArgSpec {
+                        name: "compensation",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For contour, and pocket with a finish allowance: cutter compensation (G41) with a wear offset on the finishing pass.",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -1409,6 +1418,8 @@ impl Registry {
                                 && boolean(args, "trochoidal")?,
                             adaptive: args.contains_key("adaptive") && boolean(args, "adaptive")?,
                             step: optional_number(args, "step")?,
+                            compensation: args.contains_key("compensation")
+                                && boolean(args, "compensation")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
                             face: text(args, "face")?,
@@ -1418,6 +1429,8 @@ impl Registry {
                                 None
                             },
                             depth: optional_number(args, "depth")?,
+                            compensation: args.contains_key("compensation")
+                                && boolean(args, "compensation")?,
                         },
                         "face" => cndt_model::cam::OperationDef::Face {
                             tool: if args.contains_key("tool") {
@@ -1472,6 +1485,48 @@ impl Registry {
                         cndt_model::cam::CamEdit::AddOperations {
                             setup: id(args, "setup")?,
                             operations,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.set_operation",
+                description: "Change an operation's settings, such as compensation or the finishing allowance. It keeps its place in the setup.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "operation",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The operation's id.",
+                    },
+                    ArgSpec {
+                        name: "definition",
+                        kind: ArgKind::Definition,
+                        required: true,
+                        description: "The whole operation as the document stores it.",
+                    },
+                ],
+                build: |args| {
+                    let definition = args
+                        .get("definition")
+                        .cloned()
+                        .ok_or_else(|| String::from("missing argument definition"))
+                        .and_then(|value| {
+                            serde_json::from_value::<cndt_model::cam::OperationDef>(value)
+                                .map_err(|e| format!("definition: {e}"))
+                        })?;
+                    cam(
+                        "cam.set_operation",
+                        cndt_model::cam::CamEdit::SetOperation {
+                            setup: id(args, "setup")?,
+                            operation: id(args, "operation")?,
+                            definition,
                         },
                     )
                 },
@@ -3392,6 +3447,10 @@ mod tests {
             (
                 "cam.add_operation",
                 json!({"setup": 0, "type": "contour", "face": "f0/start/4-5-6-7", "tool": 11, "depth": 20}),
+            ),
+            (
+                "cam.set_operation",
+                json!({"setup": 0, "operation": 0, "definition": {"type": "pocket", "floor": "f1/end/e0"}}),
             ),
             ("cam.remove_operation", json!({"setup": 0, "operation": 0})),
             (

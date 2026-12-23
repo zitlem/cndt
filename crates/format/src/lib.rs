@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 48;
+pub const SCHEMA_VERSION: u32 = 49;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,31 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 48 knew nothing of cutter compensation.
+    if manifest.schema_version < 49
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Contour {
+                        compensation: true,
+                        ..
+                    } | cndt_model::cam::OperationDef::Pocket {
+                        compensation: true,
+                        ..
+                    }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain cutter compensation",
             manifest.schema_version
         )));
     }
@@ -1836,6 +1861,7 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -1852,6 +1878,40 @@ mod tests {
         let v39 = raw_zip(&[(MANIFEST, &manifest(39)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v39)).unwrap_err();
         assert!(error.to_string().contains("rest machining"), "{error}");
+    }
+
+    #[test]
+    fn cutter_compensation_needs_version_49() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Comp");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Contour {
+                    face: String::from("f1/end/e0"),
+                    tool: None,
+                    depth: None,
+                    compensation: true,
+                },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v48 = raw_zip(&[(MANIFEST, &manifest(48)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v48)).unwrap_err();
+        assert!(error.to_string().contains("cutter compensation"), "{error}");
     }
 
     #[test]
@@ -1873,6 +1933,7 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -1910,6 +1971,7 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -2060,6 +2122,7 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: Some(0.2),

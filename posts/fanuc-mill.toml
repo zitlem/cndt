@@ -63,6 +63,11 @@ tool_change = [
 ]
 # Applied with the first Z move after every tool change, and after going home.
 tool_length_compensation = "G43 H{tool}"
+# Cutter compensation with a wear value (decision 0058): the control's
+# compensation value for the tool must hold wear only.
+comp_left = "G41 D{tool}"
+comp_right = "G42 D{tool}"
+comp_off = "G40"
 # Clear of the part, before the operator turns it over.
 home = [
     "G91 G28 Z0.",

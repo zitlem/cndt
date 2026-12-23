@@ -2055,6 +2055,7 @@ impl Command for EditCam {
             E::RemoveSetup(_) => "Delete setup",
             E::AddOperation { .. } => "Add operation",
             E::AddOperations { .. } => "Add operations",
+            E::SetOperation { .. } => "Change operation",
             E::RemoveOperation { .. } => "Delete operation",
             E::SetTool { .. } => "Set tool",
             E::RemoveTool(_) => "Delete tool",

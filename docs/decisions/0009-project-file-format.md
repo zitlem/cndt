@@ -319,3 +319,10 @@ unchanged. An expression may hold `in(…)`, a length written in inches.
 
 A tapped hole or a tap tool may name a Unified thread such as `1/4-20`
 (decision 0057).
+
+## Version 49
+
+A contour or pocket operation may hold `"compensation": true` (decision 0058).
+
+- **Why a version bump:** a version 48 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

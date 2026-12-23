@@ -6,7 +6,7 @@
 //! or coolant left running.
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step,
+    ArcDirection, CompSide, Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -249,7 +249,7 @@ pub(crate) fn compare_ends(planned: &Program, back: &Program) -> Option<String> 
 /// may be left running there, whatever was planned.
 #[must_use]
 pub(crate) fn check_stopped(back: &Program) -> Option<String> {
-    let (mut spindle, mut coolant) = (false, false);
+    let (mut spindle, mut coolant, mut compensated) = (false, false, false);
     let running = |spindle: bool, coolant: bool, place: &str| {
         let what = match (spindle, coolant) {
             (true, true) => "the spindle and the coolant",
@@ -262,6 +262,14 @@ pub(crate) fn check_stopped(back: &Program) -> Option<String> {
         ))
     };
     for step in back.operations.iter().flat_map(|o| &o.steps) {
+        match step {
+            Step::Event(Event::CompensationOn { .. }) => compensated = true,
+            Step::Event(Event::CompensationOff) => compensated = false,
+            Step::Event(Event::ToolChange { .. }) if compensated => {
+                return Some(left_compensated("at a tool change"));
+            }
+            _ => {}
+        }
         let found = match step {
             Step::Event(Event::SpindleOn { .. }) => {
                 spindle = true;
@@ -292,7 +300,17 @@ pub(crate) fn check_stopped(back: &Program) -> Option<String> {
             return found;
         }
     }
+    if compensated {
+        return Some(left_compensated("at the end of the program"));
+    }
     running(spindle, coolant, "at the end of the program")
+}
+
+fn left_compensated(place: &str) -> String {
+    format!(
+        "the posted G-code leaves cutter compensation on {place}. The post may be wrong; \
+         do not run it."
+    )
 }
 
 /// The machine state a cutting move runs in.
@@ -302,12 +320,15 @@ struct State {
     /// Speed and direction; `None` while the spindle is stopped.
     spindle: Option<(f64, SpindleDirection)>,
     coolant: Coolant,
+    /// Cutter compensation's side and register, while on.
+    compensation: Option<(CompSide, u32)>,
 }
 
 impl State {
     fn same(self, other: Self) -> bool {
         self.tool == other.tool
             && self.coolant == other.coolant
+            && self.compensation == other.compensation
             && match (self.spindle, other.spindle) {
                 (None, None) => true,
                 (Some((a, d)), Some((b, e))) => d == e && (a - b).abs() <= FEED_TOLERANCE,
@@ -331,7 +352,12 @@ impl State {
             Coolant::Flood => "flood coolant",
             Coolant::Mist => "mist coolant",
         };
-        format!("{tool}, {spindle}, {coolant}")
+        let compensation = match self.compensation {
+            None => String::new(),
+            Some((CompSide::Left, d)) => format!(", compensated left (D{d})"),
+            Some((CompSide::Right, d)) => format!(", compensated right (D{d})"),
+        };
+        format!("{tool}, {spindle}, {coolant}{compensation}")
     }
 }
 
@@ -341,6 +367,7 @@ fn states(program: &Program) -> Vec<State> {
         tool: None,
         spindle: None,
         coolant: Coolant::Off,
+        compensation: None,
     };
     let mut out: Vec<State> = Vec::new();
     for step in program.operations.iter().flat_map(|o| &o.steps) {
@@ -351,6 +378,10 @@ fn states(program: &Program) -> Vec<State> {
             }
             Step::Event(Event::SpindleOff) => now.spindle = None,
             Step::Event(Event::Coolant { mode }) => now.coolant = *mode,
+            Step::Event(Event::CompensationOn { side, register }) => {
+                now.compensation = Some((*side, *register));
+            }
+            Step::Event(Event::CompensationOff) => now.compensation = None,
             Step::Move(Move::Linear { .. } | Move::Arc { .. } | Move::Cycle(_))
                 if !out.last().is_some_and(|last| last.same(now)) =>
             {

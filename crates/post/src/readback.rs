@@ -7,8 +7,8 @@
 //! a program it cannot read is reported as not read back.
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -59,6 +59,11 @@ struct Reader {
     /// Whether a tool number has been read: a cut before one cannot be
     /// simulated with the right tool.
     tool: bool,
+    /// The last tool number read, the compensation register of a control
+    /// that takes it from the tool (Siemens writes no D).
+    tool_number: u32,
+    /// Whether cutter compensation is on.
+    compensated: bool,
     /// Whether the program end (M2 or M30) has been read.
     ended: bool,
     /// The text around the tool number in a post's request to load a tool.
@@ -94,6 +99,8 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
         cycle: None,
         peck: None,
         tool: false,
+        tool_number: 0,
+        compensated: false,
         ended: false,
         prompt,
         asked: None,
@@ -284,6 +291,7 @@ impl Reader {
             }
             self.finish_cycle();
             self.tool = true;
+            self.tool_number = number;
             self.steps.push(Step::Event(Event::ToolChange {
                 number,
                 description: String::new(),
@@ -292,7 +300,7 @@ impl Reader {
         }
         let mut axes: [Option<f64>; 3] = [None; 3];
         let (mut i, mut j) = (None, None);
-        let (mut r, mut q, mut k, mut h) = (None, None, None, None);
+        let (mut r, mut q, mut k, mut d) = (None, None, None, None);
         let mut f = None;
         let mut s = None;
         let mut t = None;
@@ -315,15 +323,16 @@ impl Reader {
                 'F' => f = Some(v()? * self.scale()),
                 'S' => s = Some(v()?),
                 'T' => t = Some(v()?),
-                'H' | 'D' | 'P' => h = Some(v()?),
+                // H (length offset) and P (dwell) change no position.
+                'H' | 'P' => {
+                    v()?;
+                }
+                'D' => d = Some(v()?),
                 'A' | 'B' | 'C' => rotary = Some((*letter, v()?)),
                 other => return Err(format!("unknown word {other}")),
             }
         }
         let g = |code: &str| gs.iter().any(|x| trim_code(x) == code);
-        // H (length offset), D and P (dwell) change no position.
-        let _ = h;
-
         // Machine coordinates, homing and incremental returns: the tool
         // goes to a safe place and its position is unknown.
         if g("53") || g("28") || g("30") {
@@ -340,7 +349,15 @@ impl Reader {
                 // Plane, cutter and length compensation, feed mode, path
                 // blending (LinuxCNC G64 P), cancel, return and absolute:
                 // none moves the tool.
-                "17" | "40" | "49" | "94" | "43" | "80" | "98" | "90" | "64" | "61" => {}
+                "17" | "49" | "94" | "43" | "80" | "98" | "90" | "64" | "61" => {}
+                "40" => {
+                    if std::mem::take(&mut self.compensated) {
+                        self.finish_cycle();
+                        self.steps.push(Step::Event(Event::CompensationOff));
+                    }
+                }
+                // Switched on below, once any tool change of this line is read.
+                "41" | "42" => {}
                 code @ ("0" | "1" | "2" | "3") => {
                     self.finish_cycle();
                     self.mode = match code {
@@ -402,8 +419,11 @@ impl Reader {
             self.finish_cycle();
             self.tool = true;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                self.tool_number = t as u32;
+            }
             self.steps.push(Step::Event(Event::ToolChange {
-                number: t as u32,
+                number: self.tool_number,
                 description: String::new(),
             }));
         }
@@ -431,6 +451,20 @@ impl Reader {
         // start before a move written with them.
         self.spindle_and_coolant(&ms, s)?;
 
+        let side = match (g("41"), g("42")) {
+            (true, true) => return Err(String::from("G41 and G42 in one block")),
+            (true, false) => Some(CompSide::Left),
+            (false, true) => Some(CompSide::Right),
+            (false, false) => None,
+        };
+        if let Some(side) = side {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let register = d.map_or(self.tool_number, |d| d as u32);
+            self.finish_cycle();
+            self.compensated = true;
+            self.steps
+                .push(Step::Event(Event::CompensationOn { side, register }));
+        }
         let cuts = g("33.1")
             || (axes.iter().any(Option::is_some)
                 && matches!(self.mode, Mode::Linear | Mode::Arc(_) | Mode::Cycle));

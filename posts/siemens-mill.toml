@@ -67,4 +67,9 @@ tool_change = [
     "T{tool} M6",
 ]
 tool_length_compensation = "D1"
+# Cutter compensation with a wear value (decision 0058): the control's
+# compensation value for the tool must hold wear only.
+comp_left = "G41"
+comp_right = "G42"
+comp_off = "G40"
 home = ["G53 G0 Z0 D0"]

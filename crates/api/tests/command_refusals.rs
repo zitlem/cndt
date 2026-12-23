@@ -90,6 +90,7 @@ fn plausible(kind: &str) -> Value {
         "faces" => json!(["f0/end/4-5-6-7"]),
         "edges" => json!([["f0/side/4", "f0/side/5"]]),
         "operations" => json!([{"type": "face"}]),
+        "definition" => json!({"type": "holes"}),
         "curves" => json!([{"type": "line", "start": [0, 0], "end": [10, 0]}]),
         "points" => json!([{"x": 0, "y": 0}, {"x": 5, "y": 5}, {"x": 9, "y": 2}]),
         "shape" => json!({"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 1, "y": 0}}),
@@ -123,7 +124,7 @@ fn context(command: &str, argument: &str) -> Value {
         }
         ("cam.add_operation", "stepover") => json!({"type": "surface"}),
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
-        ("cam.add_operation", "depth") => json!({"type": "contour", "face": "x"}),
+        ("cam.add_operation", "depth" | "compensation") => json!({"type": "contour", "face": "x"}),
         ("cam.add_operation", _) => json!({"type": "holes"}),
         ("cam.add_setup", _) => json!({"side": "top"}),
         ("cam.set_tool", "thread") => json!({"kind": "tap"}),

@@ -414,6 +414,9 @@ pub enum OperationDef {
         /// Millimetres below Z0; by default the face's own depth.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<f64>,
+        /// Cutter compensation with a wear value (decision 0058).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compensation: bool,
     },
     /// Clears a pocket, slot or keyway down to its floor: a flat face
     /// facing the spindle whose outer boundary is the pocket's wall.
@@ -444,6 +447,10 @@ pub enum OperationDef {
         /// 0.15 of it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<f64>,
+        /// Cutter compensation with a wear value on the finishing lap
+        /// (decision 0058); needs `finish`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compensation: bool,
     },
     /// Mills the 45° chamfers round every edge of a flat face (its outline
     /// and every hole and opening in it) with a 90° chamfer mill.
@@ -779,6 +786,15 @@ pub enum CamEdit {
         /// The operations.
         operations: Vec<OperationDef>,
     },
+    /// Replaces an operation's definition; it keeps its id and place.
+    SetOperation {
+        /// The setup.
+        setup: u32,
+        /// The operation's id.
+        operation: u32,
+        /// Its new definition.
+        definition: OperationDef,
+    },
     /// Removes an operation.
     RemoveOperation {
         /// The setup.
@@ -935,6 +951,22 @@ impl Cam {
                         .operations
                         .push(OperationEntry { id, operation });
                 }
+            }
+            CamEdit::SetOperation {
+                setup,
+                operation,
+                definition,
+            } => {
+                self.setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?
+                    .setup
+                    .operations
+                    .iter_mut()
+                    .find(|o| o.id == operation)
+                    .ok_or_else(|| format!("setup {setup} has no operation {operation}"))?
+                    .operation = definition;
             }
             CamEdit::RemoveOperation { setup, operation } => {
                 let entry = self

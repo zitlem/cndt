@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 use cndt_model::cam::{FlipAxis, OperationDef, SetupDef, Side};
@@ -1080,6 +1080,7 @@ fn contour(
     face: &str,
     tool: Option<u32>,
     depth: Option<f64>,
+    compensation: bool,
 ) -> Result<Operation, CamError> {
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
     let (number, cutter) = match tool {
@@ -1233,6 +1234,9 @@ fn contour(
             to: at(entry, z),
             feed: plunge,
         }));
+        if compensation {
+            steps.push(compensation_on(number));
+        }
         steps.push(Step::Move(Move::Linear {
             to: at(mid, z),
             feed: cutter.feed,
@@ -1257,6 +1261,9 @@ fn contour(
                 },
             }));
         }
+        if compensation {
+            steps.push(Step::Event(Event::CompensationOff));
+        }
         steps.push(Step::Move(Move::Linear {
             to: at(entry, z),
             feed: cutter.feed,
@@ -1271,6 +1278,19 @@ fn contour(
         steps,
     })
 }
+
+/// Turns wear compensation on (decision 0058): climb milling with a
+/// clockwise spindle keeps the tool to the left of the wall, and the
+/// register is the tool's own number.
+const fn compensation_on(tool: u32) -> Step {
+    Step::Event(Event::CompensationOn {
+        side: CompSide::Left,
+        register: tool,
+    })
+}
+
+/// The shortest finishing lap lead-in compensation may start over.
+const COMPENSATION_LEAD: f64 = 0.1;
 
 /// Sideways step between pocket loops, as a fraction of the cutter.
 const POCKET_STEPOVER: f64 = 0.4;
@@ -1577,6 +1597,25 @@ fn piece_length(piece: &Piece) -> f64 {
         .sum()
 }
 
+/// The unit direction of travel at a piece's start.
+fn tangent_at_start(piece: &Piece) -> [f64; 2] {
+    let [x, y] = match *piece {
+        Piece::Line { start, end } => [end.x - start.x, end.y - start.y],
+        Piece::Arc {
+            start, center, ccw, ..
+        } => {
+            let (rx, ry) = (start.x - center.x, start.y - center.y);
+            if ccw { [-ry, rx] } else { [ry, -rx] }
+        }
+    };
+    let length = x.hypot(y);
+    if length > 0.0 {
+        [x / length, y / length]
+    } else {
+        [1.0, 0.0]
+    }
+}
+
 /// The move that cuts along a piece, ending at height `z`.
 fn piece_move(piece: &Piece, z: f64, feed: f64) -> Move {
     let at = |p: Point3| Point3::new(round3(p.x), round3(p.y), round3(z));
@@ -1617,6 +1656,8 @@ struct PocketOptions {
     trochoidal: Option<Option<f64>>,
     /// Adaptive clearing, with the width to take if given (decision 0050).
     adaptive: Option<Option<f64>>,
+    /// Wear compensation on the finishing lap (decision 0058).
+    compensation: bool,
 }
 
 /// Default width adaptive clearing takes, as a fraction of the cutter, and
@@ -2217,11 +2258,18 @@ fn pocket(
         after,
         trochoidal,
         adaptive,
+        compensation,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
         return Err(bad(format!(
             "the finishing allowance must be zero or more, not {finish}"
+        )));
+    }
+    if compensation && finish < COMPENSATION_LEAD {
+        return Err(bad(format!(
+            "cutter compensation works on the finishing lap: set a finishing allowance of at \
+             least {COMPENSATION_LEAD} mm"
         )));
     }
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
@@ -2518,12 +2566,36 @@ fn pocket(
             to: Point3::new(entry.x, entry.y, bottom),
             feed: ramp_feed,
         }));
+        // Compensation starts and ends the allowance's width inside the
+        // wall path, square to it, where roughing has already cleared.
+        let lead = match wall.first() {
+            Some(first) if compensation => {
+                let t = tangent_at_start(first);
+                Some(Point3::new(s.x - t[1] * finish, s.y + t[0] * finish, 0.0))
+            }
+            _ => None,
+        };
+        let at = |p: Point3| Point3::new(round3(p.x), round3(p.y), bottom);
+        if let Some(lead) = lead {
+            steps.push(Step::Move(Move::Linear {
+                to: at(lead),
+                feed: cutter.feed,
+            }));
+            steps.push(compensation_on(number));
+        }
         steps.push(Step::Move(Move::Linear {
-            to: Point3::new(round3(s.x), round3(s.y), bottom),
+            to: at(s),
             feed: cutter.feed,
         }));
         for piece in &wall {
             steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+        }
+        if let Some(lead) = lead {
+            steps.push(Step::Event(Event::CompensationOff));
+            steps.push(Step::Move(Move::Linear {
+                to: at(lead),
+                feed: cutter.feed,
+            }));
         }
         steps.push(Step::Move(Move::Linear {
             to: Point3::new(entry.x, entry.y, bottom),
@@ -3604,9 +3676,10 @@ pub fn detect(
             .and_then(|(index, _, _)| unique(*index));
         if let Some(face) = far {
             match contour(
-                document, rebuilt, kernel, &setup, &library, &face, None, None,
+                document, rebuilt, kernel, &setup, &library, &face, None, None, false,
             ) {
                 Ok(_) => operations.push(OperationDef::Contour {
+                    compensation: false,
                     face,
                     tool: None,
                     depth: None,
@@ -3640,6 +3713,7 @@ pub fn detect(
             PocketOptions::default(),
         ) {
             Ok(_) => operations.push(OperationDef::Pocket {
+                compensation: false,
                 floor,
                 tool: None,
                 finish: None,
@@ -3967,6 +4041,7 @@ fn plan_entry(
                 trochoidal,
                 adaptive,
                 step,
+                compensation,
             } => {
                 if step.is_some() && !(trochoidal || adaptive) {
                     return Err(CamError::Contour(String::from(
@@ -4003,6 +4078,7 @@ fn plan_entry(
                         after,
                         trochoidal: trochoidal.then_some(step),
                         adaptive: adaptive.then_some(step),
+                        compensation,
                     },
                 )?;
                 let used = planned.steps.iter().find_map(|step| match step {
@@ -4018,9 +4094,18 @@ fn plan_entry(
                 ref face,
                 tool,
                 depth,
+                compensation,
             } => {
                 program.operations.push(contour(
-                    document, rebuilt, kernel, &setup, &library, face, tool, depth,
+                    document,
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    face,
+                    tool,
+                    depth,
+                    compensation,
                 )?);
             }
             OperationDef::Surface { tool, stepover } => {
@@ -4758,6 +4843,7 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup: top,
             operation: OperationDef::Contour {
+                compensation: false,
                 face: bottom,
                 tool: None,
                 depth: None,
@@ -5082,11 +5168,71 @@ mod tests {
     }
 
     fn contour_with(face: String, tool: Option<u32>, depth: Option<f64>) -> OperationDef {
-        OperationDef::Contour { face, tool, depth }
+        OperationDef::Contour {
+            compensation: false,
+            face,
+            tool,
+            depth,
+        }
     }
 
     fn contour_error(tool: Option<u32>, depth: Option<f64>) -> CamError {
         plan_one(|f| contour_with(bottom_face(f), tool, depth)).unwrap_err()
+    }
+
+    #[test]
+    fn compensation_wraps_each_contour_level_and_leaves_the_path_alone() {
+        let plan = |compensation: bool| {
+            plan_one(|faces| OperationDef::Contour {
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation,
+            })
+            .unwrap()
+        };
+        let (plain, compensated) = (plan(false), plan(true));
+        compensated.program.validate().unwrap();
+        let moves = |p: &Planned| -> Vec<Step> {
+            p.program.operations[0]
+                .steps
+                .iter()
+                .filter(|s| matches!(s, Step::Move(_)))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(moves(&plain), moves(&compensated));
+        let events = events(&compensated);
+        let on = Event::CompensationOn {
+            side: CompSide::Left,
+            register: 11,
+        };
+        assert_eq!(events.iter().filter(|e| **e == on).count(), 2, "{events:?}");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| **e == Event::CompensationOff)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn pocket_compensation_needs_a_finishing_lap() {
+        let pocket = |finish| {
+            plan_one(|faces| OperationDef::Pocket {
+                floor: bottom_face(faces),
+                tool: None,
+                finish,
+                rest: false,
+                trochoidal: false,
+                adaptive: false,
+                step: None,
+                compensation: true,
+            })
+        };
+        let error = pocket(None).unwrap_err().to_string();
+        assert!(error.contains("finishing allowance"), "{error}");
     }
 
     #[test]
@@ -5246,6 +5392,7 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup,
             operation: OperationDef::Pocket {
+                compensation: false,
                 floor,
                 tool,
                 finish: None,
@@ -5373,6 +5520,7 @@ mod tests {
     #[test]
     fn a_pocket_of_a_face_that_is_gone_or_has_no_walls_is_refused_with_words() {
         let got = plan_one(|_| OperationDef::Pocket {
+            compensation: false,
             floor: String::from("f9/nothing/0"),
             tool: None,
             finish: None,
@@ -5388,6 +5536,7 @@ mod tests {
         );
         // The block's bottom is the outside of the part, not a pocket floor.
         let got = plan_one(|f| OperationDef::Pocket {
+            compensation: false,
             floor: bottom_face(f),
             tool: None,
             finish: None,

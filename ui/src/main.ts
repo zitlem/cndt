@@ -39,6 +39,7 @@ import { progressFraction, progressPercent } from "./job";
 import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
+import { type OpDefinition, type OpField, opDefinition, opFields } from "./opform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
 import { convertField, fieldMm, inInches, inShownUnits, parseLength, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
@@ -1000,6 +1001,53 @@ function operationText(op: CamOperation): string {
   }
 }
 
+/** The operation whose settings are open. */
+let editedOperation: { setup: number; operation: number; definition: OpDefinition; fields: OpField[] } | null = null;
+
+function openOperation(setup: number, operation: number, definition: OpDefinition): void {
+  const fields = opFields(definition);
+  editedOperation = { setup, operation, definition, fields };
+  const rows = fields.map((field) => {
+    const label = globalThis.document.createElement("label");
+    const name = text.opField[field.key] ?? field.key;
+    if (field.kind === "flag") {
+      const box = globalThis.document.createElement("input");
+      box.type = "checkbox";
+      box.checked = field.value;
+      box.addEventListener("change", () => (field.value = box.checked));
+      label.className = "check";
+      label.append(box, " ", name);
+    } else if (field.kind === "choice") {
+      const select = globalThis.document.createElement("select");
+      for (const choice of field.choices) select.add(new Option(text.opChoice[choice] ?? choice, choice));
+      select.value = field.value;
+      select.addEventListener("change", () => (field.value = select.value));
+      label.append(name, select);
+    } else {
+      // Lengths are typed in the project's units and kept in millimetres.
+      const input = globalThis.document.createElement("input");
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.value = field.length && field.value !== "" ? len(Number(field.value)) : field.value;
+      input.addEventListener("input", () => {
+        const typed = input.value.trim();
+        // What cannot be read stays as typed, and is refused on OK.
+        const mm = field.length && typed !== "" ? parseLength(typed) : null;
+        field.value = mm === null ? typed : String(mm);
+      });
+      label.append(name, input);
+    }
+    return label;
+  });
+  element("op-fields").replaceChildren(...rows);
+  element("op-dialog").hidden = false;
+}
+
+function closeOperation(): void {
+  editedOperation = null;
+  element("op-dialog").hidden = true;
+}
+
 /** Faces for CAM operations are picked on the part: what to say while picking. */
 const pickPrompts: Record<string, string> = {
   contour: text.pickContour,
@@ -1282,6 +1330,16 @@ function renderSetups(state: DocumentState): void {
         "dblclick",
         guarded(async () => render(await execute("cam.remove_operation", { setup: id, operation: op.id }))),
       );
+      if (opFields(op.operation as OpDefinition).length > 0) {
+        const edit = globalThis.document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary op-edit";
+        edit.textContent = text.editOperation;
+        edit.addEventListener("click", () => openOperation(id, op.id, op.operation as OpDefinition));
+        // Two quick clicks on the button must not delete the operation.
+        edit.addEventListener("dblclick", (event) => event.stopPropagation());
+        li.append(" ", edit);
+      }
       ops.append(li);
     }
     const row = globalThis.document.createElement("div");
@@ -3214,6 +3272,23 @@ window.addEventListener("keydown", (event) => {
     ui.viewportHint.hidden = true;
   }
 });
+element("op-cancel").addEventListener("click", closeOperation);
+element("op-dialog").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeOperation();
+});
+element<HTMLFormElement>("op-dialog").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const edit = editedOperation;
+    if (!edit) return;
+    const result = opDefinition(edit.definition, edit.fields);
+    if (!result.ok) throw new Error(text.opBadNumber(text.opField[result.key] ?? result.key));
+    const { setup, operation } = edit;
+    render(await execute("cam.set_operation", { setup, operation, definition: result.definition }));
+    closeOperation();
+    if (shownSetup === setup) await showToolpath(setup);
+  })();
+});
 ui.patternButton.addEventListener("click", () => openPattern(null));
 element("pattern-cancel").addEventListener("click", closePattern);
 ui.patternDialog.addEventListener("keydown", (event) => {
@@ -4380,6 +4455,7 @@ const PANELS: [HTMLElement, () => void][] = [
   [ui.circularDialog, () => (ui.circularDialog.hidden = true)],
   [ui.mirrorDialog, () => (ui.mirrorDialog.hidden = true)],
   [toolDialog, closeTool],
+  [element("op-dialog"), closeOperation],
   [editorPanel, () => (editorPanel.hidden = true)],
   [element("report-dialog"), () => (element("report-dialog").hidden = true)],
   [element("backplot-panel"), closeBackplot],

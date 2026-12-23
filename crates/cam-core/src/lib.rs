@@ -125,6 +125,17 @@ pub enum Coolant {
     Off,
 }
 
+/// Which side of the programmed path the tool is shifted to, seen along the
+/// direction of travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompSide {
+    /// Left of travel (G41): climb milling with a clockwise spindle.
+    Left,
+    /// Right of travel (G42).
+    Right,
+}
+
 /// Anything in a toolpath that is not a motion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -172,6 +183,18 @@ pub enum Event {
         /// The angle in degrees.
         angle: f64,
     },
+    /// Turn cutter compensation on (decision 0058). The next move is a
+    /// straight lead-in across which the control shifts the tool by the
+    /// value in its compensation register. The path stays the tool's centre
+    /// path, so the register holds only wear: 0 cuts the path as written.
+    CompensationOn {
+        /// Which way the tool is shifted.
+        side: CompSide,
+        /// The compensation register, such as the tool's number.
+        register: u32,
+    },
+    /// Turn cutter compensation off. The next move is a straight lead-out.
+    CompensationOff,
     /// Change the work offset: 1 is G54 through 6 for G59. The position is
     /// unknown afterwards, so the next motion must be a rapid.
     WorkOffset {
@@ -255,6 +278,8 @@ pub enum ToolpathError {
     SpindleRunning(Location),
     /// A rotary axis turns while the tool is not home.
     NotHome(Location),
+    /// Cutter compensation is used where a control cannot; says how.
+    BadCompensation(Location, &'static str),
 }
 
 impl fmt::Display for ToolpathError {
@@ -275,7 +300,9 @@ impl fmt::Display for ToolpathError {
             }
             Self::NoTool(at) => write!(f, "{at}: cutting before any tool is loaded"),
             Self::SpindleOff(at) => write!(f, "{at}: cutting with the spindle off"),
-            Self::BadCycle(at, reason) => write!(f, "{at}: {reason}"),
+            Self::BadCycle(at, reason) | Self::BadCompensation(at, reason) => {
+                write!(f, "{at}: {reason}")
+            }
             Self::SpindleRunning(at) => write!(
                 f,
                 "{at}: the spindle must be stopped before the tool goes home or the table turns"
@@ -376,12 +403,17 @@ impl Program {
         let mut rpm_now = 0.0_f64;
         let mut home = false;
 
+        let mut compensation = Compensation::Off;
+
         for operation in &self.operations {
             for (index, step) in operation.steps.iter().enumerate() {
                 let at = || Location {
                     operation: operation.name.clone(),
                     step: index + 1,
                 };
+                compensation = compensation
+                    .step(step, position, spindle_on)
+                    .map_err(|reason| ToolpathError::BadCompensation(at(), reason))?;
                 if matches!(step, Step::Move(_)) {
                     home = false;
                 }
@@ -465,8 +497,81 @@ impl Program {
                     }
                 }
             }
+            if compensation != Compensation::Off {
+                return Err(ToolpathError::BadCompensation(
+                    Location {
+                        operation: operation.name.clone(),
+                        step: operation.steps.len(),
+                    },
+                    "the operation ends with cutter compensation on",
+                ));
+            }
         }
         Ok(())
+    }
+}
+
+/// Where a program is in switching cutter compensation (decision 0058).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compensation {
+    Off,
+    /// Switched on; the lead-in has not moved yet.
+    Entering,
+    On,
+    /// Switched off; the lead-out has not moved yet.
+    Leaving,
+}
+
+impl Compensation {
+    /// The state after `step`, taken from `position` with the spindle as
+    /// given, or why a control could not follow it.
+    fn step(
+        self,
+        step: &Step,
+        position: Option<Point3>,
+        spindle_on: bool,
+    ) -> Result<Self, &'static str> {
+        let moves_in_plane = |to: &Point3| {
+            position.is_some_and(|from| (to.x - from.x).hypot(to.y - from.y) > ARC_TOLERANCE)
+        };
+        match (self, step) {
+            (Self::Off, Step::Event(Event::CompensationOn { register, .. })) => {
+                if *register == 0 {
+                    Err("cutter compensation needs a register above 0")
+                } else if spindle_on {
+                    Ok(Self::Entering)
+                } else {
+                    Err("cutter compensation is switched on with the spindle off")
+                }
+            }
+            (_, Step::Event(Event::CompensationOn { .. })) => {
+                Err("cutter compensation is switched on twice")
+            }
+            (Self::On, Step::Event(Event::CompensationOff)) => Ok(Self::Leaving),
+            (_, Step::Event(Event::CompensationOff)) => {
+                Err("cutter compensation is switched off without being on")
+            }
+            (Self::Off, _) | (_, Step::Event(Event::Comment { .. } | Event::Coolant { .. })) => {
+                Ok(self)
+            }
+            (Self::Entering, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => {
+                Ok(Self::On)
+            }
+            (Self::Leaving, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => {
+                Ok(Self::Off)
+            }
+            (Self::Entering, _) => {
+                Err("cutter compensation must start over a straight cutting move in X and Y")
+            }
+            (Self::Leaving, _) => {
+                Err("cutter compensation must end over a straight cutting move in X and Y")
+            }
+            (Self::On, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => Ok(self),
+            (Self::On, Step::Move(Move::Arc { .. })) => Ok(self),
+            (Self::On, _) => {
+                Err("with cutter compensation on, only cutting moves in X and Y are possible")
+            }
+        }
     }
 }
 
@@ -593,6 +698,62 @@ mod tests {
             bottom: -10.0,
             feed,
         }))
+    }
+
+    #[test]
+    fn compensation_needs_a_lead_in_and_a_lead_out() {
+        let cut = |x: f64, y: f64| {
+            Step::Move(Move::Linear {
+                to: p(x, y, -1.0),
+                feed: 100.0,
+            })
+        };
+        let on = Step::Event(Event::CompensationOn {
+            side: CompSide::Left,
+            register: 3,
+        });
+        let off = Step::Event(Event::CompensationOff);
+        let start = vec![
+            Step::Event(Event::ToolChange {
+                number: 3,
+                description: String::new(),
+            }),
+            Step::Event(Event::SpindleOn {
+                rpm: 1000.0,
+                direction: SpindleDirection::Clockwise,
+            }),
+            Step::Move(Move::Rapid {
+                to: p(0.0, 0.0, 5.0),
+            }),
+        ];
+        let check = |tail: Vec<Step>| {
+            let mut steps = start.clone();
+            steps.extend(tail);
+            program(steps).validate()
+        };
+        let why = |tail| match check(tail) {
+            Err(ToolpathError::BadCompensation(_, why)) => why,
+            other => format!("{other:?}").leak(),
+        };
+        assert_eq!(
+            check(vec![
+                on.clone(),
+                cut(5.0, 0.0),
+                cut(5.0, 5.0),
+                off.clone(),
+                cut(0.0, 5.0)
+            ]),
+            Ok(())
+        );
+        assert!(why(vec![on.clone(), cut(0.0, 0.0)]).contains("start over"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0)]).contains("ends with"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0), cut(5.0, 0.0)]).contains("only cutting"));
+        assert!(why(vec![off]).contains("without being on"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0), on.clone()]).contains("twice"));
+        let rapid = Step::Move(Move::Rapid {
+            to: p(9.0, 0.0, 5.0),
+        });
+        assert!(why(vec![on, cut(5.0, 0.0), rapid]).contains("only cutting"));
     }
 
     #[test]

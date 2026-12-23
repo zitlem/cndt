@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What an operation's settings form shows and what it means. Kept free of the
+// page so it can be tested on its own (ui/tests/opform.test.mjs). The engine
+// checks everything again.
+
+export type OpDefinition = { type: string; [key: string]: unknown };
+
+/** One row of the form. A number left empty means "the default". */
+export type OpField =
+  | { key: string; kind: "number"; value: string; length: boolean }
+  | { key: string; kind: "flag"; value: boolean }
+  | { key: string; kind: "choice"; value: string; choices: string[] };
+
+type Spec =
+  | { key: string; kind: "number"; length: boolean }
+  | { key: string; kind: "flag" }
+  | { key: string; kind: "choice"; choices: string[] };
+
+/** The settings each kind of operation offers. */
+function specs(op: OpDefinition): Spec[] {
+  switch (op.type) {
+    case "contour":
+      return [
+        { key: "depth", kind: "number", length: true },
+        { key: "compensation", kind: "flag" },
+      ];
+    case "pocket":
+      // Rest, trochoidal and adaptive pockets take no finishing lap.
+      if (op["rest"] || op["trochoidal"] || op["adaptive"]) return [];
+      return [
+        { key: "finish", kind: "number", length: true },
+        { key: "compensation", kind: "flag" },
+      ];
+    default:
+      return [];
+  }
+}
+
+export function opFields(op: OpDefinition): OpField[] {
+  return specs(op).map((spec): OpField => {
+    const value = op[spec.key];
+    if (spec.kind === "flag") return { key: spec.key, kind: "flag", value: value === true };
+    if (spec.kind === "choice")
+      return { key: spec.key, kind: "choice", choices: spec.choices, value: typeof value === "string" ? value : (spec.choices[0] ?? "") };
+    return { key: spec.key, kind: "number", length: spec.length, value: typeof value === "number" ? String(value) : "" };
+  });
+}
+
+/** The operation with the form's values, or the key of the field that is not a number. */
+export function opDefinition(
+  op: OpDefinition,
+  fields: OpField[],
+): { ok: true; definition: OpDefinition } | { ok: false; key: string } {
+  const definition: OpDefinition = { ...op };
+  for (const field of fields) {
+    // What is left at its default is left out, as the document stores it.
+    delete definition[field.key];
+    if (field.kind === "flag") {
+      if (field.value) definition[field.key] = true;
+    } else if (field.kind === "choice") {
+      if (field.value !== field.choices[0]) definition[field.key] = field.value;
+    } else if (field.value.trim() !== "") {
+      const number = Number(field.value.trim().replace(",", "."));
+      if (!Number.isFinite(number)) return { ok: false, key: field.key };
+      definition[field.key] = number;
+    }
+  }
+  return { ok: true, definition };
+}

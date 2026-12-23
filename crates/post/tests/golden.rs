@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 use cndt_post::{Post, PostError, UNKNOWN_HEIGHT, check_clear, read_back};
@@ -825,4 +825,94 @@ fn a_program_that_is_not_safe_is_not_posted() {
         assert!(matches!(error, PostError::Toolpath(_)), "{id}: {error}");
         assert!(error.to_string().contains("work offset"), "{id}: {error}");
     }
+}
+
+/// Cuts round a 30 x 20 mm boss with wear compensation: on over the
+/// lead-in, round a corner arc, off over the lead-out (decision 0058).
+fn compensated() -> Program {
+    let arc = Step::Move(Move::Arc {
+        to: p(30.0, 17.0, -4.0),
+        center: p(27.0, 17.0, -4.0),
+        direction: ArcDirection::Clockwise,
+        feed: 500.0,
+    });
+    Program {
+        name: String::from("Boss"),
+        number: 1003,
+        work_offset: 1,
+        operations: vec![Operation {
+            name: String::from("Contour"),
+            steps: vec![
+                Step::Event(Event::ToolChange {
+                    number: 4,
+                    description: String::from("8 mm flat end mill"),
+                }),
+                Step::Event(Event::SpindleOn {
+                    rpm: 8000.0,
+                    direction: SpindleDirection::Clockwise,
+                }),
+                rapid(15.0, 30.0, 5.0),
+                cut(15.0, 30.0, -4.0, 150.0),
+                Step::Event(Event::CompensationOn {
+                    side: CompSide::Left,
+                    register: 4,
+                }),
+                cut(15.0, 20.0, -4.0, 500.0),
+                cut(27.0, 20.0, -4.0, 500.0),
+                arc,
+                cut(30.0, 0.0, -4.0, 500.0),
+                cut(0.0, 0.0, -4.0, 500.0),
+                cut(0.0, 20.0, -4.0, 500.0),
+                cut(15.0, 20.0, -4.0, 500.0),
+                Step::Event(Event::CompensationOff),
+                cut(15.0, 30.0, -4.0, 500.0),
+                rapid(15.0, 30.0, 5.0),
+                Step::Event(Event::SpindleOff),
+            ],
+        }],
+    }
+}
+
+#[test]
+fn cutter_compensation_matches_golden_and_reads_back() {
+    for id in [
+        "fanuc-mill",
+        "haas-mill",
+        "linuxcnc-mill",
+        "mazak-smoothg",
+        "siemens-mill",
+    ] {
+        let program = compensated();
+        compare(id, &format!("{id}-comp"), &program);
+        let post = load(id);
+        let output = post.run(&program, APP_VERSION).unwrap();
+        assert!(output.to_lowercase().contains("wear only"), "{id}");
+        let back = post.read_back(&output).unwrap();
+        back.validate().unwrap();
+        let on: Vec<(CompSide, u32)> = back.operations[0]
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Event(Event::CompensationOn { side, register }) => Some((*side, *register)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(on, [(CompSide::Left, 4)], "{id}");
+        let offs = back.operations[0]
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::Event(Event::CompensationOff)))
+            .count();
+        assert_eq!(offs, 1, "{id}");
+        assert_eq!(check_clear(&output), None, "{id}");
+    }
+}
+
+#[test]
+fn a_post_without_compensation_codes_refuses_it() {
+    let error = load("grbl").run(&compensated(), APP_VERSION).unwrap_err();
+    assert!(
+        error.to_string().contains("no cutter compensation codes"),
+        "{error}"
+    );
 }

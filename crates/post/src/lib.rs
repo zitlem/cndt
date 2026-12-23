@@ -24,8 +24,8 @@ pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
 use std::fmt;
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Program, SpindleDirection, Step,
-    ToolpathError,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Program, SpindleDirection,
+    Step, ToolpathError,
 };
 use cndt_geom::Point3;
 use serde::Deserialize;
@@ -66,6 +66,10 @@ pub struct UnitCodes {
     /// Such as `G20`. It must make feed rates inches per minute too.
     pub inch: String,
 }
+
+/// Written in the header of a program that uses cutter compensation.
+const COMPENSATION_NOTE: &str = "Cutter compensation: the control's D value for each \
+     compensated tool must hold wear only, 0 for a new tool";
 
 /// Millimetres in an inch, exactly.
 const INCH: f64 = 25.4;
@@ -221,6 +225,17 @@ pub struct Codes {
     /// tool's length applied. Leave out for controllers without it.
     #[serde(default)]
     pub tool_length_compensation: Option<String>,
+    /// Cutter compensation, tool shifted left of travel, written on the
+    /// lead-in block, such as `G41 D{tool}` (`{tool}` is the register).
+    /// Leave out and programs that use compensation are refused.
+    #[serde(default)]
+    pub comp_left: Option<String>,
+    /// As `comp_left`, shifted right of travel, such as `G42 D{tool}`.
+    #[serde(default)]
+    pub comp_right: Option<String>,
+    /// Cancels cutter compensation on the lead-out block, such as `G40`.
+    #[serde(default)]
+    pub comp_off: Option<String>,
     /// Lines that move the tool to its safe position clear of the part,
     /// before an operator turns it over or the table indexes. Leave out and
     /// programs that need it are refused.
@@ -443,6 +458,11 @@ impl Post {
             }
         }
         let def = &self.definition;
+        let compensated = program
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .any(|s| matches!(s, Step::Event(Event::CompensationOn { .. })));
         let script = compile_script(def)?;
         let added = match &script {
             Some(script) => script.header().map_err(script_failed)?,
@@ -478,6 +498,9 @@ impl Post {
             if line == "{header}" {
                 for text in header(def, app_version).iter().chain(&added).chain(notes) {
                     out.comment(text);
+                }
+                if compensated {
+                    out.comment(COMPENSATION_NOTE);
                 }
             } else {
                 let line = out.lengths(&fill(line, &values));
@@ -683,6 +706,24 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
                 &["tool"][..],
             )
         }))
+        .chain(
+            def.codes
+                .comp_left
+                .iter()
+                .map(|line| ("codes.comp_left", line.as_str(), &["tool"][..])),
+        )
+        .chain(
+            def.codes
+                .comp_right
+                .iter()
+                .map(|line| ("codes.comp_right", line.as_str(), &["tool"][..])),
+        )
+        .chain(
+            def.codes
+                .comp_off
+                .iter()
+                .map(|line| ("codes.comp_off", line.as_str(), &[][..])),
+        )
         .chain(
             def.program
                 .end
@@ -902,6 +943,8 @@ struct Output<'a> {
     pending_length_compensation: Option<u32>,
     /// The spindle speed last set, for rigid tapping.
     rpm: f64,
+    /// The cutter compensation word waiting for its lead-in or lead-out.
+    pending_comp: Option<String>,
     /// The tool in the spindle, to compensate again after going home.
     tool: Option<u32>,
     /// Write inches.
@@ -923,6 +966,7 @@ impl<'a> Output<'a> {
             feed: None,
             pending_length_compensation: None,
             rpm: 0.0,
+            pending_comp: None,
             tool: None,
             inch: false,
             script,
@@ -1135,6 +1179,11 @@ impl<'a> Output<'a> {
             return;
         }
         let mut words = self.motion_words(code, to, false);
+        if let Some(word) = self.pending_comp.take() {
+            // After the motion code, which a modal control already holds.
+            let at = usize::from(words.first().is_some_and(|w| w == code));
+            words.insert(at, word);
+        }
         if let Some(feed) = feed {
             words.extend(self.feed_word(feed));
         }
@@ -1345,6 +1394,20 @@ impl<'a> Output<'a> {
                 self.rpm = *rpm;
             }
             Event::SpindleOff => self.block(&codes.spindle_off),
+            Event::CompensationOn { side, register } => {
+                let template = match side {
+                    CompSide::Left => &codes.comp_left,
+                    CompSide::Right => &codes.comp_right,
+                };
+                let (Some(template), Some(_)) = (template, &codes.comp_off) else {
+                    return Err(String::from(
+                        "it has no cutter compensation codes; turn compensation off in the \
+                         operation or use a post that has them",
+                    ));
+                };
+                self.pending_comp = Some(fill(template, &[("tool", &register.to_string())]));
+            }
+            Event::CompensationOff => self.pending_comp.clone_from(&codes.comp_off),
             Event::Coolant { mode } => self.block(match mode {
                 Coolant::Flood => &codes.coolant_flood,
                 Coolant::Mist => &codes.coolant_mist,
