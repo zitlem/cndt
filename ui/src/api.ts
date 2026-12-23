@@ -192,6 +192,8 @@ export type WorkGeometry =
 export interface DocumentState {
   document: {
     name: string;
+    /** Absent means millimetres. */
+    length_units?: "millimetre" | "inch";
     parameters: Record<string, Parameter>;
     sketches?: Record<string, SketchRecord>;
     features?: { id: number; feature: Feature; suppressed?: boolean }[];

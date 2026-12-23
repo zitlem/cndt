@@ -1954,3 +1954,17 @@ span.ribbon-label {
   position: fixed;
   z-index: 50;
 }
+
+/* The units switch in the status bar. */
+.status-units {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.status-units:hover {
+  color: var(--text);
+}

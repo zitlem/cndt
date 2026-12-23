@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 
 use cndt_model::sketch::{Constraint, ConstraintId, EntityId, Point2};
-use cndt_model::{BodyChoice, CombineOperation, Parameter, Plane, ProjectedShape, SketchId, Unit};
+use cndt_model::{
+    BodyChoice, CombineOperation, LengthUnits, Parameter, Plane, ProjectedShape, SketchId, Unit,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -14,7 +16,7 @@ use crate::{
     BlendKind, Command, CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend,
     EditCam, EditExtrude, EditHole, EditRevolve, EditShell, EditSketch, Grid, MoveFeature,
     PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
-    SetPattern, SketchEdit, SuppressFeature,
+    SetPattern, SetUnits, SketchEdit, SuppressFeature,
 };
 use crate::{AddDeleteFaces, AddPressPull, EditPressPull};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
@@ -131,6 +133,24 @@ impl Registry {
                     description: "The new name.",
                 }],
                 build: |args| Ok(Box::new(RenameDocument::new(&text(args, "name")?))),
+            },
+            CommandSpec {
+                name: "document.set_units",
+                description: "Show, type and post lengths in millimetres or inches.",
+                args: &[ArgSpec {
+                    name: "units",
+                    kind: ArgKind::Text,
+                    required: true,
+                    description: "mm or inch.",
+                }],
+                build: |args| {
+                    let units = match text(args, "units")?.as_str() {
+                        "mm" => LengthUnits::Millimetre,
+                        "inch" => LengthUnits::Inch,
+                        other => return Err(format!("unknown units {other:?}: use mm or inch")),
+                    };
+                    Ok(Box::new(SetUnits::new(units)))
+                },
             },
             CommandSpec {
                 name: "parameter.set",
@@ -3339,6 +3359,7 @@ mod tests {
         let registry = Registry::standard();
         let samples = [
             ("document.rename", json!({"name": "x"})),
+            ("document.set_units", json!({"units": "inch"})),
             (
                 "parameter.set",
                 json!({"name": "x", "value": 1, "unit": "none"}),

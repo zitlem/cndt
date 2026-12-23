@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The built-in commands.
 
-use cndt_model::{Document, Parameter};
+use cndt_model::{Document, LengthUnits, Parameter};
 
 use crate::{Command, CommandError};
 
@@ -40,6 +40,48 @@ impl Command for RenameDocument {
     fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
         let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
         document.set_name(&previous)?;
+        Ok(())
+    }
+}
+
+/// Changes the units lengths are shown, typed and posted in (decision 0055).
+#[derive(Debug, Clone)]
+pub struct SetUnits {
+    units: LengthUnits,
+    previous: Option<LengthUnits>,
+}
+
+impl SetUnits {
+    /// A command that shows the document in `units`.
+    #[must_use]
+    pub const fn new(units: LengthUnits) -> Self {
+        Self {
+            units,
+            previous: None,
+        }
+    }
+}
+
+impl Command for SetUnits {
+    fn name(&self) -> &'static str {
+        "document.set_units"
+    }
+
+    fn label(&self) -> String {
+        String::from(match self.units {
+            LengthUnits::Millimetre => "Use millimetres",
+            LengthUnits::Inch => "Use inches",
+        })
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        self.previous = Some(document.set_length_units(self.units));
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.set_length_units(previous);
         Ok(())
     }
 }

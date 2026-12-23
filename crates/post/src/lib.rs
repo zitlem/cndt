@@ -38,6 +38,10 @@ pub struct PostDefinition {
     pub post: PostInfo,
     /// Number and line formatting.
     pub format: Format,
+    /// The words that tell the control which units follow. A post without
+    /// them can only write millimetres.
+    #[serde(default)]
+    pub units: Option<UnitCodes>,
     /// Lines at the start and end of every program.
     pub program: ProgramLines,
     /// The codes for each kind of step.
@@ -51,6 +55,20 @@ pub struct PostDefinition {
     #[serde(default)]
     pub script: Option<String>,
 }
+
+/// The words for each unit system (decision 0055). `{units}` in a start line
+/// writes the one in use.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitCodes {
+    /// Such as `G21`.
+    pub metric: String,
+    /// Such as `G20`. It must make feed rates inches per minute too.
+    pub inch: String,
+}
+
+/// Millimetres in an inch, exactly.
+const INCH: f64 = 25.4;
 
 /// Canned-cycle templates. Placeholders: `{x}`, `{y}`, `{z}` (bottom),
 /// `{r}` (clearance plane), `{feed}`, `{peck}` (peck only), `{rpm}`
@@ -103,9 +121,10 @@ pub struct PostInfo {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Format {
-    /// Decimal places for coordinates, in millimetres.
+    /// Decimal places for coordinates in millimetres; inch programs get one
+    /// more.
     pub decimals: usize,
-    /// Decimal places for feed rates.
+    /// Decimal places for feed rates in mm/min; inch programs get two more.
     pub feed_decimals: usize,
     /// Drop trailing zeros after the decimal point.
     pub trim_zeros: bool,
@@ -372,6 +391,37 @@ impl Post {
         app_version: &str,
         notes: &[String],
     ) -> Result<String, PostError> {
+        self.write(program, app_version, notes, false)
+    }
+
+    /// As [`Post::run_noted`], with every length and feed written in inches.
+    /// The program given stays in millimetres.
+    ///
+    /// # Errors
+    ///
+    /// As [`Post::run`], and [`PostError::Unsupported`] if the post does not
+    /// declare its unit words.
+    pub fn run_inch(
+        &self,
+        program: &Program,
+        app_version: &str,
+        notes: &[String],
+    ) -> Result<String, PostError> {
+        if let Some(reason) = inch_problem(&self.definition) {
+            return Err(PostError::Unsupported(format!(
+                "{reason}, so it can only write millimetres"
+            )));
+        }
+        self.write(program, app_version, notes, true)
+    }
+
+    fn write(
+        &self,
+        program: &Program,
+        app_version: &str,
+        notes: &[String],
+        inch: bool,
+    ) -> Result<String, PostError> {
         program.validate().map_err(PostError::Toolpath)?;
         if let Some(highest) = self.definition.program.highest_work_offset {
             let used = program
@@ -399,6 +449,11 @@ impl Post {
             None => Vec::new(),
         };
         let mut out = Output::new(def, script);
+        out.inch = inch;
+        let units = def
+            .units
+            .as_ref()
+            .map_or("", |codes| if inch { &codes.inch } else { &codes.metric });
 
         if def.format.percent_wrapped {
             out.raw("%");
@@ -414,6 +469,7 @@ impl Post {
             ("program_number", program_number.as_str()),
             ("program_name", program_name.as_str()),
             ("work_offset", work_offset.as_str()),
+            ("units", units),
         ];
         if let Some(line) = &def.program.first_line {
             out.raw(&fill(line, &values));
@@ -424,7 +480,8 @@ impl Post {
                     out.comment(text);
                 }
             } else {
-                out.block(&fill(line, &values));
+                let line = out.lengths(&fill(line, &values));
+                out.block(&line);
             }
         }
 
@@ -451,7 +508,8 @@ impl Post {
         }
 
         for line in &def.program.end {
-            out.block(line);
+            let line = out.lengths(line);
+            out.block(&line);
         }
         if def.format.percent_wrapped {
             out.raw("%");
@@ -602,7 +660,10 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
     if def.format.decimals > 6 || def.format.feed_decimals > 6 {
         return Err(invalid(String::from("at most 6 decimals are supported")));
     }
-    let start_keys = ["program_number", "program_name", "work_offset"];
+    let mut start_keys = vec!["program_number", "program_name", "work_offset"];
+    if def.units.is_some() {
+        start_keys.push("units");
+    }
     let checks: Vec<(&str, &str, &[&str])> = def
         .program
         .start
@@ -713,6 +774,13 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
     }
     for (field, template, allowed) in checks {
         for key in placeholders(template).map_err(|reason| invalid(format!("{field}: {reason}")))? {
+            // A length of the post's own, written in the units in use.
+            if let Some(value) = key.strip_prefix("mm:")
+                && matches!(field, "program.start" | "program.end")
+                && value.parse::<f64>().is_ok_and(f64::is_finite)
+            {
+                continue;
+            }
             if !allowed.contains(&key.as_str()) {
                 return Err(invalid(format!(
                     "{field} uses {{{key}}}, which is not available there (allowed: {})",
@@ -726,6 +794,52 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
         }
     }
     Ok(())
+}
+
+/// Why a post cannot write inches, if it cannot: it must say the unit words,
+/// use `{units}`, and hold no length or unit word of its own that would stay
+/// metric.
+fn inch_problem(def: &PostDefinition) -> Option<String> {
+    if def.units.is_none() {
+        return Some(String::from(
+            "it does not say how to select inches (no [units] table)",
+        ));
+    }
+    if !def.program.start.iter().any(|l| l.contains("{units}")) {
+        return Some(String::from("no line of program.start uses {units}"));
+    }
+    let cycles = def.cycles.iter().flat_map(|c| {
+        [
+            &c.retract, &c.drill, &c.peck, &c.tap, &c.ream, &c.repeat, &c.cancel,
+        ]
+        .into_iter()
+        .chain(c.tap_prefix.iter())
+    });
+    let lines = def
+        .program
+        .start
+        .iter()
+        .chain(def.program.first_line.iter())
+        .chain(&def.program.end)
+        .chain(&def.codes.tool_change)
+        .chain(&def.codes.home)
+        .chain(def.codes.tool_length_compensation.iter())
+        .chain(def.codes.index.iter())
+        .chain(cycles);
+    for line in lines {
+        // Comments hold no words the control reads.
+        let code = line.split('(').next().unwrap_or_default();
+        for word in code.split_whitespace() {
+            let unit = ["G20", "G21", "G70", "G71", "G700", "G710"].contains(&word);
+            let mut letters = word.chars();
+            let length = letters.next().is_some_and(|c| "XYZIJKRQF".contains(c))
+                && letters.as_str().parse::<f64>().is_ok_and(|v| v != 0.0);
+            if unit || length {
+                return Some(format!("its line {line:?} has {word} written into it"));
+            }
+        }
+    }
+    None
 }
 
 /// The placeholder names in a template, such as `rpm` in `M3 S{rpm}`.
@@ -790,6 +904,8 @@ struct Output<'a> {
     rpm: f64,
     /// The tool in the spindle, to compensate again after going home.
     tool: Option<u32>,
+    /// Write inches.
+    inch: bool,
     script: Option<script::Script>,
     /// The first failure of the script.
     script_error: Option<String>,
@@ -808,6 +924,7 @@ impl<'a> Output<'a> {
             pending_length_compensation: None,
             rpm: 0.0,
             tool: None,
+            inch: false,
             script,
             script_error: None,
         }
@@ -869,14 +986,54 @@ impl<'a> Output<'a> {
         self.lines.push(line);
     }
 
+    /// A length in the units being written.
     fn coordinate(&self, value: f64) -> String {
         let format = &self.def.format;
+        let (value, decimals) = if self.inch {
+            (value / INCH, format.decimals + 1)
+        } else {
+            (value, format.decimals)
+        };
         number(
             value,
-            format.decimals,
+            decimals,
             format.trim_zeros,
             format.keep_decimal_point,
         )
+    }
+
+    /// A feed rate in the units being written, per minute.
+    fn feed_rate(&self, feed: f64) -> String {
+        let format = &self.def.format;
+        let (feed, decimals) = if self.inch {
+            (feed / INCH, format.feed_decimals + 2)
+        } else {
+            (feed, format.feed_decimals)
+        };
+        number(feed, decimals, format.trim_zeros, format.keep_decimal_point)
+    }
+
+    /// A post's own line with each `{mm:0.01}` written in the units in use.
+    fn lengths(&self, line: &str) -> String {
+        let mut out = String::new();
+        let mut rest = line;
+        while let Some((before, after)) = rest.split_once("{mm:") {
+            let Some((value, tail)) = after.split_once('}') else {
+                break;
+            };
+            out.push_str(before);
+            // Checked when the post was loaded.
+            let value = value.parse::<f64>().unwrap_or_default();
+            let (value, decimals) = if self.inch {
+                (value / INCH, self.def.format.decimals + 2)
+            } else {
+                (value, self.def.format.decimals)
+            };
+            out.push_str(&number(value, decimals, true, false));
+            rest = tail;
+        }
+        out.push_str(rest);
+        out
     }
 
     /// Forgets modal state, after anything that may change it behind our back.
@@ -1012,13 +1169,7 @@ impl<'a> Output<'a> {
     }
 
     fn feed_word(&mut self, feed: f64) -> Option<String> {
-        let format = &self.def.format;
-        let text = number(
-            feed,
-            format.feed_decimals,
-            format.trim_zeros,
-            format.keep_decimal_point,
-        );
+        let text = self.feed_rate(feed);
         if self.feed.as_deref() == Some(text.as_str()) {
             None
         } else {
@@ -1048,13 +1199,7 @@ impl<'a> Output<'a> {
         if let (CycleKind::Tap { .. }, Some(prefix)) = (cycle.kind, &cycles.tap_prefix) {
             self.block(&fill(prefix, &[("rpm", &number(self.rpm, 0, true, false))]));
         }
-        let format = &self.def.format;
-        let feed = number(
-            cycle.feed,
-            format.feed_decimals,
-            format.trim_zeros,
-            format.keep_decimal_point,
-        );
+        let feed = self.feed_rate(cycle.feed);
         for (index, hole) in cycle.holes.iter().enumerate() {
             let (x, y) = (self.coordinate(hole.x), self.coordinate(hole.y));
             if index == 0 {
@@ -1097,13 +1242,7 @@ impl<'a> Output<'a> {
         template: &str,
     ) -> Result<(), String> {
         let rapid = self.def.codes.rapid.clone();
-        let format = &self.def.format;
-        let feed = number(
-            cycle.feed,
-            format.feed_decimals,
-            format.trim_zeros,
-            format.keep_decimal_point,
-        );
+        let feed = self.feed_rate(cycle.feed);
         let rpm = number(self.rpm, 0, true, false);
         for hole in &cycle.holes {
             let at = |z: f64| Point3::new(hole.x, hole.y, z);

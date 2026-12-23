@@ -73,6 +73,24 @@ impl Unit {
     }
 }
 
+/// The units lengths are shown, typed and posted in (decision 0055). Inside
+/// the model every length is millimetres.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LengthUnits {
+    /// Millimetres.
+    #[default]
+    Millimetre,
+    /// Inches.
+    Inch,
+}
+
+impl LengthUnits {
+    fn is_millimetre(&self) -> bool {
+        *self == Self::Millimetre
+    }
+}
+
 /// A named value the design can refer to, such as `thickness = 12 mm`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Parameter {
@@ -287,6 +305,9 @@ pub struct Document {
     /// Stock, tools, setups and operations (decision 0014).
     #[serde(default, skip_serializing_if = "cam::Cam::is_empty")]
     cam: cam::Cam,
+    /// The units shown, typed and posted.
+    #[serde(default, skip_serializing_if = "LengthUnits::is_millimetre")]
+    length_units: LengthUnits,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes fields by reference
@@ -319,7 +340,19 @@ impl Document {
             references: BTreeMap::new(),
             next_reference: 0,
             cam: cam::Cam::default(),
+            length_units: LengthUnits::default(),
         }
+    }
+
+    /// The units lengths are shown, typed and posted in.
+    #[must_use]
+    pub const fn length_units(&self) -> LengthUnits {
+        self.length_units
+    }
+
+    /// Changes the units, returning the ones before. No length changes.
+    pub const fn set_length_units(&mut self, units: LengthUnits) -> LengthUnits {
+        std::mem::replace(&mut self.length_units, units)
     }
 
     /// The document's name.

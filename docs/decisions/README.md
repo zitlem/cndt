@@ -71,6 +71,7 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0052](0052-3d-surfacing.md) | 3D milling, first slice: parallel surfacing | Accepted |
 | [0053](0053-3d-roughing.md) | 3D roughing in parallel passes | Accepted |
 | [0054](0054-waterline-and-pencil.md) | Waterline and pencil passes | Accepted |
+| [0055](0055-inch-units.md) | Inches for display, entry and posting | Accepted |
 | [0051](0051-direct-edit.md) | Direct edit: press/pull and delete faces | Accepted |
 | [0050](0050-adaptive-clearing.md) | Adaptive clearing | Accepted |
 | [0049](0049-trochoidal-slotting.md) | Trochoidal slotting | Accepted |

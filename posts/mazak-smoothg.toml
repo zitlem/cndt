@@ -36,12 +36,17 @@ comment = { open = "(", close = ")", uppercase = true }
 percent_wrapped = true
 program_number_digits = 4
 
+# The words that select the units (decision 0055).
+[units]
+metric = "G21"
+inch = "G20"
+
 [program]
 first_line = "O{program_number} ({program_name})"
 start = [
     "{header}",
     # As in the owner's MACH1 programs, metric.
-    "G21 G17 G40 G49 G80 G90 G94",
+    "{units} G17 G40 G49 G80 G90 G94",
     "{work_offset}",
 ]
 end = [

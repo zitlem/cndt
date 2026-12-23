@@ -1276,13 +1276,19 @@ impl Api {
                 ));
             }
         }
-        let gcode = post
-            .run_noted(
-                lifted.as_ref().unwrap_or(&planned.program),
-                env!("CARGO_PKG_VERSION"),
-                header,
-            )
-            .map_err(|e| ApiError::new("post", e.to_string()))?;
+        let program = lifted.as_ref().unwrap_or(&planned.program);
+        let inch = self.session.document().length_units() == cndt_model::LengthUnits::Inch;
+        let gcode = if inch {
+            // The control's own offsets are read in its units.
+            let mut header = header.to_vec();
+            header.push(String::from(
+                "INCH PROGRAM: CHECK THAT THE CONTROL, WORK OFFSETS AND TOOL OFFSETS ARE IN INCHES.",
+            ));
+            post.run_inch(program, env!("CARGO_PKG_VERSION"), &header)
+        } else {
+            post.run_noted(program, env!("CARGO_PKG_VERSION"), header)
+        }
+        .map_err(|e| ApiError::new("post", e.to_string()))?;
         if let Some(path) = path {
             std::fs::write(path, &gcode).map_err(|e| {
                 ApiError::new("io", format!("cannot write {}: {e}", path.display()))
@@ -3206,7 +3212,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 68, "{names:?}");
+        assert_eq!(names.len(), 69, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

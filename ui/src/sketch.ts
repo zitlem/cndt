@@ -4,6 +4,7 @@
 // commands. Every change goes through the API (architecture rule 2); this
 // file only decides which command a click means.
 
+import { shown, toMm, typedExpression, typedLength } from "./units";
 import type {
   Constraint,
   DocumentState,
@@ -85,6 +86,11 @@ function svg<K extends keyof SVGElementTagNameMap>(
 
 function dist(a: XY, b: XY): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** A length from the model, as shown. */
+function formatLength(mm: number): string {
+  return format(shown(mm));
 }
 
 function format(value: number): string {
@@ -695,7 +701,14 @@ export class SketchEditor {
     const constraint = this.sketch?.constraints[String(id)];
     if (constraint?.value === undefined) return;
     const expression = this.record?.expressions?.[String(id)];
-    this.askValue(where, expression ?? format(constraint.value), async (value) => {
+    const angle = constraint.type === "angle";
+    const initial = expression
+      ? angle
+        ? expression
+        : typedExpression(expression)
+      : (angle ? format : formatLength)(constraint.value);
+    this.askValue(where, initial, async (typed) => {
+      const value = angle ? typed : typedLength(String(typed));
       await this.run("sketch.set_dimension", { constraint: id, value });
     });
   }
@@ -932,8 +945,9 @@ export class SketchEditor {
     const rect = this.element.getBoundingClientRect();
     this.askValue(
       { clientX: rect.left + at.x, clientY: rect.top + at.y },
-      format(found.value),
-      async (value) => {
+      (found.constraint.type === "angle" ? format : formatLength)(found.value),
+      async (typed) => {
+        const value = found.constraint.type === "angle" ? typed : typedLength(String(typed));
         if (typeof value === "number") {
           await this.run("sketch.constrain", { constraint: { ...found.constraint, value } });
         } else {
@@ -1004,9 +1018,10 @@ export class SketchEditor {
   private drawGrid(width: number, height: number): void {
     this.grid.replaceChildren();
     // A step that is 1, 2 or 5 times a power of ten, at least 14 px apart.
-    const raw = 14 / this.scale;
+    const per = toMm(1); // millimetres in the unit shown
+    const raw = 14 / this.scale / per;
     const power = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? power * 10;
+    const step = ([1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? power * 10) * per;
     const left = -this.origin.x / this.scale;
     const right = (width - this.origin.x) / this.scale;
     const top = this.origin.y / this.scale;
@@ -1156,7 +1171,7 @@ export class SketchEditor {
   }
 
   private label(constraint: Constraint): string {
-    const value = format(constraint.value ?? 0);
+    const value = (constraint.type === "angle" ? format : formatLength)(constraint.value ?? 0);
     switch (constraint.type) {
       case "angle":
         return text.angleLabel(value);

@@ -18,6 +18,7 @@ Each `.toml` file here turns CNDT's neutral toolpaths into G-code for one contro
 | --- | --- |
 | `[post]` | `id`, `name`, `version`, and `verified`, which may only be `true` after the post's output has cut a test part on that controller |
 | `[format]` | Decimals, trailing zeros and decimal point, block numbers, comment style, `%` wrapping, program number width |
+| `[units]` | The words for `metric` and `inch`, written by `{units}`. Without them the post writes millimetres only; so does a post with a unit word or a non-zero length typed into a line (write `{mm:0.01}` for a length of its own) |
 | `[program]` | An optional unnumbered `first_line`, the `start` lines (one must be exactly `{header}`), and the `end` lines |
 | `[codes]` | The code for each motion and event, the `tool_change` lines, and optional `tool_length_compensation` |
 
@@ -25,7 +26,7 @@ Each `.toml` file here turns CNDT's neutral toolpaths into G-code for one contro
 
 | Where | Available |
 | --- | --- |
-| `program.first_line`, `program.start` | `{program_number}`, `{program_name}`, `{work_offset}` |
+| `program.first_line`, `program.start` | `{program_number}`, `{program_name}`, `{work_offset}`; `{units}` with a `[units]` table |
 | `codes.spindle_cw`, `codes.spindle_ccw` | `{rpm}` |
 | `codes.dwell` | `{seconds}`, `{milliseconds}` |
 | `codes.tool_change`, `codes.tool_length_compensation` | `{tool}` |
