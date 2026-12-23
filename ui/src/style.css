@@ -339,7 +339,11 @@ button:disabled {
 .viewport-hint {
   position: absolute;
   top: 8px;
-  left: 8px;
+  /* Centred, clear of the browser (floating or its button) and the view cube. */
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 260px);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 999px;

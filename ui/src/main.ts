@@ -288,6 +288,7 @@ function formatNumber(value: number): string {
 }
 
 function render(next: DocumentState): void {
+  stopPicking();
   current = next;
   const { document: doc, path, dirty, undo, redo } = next;
 
@@ -2388,43 +2389,91 @@ ui.revolveDialog.addEventListener("submit", (event) => {
   })();
 });
 
+function showPlaneMenu(): void {
+  ui.planeMenu.hidden = false;
+  ui.newSketch.setAttribute("aria-expanded", "true");
+  // The ribbon scrolls and would clip the menu, so it is placed in window
+  // coordinates under the button and kept inside the window.
+  const box = ui.newSketch.getBoundingClientRect();
+  const menu = ui.planeMenu.getBoundingClientRect();
+  ui.planeMenu.style.top = `${box.bottom + 2}px`;
+  ui.planeMenu.style.left = `${Math.max(4, Math.min(box.left, window.innerWidth - menu.width - 4))}px`;
+}
+
+function hidePlaneMenu(): void {
+  ui.planeMenu.hidden = true;
+  ui.newSketch.setAttribute("aria-expanded", "false");
+}
+
+/** Picking where a new sketch goes: a face of the part, or of the plane
+ * picker's cube when there is no part. */
+let picking: "face" | "plane" | null = null;
+const emptyHint = ui.viewportHint.textContent;
+
+function stopPicking(): void {
+  if (picking === null) return;
+  picking = null;
+  viewer.highlightFace(null);
+  viewer.showPlanePicker(false);
+  viewer.canvas.style.cursor = "";
+  hidePlaneMenu();
+  ui.viewportHint.textContent = emptyHint;
+  ui.viewportHint.hidden = editor.editing !== null || ui.modelEmpty.hidden;
+}
+
+/** Creates a sketch on an origin plane and opens it. */
+async function sketchOnPlane(plane: string): Promise<void> {
+  const next = await execute("sketch.create", { plane });
+  render(next);
+  const ids = Object.keys(next.document.sketches ?? {}).map(Number);
+  const created = Math.max(...ids);
+  editor.open(created, next);
+  editor.setTool("line");
+}
+
 ui.newSketch.addEventListener("click", () => {
-  const open = ui.planeMenu.hidden;
-  ui.planeMenu.hidden = !open;
-  ui.newSketch.setAttribute("aria-expanded", String(open));
-  if (open) {
-    // The ribbon scrolls and would clip the menu, so it is placed in window
-    // coordinates under the button and kept inside the window.
-    const box = ui.newSketch.getBoundingClientRect();
-    const menu = ui.planeMenu.getBoundingClientRect();
-    ui.planeMenu.style.top = `${box.bottom + 2}px`;
-    ui.planeMenu.style.left = `${Math.max(4, Math.min(box.left, window.innerWidth - menu.width - 4))}px`;
+  if (picking !== null || !ui.planeMenu.hidden) {
+    stopPicking();
+    hidePlaneMenu();
+    return;
   }
+  // Over an open sketch there is nothing to click on: offer the planes alone.
+  if (editor.editing !== null) {
+    showPlaneMenu();
+    return;
+  }
+  picking = current?.body ? "face" : "plane";
+  viewer.canvas.style.cursor = "pointer";
+  ui.viewportHint.textContent = picking === "face" ? text.clickFlatFace : text.clickPlane;
+  ui.viewportHint.hidden = false;
+  if (picking === "face") showPlaneMenu();
+  else viewer.showPlanePicker(true);
 });
 for (const button of ui.planeMenu.querySelectorAll<HTMLButtonElement>("[data-plane]")) {
   button.addEventListener(
     "click",
     guarded(async () => {
-      ui.planeMenu.hidden = true;
-      ui.newSketch.setAttribute("aria-expanded", "false");
-      const next = await execute("sketch.create", { plane: button.dataset["plane"] });
-      render(next);
-      const ids = Object.keys(next.document.sketches ?? {}).map(Number);
-      const created = Math.max(...ids);
-      editor.open(created, next);
-      editor.setTool("line");
+      stopPicking();
+      hidePlaneMenu();
+      await sketchOnPlane(button.dataset["plane"] ?? "xy");
     }),
   );
 }
-/** Face picking for "New sketch → On a face". */
-let pickingFace = false;
 
-function stopPicking(): void {
-  pickingFace = false;
-  viewer.highlightFace(null);
-  viewer.canvas.style.cursor = "";
-  ui.viewportHint.hidden = true;
-}
+// A drag turns the view; only a press that stays put picks.
+let pressedAt = { x: 0, y: 0 };
+viewer.canvas.addEventListener("pointerdown", (event) => {
+  pressedAt = { x: event.clientX, y: event.clientY };
+});
+const dragged = (event: MouseEvent): boolean => Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) > 4;
+
+viewer.canvas.addEventListener("click", (event) => {
+  if (picking !== "plane" || dragged(event)) return;
+  const plane = viewer.planeAt(event.clientX, event.clientY);
+  if (plane === null) return;
+  stopPicking();
+  guarded(() => sketchOnPlane(plane))();
+});
 
 /** A name that belongs to this face alone, so the sketch finds exactly it. */
 function uniqueFaceName(face: number): string | null {
@@ -2433,20 +2482,9 @@ function uniqueFaceName(face: number): string | null {
   return names.find((name) => faces.filter((other) => other.includes(name)).length === 1) ?? null;
 }
 
-element("sketch-on-face").addEventListener("click", () => {
-  ui.planeMenu.hidden = true;
-  if (!current?.body) {
-    showError(new Error(text.noPartYet));
-    return;
-  }
-  pickingFace = true;
-  viewer.canvas.style.cursor = "pointer";
-  ui.viewportHint.textContent = text.clickFlatFace;
-  ui.viewportHint.hidden = false;
-});
-
 viewer.canvas.addEventListener("pointermove", (event) => {
-  if (pickingFace) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+  if (picking === "face") viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+  else if (picking === "plane") viewer.planeAt(event.clientX, event.clientY);
   else if (blending && blending.editing === null) {
     // Only chamfers and fillets pick edges.
     const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
@@ -2935,7 +2973,7 @@ ui.blendDialog.addEventListener("submit", (event) => {
 });
 
 viewer.canvas.addEventListener("click", (event) => {
-  if (!pickingFace) return;
+  if (picking !== "face" || dragged(event)) return;
   const face = viewer.faceAt(event.clientX, event.clientY);
   if (face === null) return;
   stopPicking();
@@ -2958,15 +2996,19 @@ viewer.canvas.addEventListener("click", (event) => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if (pickingFace && event.key === "Escape") stopPicking();
+  if (event.key === "Escape") stopPicking();
 });
 
 globalThis.document.addEventListener("pointerdown", (event) => {
   const target = event.target as Node;
-  if (!ui.planeMenu.hidden && !ui.planeMenu.contains(target) && !ui.newSketch.contains(target)) {
-    ui.planeMenu.hidden = true;
-    ui.newSketch.setAttribute("aria-expanded", "false");
+  if (ui.planeMenu.contains(target) || ui.newSketch.contains(target)) return;
+  // Reaching for another command drops the pick; turning the view does not.
+  if (element("viewport").contains(target)) {
+    if (picking === null) hidePlaneMenu();
+    return;
   }
+  stopPicking();
+  hidePlaneMenu();
 });
 
 for (const button of ui.sketchTools.querySelectorAll<HTMLButtonElement>("[data-tool]")) {
