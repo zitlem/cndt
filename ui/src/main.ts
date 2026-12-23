@@ -1262,6 +1262,7 @@ function renderSetups(state: DocumentState): void {
         const type = kind.value;
         const prompt = pickPrompts[type];
         if (prompt) {
+          closePanels();
           camPick = { setup: id, type };
           viewer.canvas.style.cursor = "pointer";
           ui.viewportHint.textContent = prompt;
@@ -2561,6 +2562,7 @@ async function sketchOnPlane(plane: string): Promise<void> {
 }
 
 ui.newSketch.addEventListener("click", () => {
+  closePanels();
   if (picking !== null || !ui.planeMenu.hidden) {
     stopPicking();
     hidePlaneMenu();
@@ -3991,3 +3993,39 @@ window.addEventListener("keydown", (event) => {
     else paletteClose();
   }
 });
+
+// ------------------------------------------------------------ one at a time
+
+/** Every command panel over the view, and how to put it away. A live extrude
+ * stays on the part, as it does when another command closes its panel. */
+const PANELS: [HTMLElement, () => void][] = [
+  [ui.extrudeDialog, closeExtrude],
+  [ui.revolveDialog, closeRevolve],
+  [ui.holeDialog, closeHole],
+  [ui.blendDialog, closeBlend],
+  [ui.combineDialog, closeCombine],
+  [ui.patternDialog, () => (ui.patternDialog.hidden = true)],
+  [ui.circularDialog, () => (ui.circularDialog.hidden = true)],
+  [ui.mirrorDialog, () => (ui.mirrorDialog.hidden = true)],
+  [toolDialog, closeTool],
+  [editorPanel, () => (editorPanel.hidden = true)],
+  [element("report-dialog"), () => (element("report-dialog").hidden = true)],
+  [element("backplot-panel"), closeBackplot],
+];
+
+/** Closes every open panel but `keep`, and any face a CAM command waits for. */
+function closePanels(keep: HTMLElement | null = null): void {
+  for (const [panel, close] of PANELS) if (panel !== keep && !panel.hidden) close();
+  if (camPick) {
+    camPick = null;
+    viewer.canvas.style.cursor = keep === ui.blendDialog ? "pointer" : "";
+    ui.viewportHint.hidden = true;
+  }
+}
+
+// Whatever opens a panel, the others close: a new command needs no list.
+for (const [panel] of PANELS) {
+  new MutationObserver(() => {
+    if (!panel.hidden) closePanels(panel);
+  }).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+}
