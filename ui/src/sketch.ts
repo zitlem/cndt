@@ -4,7 +4,7 @@
 // commands. Every change goes through the API (architecture rule 2); this
 // file only decides which command a click means.
 
-import { shown, toMm, typedExpression, typedLength } from "./units";
+import { parseLength, shown, toMm, typedExpression, typedLength } from "./units";
 import type {
   Constraint,
   DocumentState,
@@ -174,6 +174,10 @@ export class SketchEditor {
   private drag: { point: number; from: XY; moved: boolean } | null = null;
   private pan: { x: number; y: number } | null = null;
   private busy = false;
+  /** Option is held: place without snapping to the grid. */
+  private free = false;
+  /** Sizes typed for the shape being drawn, in millimetres. */
+  private typed: number[] = [];
   /** The last dimension label pressed, to spot a double click by hand: the
    * labels are redrawn on every press, so the browser's own dblclick never
    * sees the same element twice. */
@@ -579,7 +583,7 @@ export class SketchEditor {
     }
     // Snap to the sketch origin, so outlines can start exactly there.
     if (dist(at, { x: 0, y: 0 }) < SNAP_PX / this.scale) return { point: null, at: { x: 0, y: 0 } };
-    return { point: null, at };
+    return { point: null, at: this.onGrid(at) };
   }
 
   private static arg(ref: Ref): number | XY {
@@ -598,6 +602,10 @@ export class SketchEditor {
     if (event.button !== 0 || this.busy || this.id === null) return;
     const at = this.toSketch(event);
     this.cursor = at;
+    this.free = event.altKey;
+    // A click drops a size half typed.
+    this.hideInput();
+    this.typed = [];
     const mark = this.pickMark(event);
     if (mark && this.lastMark?.key === mark && event.timeStamp - this.lastMark.time < 450) {
       this.lastMark = null;
@@ -678,6 +686,7 @@ export class SketchEditor {
       return;
     }
     this.cursor = this.toSketch(event);
+    this.free = event.altKey;
     if (this.drag && dist(this.cursor, this.drag.from) * this.scale > 3) this.drag.moved = true;
     this.draw();
   }
@@ -690,7 +699,8 @@ export class SketchEditor {
     const drag = this.drag;
     this.drag = null;
     if (drag?.moved) {
-      const to = this.toSketch(event);
+      this.free = event.altKey;
+      const to = this.onGrid(this.toSketch(event));
       void this.run("sketch.move_point", { point: drag.point, to });
     }
   }
@@ -981,7 +991,8 @@ export class SketchEditor {
         this.selection = [];
         this.draw();
         this.element.focus();
-      } else if (event.key === "Enter") {
+      } else if (event.key === "Enter" || (event.key === "Tab" && this.input.placeholder !== "")) {
+        event.preventDefault();
         // A number, or an expression of the parameters such as "width / 2".
         const text = this.input.value.trim();
         const number = Number(text);
@@ -995,6 +1006,97 @@ export class SketchEditor {
   private hideInput(): void {
     this.input.hidden = true;
     this.input.onkeydown = null;
+    this.input.placeholder = "";
+  }
+
+  // ---- typed sizes ----
+
+  /**
+   * A digit typed after the first click of a line, rectangle or circle starts
+   * a size box: length; width then height; or diameter. The shape is drawn
+   * that size towards the pointer and dimensioned. False when there is
+   * nothing to size.
+   */
+  typeSize(key: string): boolean {
+    if (!/^[0-9.]$/.test(key) || this.id === null || this.busy || this.clicks.length !== 1) return false;
+    if (this.tool !== "line" && this.tool !== "rectangle" && this.tool !== "circle") return false;
+    this.typed = [];
+    this.askSize(key);
+    return true;
+  }
+
+  private askSize(initial: string): void {
+    const names: Partial<Record<Tool, string[]>> = {
+      line: [text.sizeLength],
+      rectangle: [text.sizeWidth, text.sizeHeight],
+      circle: [text.sizeDiameter],
+    };
+    const wanted = names[this.tool] ?? [];
+    const at = this.toScreen(this.cursor);
+    const rect = this.element.getBoundingClientRect();
+    this.input.placeholder = wanted[this.typed.length] ?? "";
+    this.askValue({ clientX: rect.left + at.x, clientY: rect.top + at.y }, initial, async (value) => {
+      const mm = typeof value === "number" ? toMm(value) : parseLength(value);
+      if (mm === null || mm <= 0) {
+        this.app.fail(new Error(text.sizeRefused));
+        return;
+      }
+      this.typed.push(mm);
+      if (this.typed.length < wanted.length) this.askSize("");
+      else await this.drawTyped();
+    });
+    // Typed over, not selected: the first key is already in the box.
+    this.input.setSelectionRange(initial.length, initial.length);
+  }
+
+  /** Draws the shape at the typed size, towards where the pointer is. */
+  private async drawTyped(): Promise<void> {
+    const [a] = this.clicks;
+    const [first = 0, second = 0] = this.typed;
+    const tool = this.tool;
+    this.typed = [];
+    this.clicks = [];
+    if (!a) return;
+    const dx = this.cursor.x - a.at.x;
+    const dy = this.cursor.y - a.at.y;
+    const before = this.nextEntity();
+    const made = (type: Geometry["type"]) =>
+      Object.entries(this.sketch?.entities ?? {})
+        .map(([id, e]) => ({ id: Number(id), geometry: e.geometry }))
+        .filter((e) => e.id >= before && e.geometry.type === type);
+    const dimension = (constraint: Record<string, unknown>) => this.run("sketch.constrain", { constraint });
+    if (tool === "circle") {
+      if (!(await this.run("sketch.add_circle", { center: SketchEditor.arg(a), radius: first / 2 }))) return;
+      const [circle] = made("circle");
+      if (circle) await dimension({ type: "diameter", curve: circle.id, value: first });
+    } else if (tool === "rectangle") {
+      const to = { x: a.at.x + (dx < 0 ? -first : first), y: a.at.y + (dy < 0 ? -second : second) };
+      if (!(await this.run("sketch.add_rectangle", { from: a.at, to }))) return;
+      const sides = made("line").map((e) => ({ id: e.id, ends: this.line(e.id) }));
+      const level = sides.find((s) => s.ends && Math.abs(s.ends[0].y - s.ends[1].y) < 1e-9);
+      const upright = sides.find((s) => s.ends && Math.abs(s.ends[0].x - s.ends[1].x) < 1e-9);
+      if (level) await dimension({ type: "length", line: level.id, value: first });
+      if (upright) await dimension({ type: "length", line: upright.id, value: second });
+    } else {
+      // Within 5 degrees of an axis means along it.
+      let angle = Math.atan2(dy, dx);
+      const quarter = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(angle - quarter) < Math.PI / 36) angle = quarter;
+      const end = {
+        x: Number((a.at.x + first * Math.cos(angle)).toFixed(9)),
+        y: Number((a.at.y + first * Math.sin(angle)).toFixed(9)),
+      };
+      if (!(await this.run("sketch.add_line", { start: SketchEditor.arg(a), end }))) return;
+      const [line] = made("line");
+      if (!line) return;
+      await dimension({ type: "length", line: line.id, value: first });
+      // Carry on from the end, like a line drawn by clicking.
+      const g = line.geometry;
+      const point = g.type === "line" ? g.end : null;
+      const at = point === null ? null : this.at(point);
+      if (point !== null && at) this.clicks = [{ point, at }];
+    }
+    this.draw();
   }
 
   // ---- rendering ----
@@ -1015,13 +1117,27 @@ export class SketchEditor {
     this.drawPreview();
   }
 
-  private drawGrid(width: number, height: number): void {
-    this.grid.replaceChildren();
-    // A step that is 1, 2 or 5 times a power of ten, at least 14 px apart.
+  /** The grid's spacing in millimetres: 1, 2 or 5 times a power of ten in the
+   * unit shown, at least 14 px apart. */
+  private gridStep(): number {
     const per = toMm(1); // millimetres in the unit shown
     const raw = 14 / this.scale / per;
     const power = 10 ** Math.floor(Math.log10(raw));
-    const step = ([1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? power * 10) * per;
+    return ([1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? power * 10) * per;
+  }
+
+  /** The grid crossing nearest `at`, or `at` itself while Option is held. */
+  private onGrid(at: XY): XY {
+    if (this.free) return at;
+    const step = this.gridStep();
+    const near = (v: number) => Number((Math.round(v / step) * step).toFixed(9));
+    return { x: near(at.x), y: near(at.y) };
+  }
+
+  private drawGrid(width: number, height: number): void {
+    this.grid.replaceChildren();
+    // A step that is 1, 2 or 5 times a power of ten, at least 14 px apart.
+    const step = this.gridStep();
     const left = -this.origin.x / this.scale;
     const right = (width - this.origin.x) / this.scale;
     const top = this.origin.y / this.scale;
