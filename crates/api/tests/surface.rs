@@ -54,14 +54,19 @@ fn check_golden(name: &str, output: &str) {
 
 /// A 40 × 30 × 10 block with its top edges filleted 4 mm; one top setup.
 fn rounded() -> Session {
+    block(40, 30, 10, 4)
+}
+
+/// A block with its top edges filleted; one top setup.
+fn block(x: u32, y: u32, z: u32, radius: u32) -> Session {
     let mut s = Session { api: Api::new() };
     s.exec("document.rename", json!({"name": "Rounded block"}));
     s.exec("sketch.create", json!({"plane": "xy"}));
     s.exec(
         "sketch.add_rectangle",
-        json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 40, "y": 30}}),
+        json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": x, "y": y}}),
     );
-    let state = s.exec("feature.extrude", json!({"sketch": 0, "distance": 10}));
+    let state = s.exec("feature.extrude", json!({"sketch": 0, "distance": z}));
     let top = state["body"]["faces"]
         .as_array()
         .unwrap()
@@ -71,7 +76,7 @@ fn rounded() -> Session {
         .find(|name| name.starts_with("f0/end/"))
         .unwrap()
         .to_owned();
-    s.exec("feature.fillet", json!({"faces": [top], "radius": 4}));
+    s.exec("feature.fillet", json!({"faces": [top], "radius": radius}));
     s.exec("cam.set_stock", json!({"side": 1, "top": 2, "bottom": 2}));
     s.exec("cam.add_setup", json!({"side": "top"}));
     s
@@ -106,4 +111,32 @@ fn a_rounded_block_is_surfaced_without_cutting_into_it() {
     let verify = s.call(json!({"method": "verify", "post": "mazak-smoothg", "setups": [0]}));
     let review = verify["result"]["review"].to_string();
     assert!(!review.contains("below the model"), "{review}");
+}
+
+/// The app draws a part before it plans anything; `cndt post` does not.
+/// Both must give the same program.
+#[test]
+fn drawing_the_part_first_does_not_change_the_program() {
+    let program = |draw: bool| {
+        let mut s = block(80, 60, 25, 10);
+        s.exec(
+            "cam.set_tool",
+            json!({"number": 20, "kind": "ball_mill", "diameter": 6, "rpm": 10000, "feed": 1500, "description": "6 mm ball end mill"}),
+        );
+        s.exec("cam.add_operation", json!({"setup": 0, "type": "surface"}));
+        if draw {
+            s.api.body_mesh().unwrap();
+        }
+        let reply = s.post();
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"]["gcode"].as_str().unwrap().to_owned()
+    };
+    let (plain, drawn) = (program(false), program(true));
+    // Not assert_eq: the programs are too long to print.
+    assert!(
+        plain == drawn,
+        "{} bytes undrawn, {} drawn",
+        plain.len(),
+        drawn.len()
+    );
 }
