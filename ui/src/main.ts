@@ -593,6 +593,8 @@ function faceReference(id: number, state: DocumentState): import("./api").XY[] {
 function editSketch(id: number, state: DocumentState): void {
   editor.open(id, state);
   editor.setReference(faceReference(id, state));
+  // The sketch ribbon is taller: fit what is left once it shows.
+  updateSketchUi();
   editor.fit();
 }
 
@@ -2630,6 +2632,7 @@ async function sketchOnPlane(plane: string): Promise<void> {
   const created = Math.max(...ids);
   editor.open(created, next);
   editor.setTool("line");
+  editor.fit();
 }
 
 ui.newSketch.addEventListener("click", () => {
@@ -3311,6 +3314,7 @@ window.addEventListener("keydown", (event) => {
     const key = event.key.toLowerCase();
     const tool = toolKeys[key];
     if (event.key === "Escape") editor.escape();
+    else if (editor.typeSize(event.key)) event.preventDefault();
     else if (event.key === "Enter" && editor.finishSpline()) event.preventDefault();
     else if (event.key === "Delete" || event.key === "Backspace") guarded(() => editor.deleteSelection())();
     else if (tool) editor.setTool(tool);
