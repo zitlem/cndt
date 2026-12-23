@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.zitlem.cndt.thumbnail</string>
+  <key>CFBundleName</key><string>CNDTThumbnail</string>
+  <key>CFBundleExecutable</key><string>CNDTThumbnail</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.thumbnail</string>
+    <key>NSExtensionPrincipalClass</key><string>ThumbnailProvider</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>QLSupportedContentTypes</key><array><string>io.github.zitlem.cndt.project</string></array>
+      <key>QLThumbnailMinimumDimension</key><integer>0</integer>
+    </dict>
+  </dict>
+</dict>
+</plist>

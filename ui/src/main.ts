@@ -9,6 +9,8 @@ import { iconButton } from "./widgets/iconButton";
 import { timelineOrder } from "./timelineorder";
 import { combineArgs, extrudeBodyChoices } from "./bodies";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import {
   ApiFailure,
@@ -3352,7 +3354,21 @@ appWindow
   })
   .catch(showError);
 
-state().then(render).catch(showError);
+/** Opens the project the system handed the app, if there is one. */
+async function openRequested(): Promise<void> {
+  const path = await invoke<string | null>("take_opened_file");
+  if (!path || !(await confirmDiscard(text.openAnotherProject))) return;
+  render(await request<DocumentState>({ method: "open", path, discard_changes: true }));
+  rememberProject(path);
+  await offerRecovery(path);
+}
+
+// The first state first, so it cannot draw over the opened project.
+state()
+  .then(render)
+  .then(() => listen("open-file", guarded(openRequested)))
+  .then(openRequested)
+  .catch(showError);
 
 // ---------------------------------------------------------------- window layout
 
