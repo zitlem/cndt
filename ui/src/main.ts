@@ -1664,7 +1664,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   else if (existing?.type === "shell") ui.blendSize.value = String(shown(existing.thickness));
   else if (existing?.type === "press_pull") ui.blendSize.value = String(shown(existing.distance));
   else {
-    const usual = kind === "chamfer" ? "0.5" : "2";
+    const usual = kind === "chamfer" ? "0.5" : kind === "press" ? "5" : "2";
     ui.blendSize.value = inInches() ? convertField(usual, true) : usual;
   }
   viewer.canvas.style.cursor = feature === null ? "pointer" : "";
@@ -1672,7 +1672,76 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   syncBlend();
 }
 
+/** The face being pulled, shown on the part as it changes. */
+let press: {
+  face: string;
+  centre: [number, number, number];
+  normal: [number, number, number];
+  feature: number | null;
+  /** Changes to undo on Cancel. */
+  steps: number;
+  busy: boolean;
+  again: boolean;
+} | null = null;
+
+/** Starts pulling a picked face: the arrow appears and the part follows. */
+function startPress(picked: number): void {
+  const name = uniqueFaceName(picked);
+  if (!name) throw new Error(text.pickedFaceNoName);
+  const found = viewer.faceCentre(picked);
+  if (!found) return;
+  press = { face: name, ...found, feature: null, steps: 0, busy: false, again: false };
+  viewer.canvas.style.cursor = "";
+  viewer.highlightFaces([]);
+  ui.blendPicked.textContent = text.dragArrow;
+  viewer.setHandle(press.centre, press.normal, fieldMm(ui.blendSize.value) || 0);
+  guarded(pushPress)();
+}
+
+/** Sends the distance to the model; changes that arrive meanwhile are merged. */
+async function pushPress(): Promise<void> {
+  const live = press;
+  if (!live) return;
+  if (live.busy) {
+    live.again = true;
+    return;
+  }
+  live.busy = true;
+  try {
+    do {
+      live.again = false;
+      const distance = fieldMm(ui.blendSize.value);
+      // No move at all is not a feature.
+      if (!Number.isFinite(distance) || distance === 0) break;
+      const next =
+        live.feature === null
+          ? await execute("feature.press_pull", { face: live.face, distance })
+          : await execute("feature.edit_press_pull", { feature: live.feature, distance });
+      live.steps += 1;
+      live.feature ??= (next.document.features ?? []).at(-1)?.id ?? null;
+      render(next);
+      if (press === live) viewer.setHandle(live.centre, live.normal, fieldMm(ui.blendSize.value) || 0);
+    } while (live.again && press === live);
+  } finally {
+    live.busy = false;
+  }
+}
+
+/** Undoes what the panel did to the part, then closes it. */
+async function cancelBlend(): Promise<void> {
+  const live = press;
+  closeBlend();
+  if (!live) return;
+  // Let a send in flight finish, so its change is undone too.
+  while (live.busy) await new Promise((resolve) => setTimeout(resolve, 20));
+  let next: DocumentState | null = null;
+  for (let i = 0; i < live.steps; i++) next = await request<DocumentState>({ method: "undo" });
+  if (next) render(next);
+}
+
 function closeBlend(): void {
+  if (press) viewer.setHandle(null);
+  press = null;
   blending = null;
   ui.blendDialog.hidden = true;
   viewer.canvas.style.cursor = "";
@@ -2458,7 +2527,7 @@ let draggingExtrude = false;
 viewer.canvas.parentElement?.addEventListener(
   "pointerdown",
   (event) => {
-    if (ui.extrudeDialog.hidden || event.target !== viewer.canvas || !viewer.handleAt(event.clientX, event.clientY)) return;
+    if ((ui.extrudeDialog.hidden && !press) || event.target !== viewer.canvas || !viewer.handleAt(event.clientX, event.clientY)) return;
     draggingExtrude = true;
     viewer.canvas.setPointerCapture(event.pointerId);
     event.stopPropagation();
@@ -2472,10 +2541,10 @@ viewer.canvas.addEventListener("pointermove", (event) => {
     // Steps of 0.5 mm or 0.025 in; hold Shift for fine control.
     const per = inInches() ? (event.shiftKey ? 1000 : 40) : event.shiftKey ? 100 : 2;
     const distance = Math.round(shown(t) * per) / per;
-    ui.extrudeDistance.value = String(distance);
+    (press ? ui.blendSize : ui.extrudeDistance).value = String(distance);
     viewer.moveHandle(toMm(distance));
-    guarded(pushLiveExtrude)();
-  } else if (!ui.extrudeDialog.hidden) {
+    guarded(press ? pushPress : pushLiveExtrude)();
+  } else if (!ui.extrudeDialog.hidden || press) {
     viewer.canvas.style.cursor = viewer.handleAt(event.clientX, event.clientY) ? "grab" : "";
   }
 });
@@ -2616,7 +2685,7 @@ function uniqueFaceName(face: number): string | null {
 viewer.canvas.addEventListener("pointermove", (event) => {
   if (picking === "face") viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
   else if (picking === "plane") viewer.planeAt(event.clientX, event.clientY);
-  else if (blending && blending.editing === null) {
+  else if (blending && blending.editing === null && !press) {
     // Only chamfers and fillets pick edges.
     const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
     viewer.highlightEdges(blending.edges, edge);
@@ -2625,7 +2694,7 @@ viewer.canvas.addEventListener("pointermove", (event) => {
 });
 
 viewer.canvas.addEventListener("click", (event) => {
-  if (!blending || blending.editing !== null) return;
+  if (!blending || blending.editing !== null || press) return;
   // An edge near the pointer wins over the face under it.
   const edge = blending.kind !== "chamfer" && blending.kind !== "fillet" ? null : viewer.edgeAt(event.clientX, event.clientY);
   if (edge !== null) {
@@ -2635,12 +2704,13 @@ viewer.canvas.addEventListener("click", (event) => {
   } else {
     const face = viewer.faceAt(event.clientX, event.clientY);
     if (face === null) return;
-    // Press/Pull moves one face: another click moves the pick.
+    if (blending.kind === "press") {
+      if (!press) guarded(async () => startPress(face))();
+      return;
+    }
     blending.faces = blending.faces.includes(face)
       ? blending.faces.filter((f) => f !== face)
-      : blending.kind === "press"
-        ? [face]
-        : [...blending.faces, face];
+      : [...blending.faces, face];
   }
   syncBlend();
 });
@@ -3032,14 +3102,28 @@ ui.circularDialog.addEventListener("submit", (event) => {
   })();
 });
 ui.filletButton.addEventListener("click", () => openBlend("fillet", null));
-element("blend-cancel").addEventListener("click", closeBlend);
+element("blend-cancel").addEventListener("click", guarded(cancelBlend));
+ui.blendSize.addEventListener("input", () => {
+  const distance = parseLength(ui.blendSize.value);
+  if (!press || distance === null) return;
+  viewer.moveHandle(distance);
+  guarded(pushPress)();
+});
 ui.blendDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeBlend();
+  if (event.key === "Escape") guarded(cancelBlend)();
 });
 ui.blendDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   guarded(async () => {
     if (!blending) return;
+    if (press) {
+      // Make sure the last typed value is in the part, then keep it.
+      const live = press;
+      await pushPress();
+      while (live.busy) await new Promise((resolve) => setTimeout(resolve, 20));
+      closeBlend();
+      return;
+    }
     const size = fieldMm(ui.blendSize.value);
     let next: DocumentState;
     if (blending.kind === "press" || blending.kind === "delete") {
