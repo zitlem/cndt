@@ -34,9 +34,42 @@ export function toMm(value: number): number {
   return inches ? tidy(value * INCH, 9) : value;
 }
 
-/** A field's text in millimetres; an empty field stays empty. */
+/** A number, fraction or whole-and-fraction, with an optional unit. */
+const QUANTITY =
+  /^\s*([+-])?\s*(?:(\d+)\s+(\d+)\/(\d+)|(\d+)\/(\d+)|((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?))\s*(mm|in|")?\s*$/i;
+
+/**
+ * A typed length in millimetres: `10`, `10mm`, `1in`, `1/4"` or `1 1/4in`.
+ * Without a unit it is in the units shown. Null if it is not one of these.
+ */
+export function parseLength(text: string): number | null {
+  const match = QUANTITY.exec(text);
+  if (!match) return null;
+  const [, sign, ones, top, bottom, top2, bottom2, plain, suffix] = match;
+  // A fraction needs its unit: on its own it is a formula.
+  if (plain === undefined && suffix === undefined) return null;
+  const value =
+    plain !== undefined ? Number(plain) : Number(ones ?? 0) + Number(top ?? top2) / Number(bottom ?? bottom2);
+  if (!Number.isFinite(value)) return null;
+  const signed = sign === "-" ? -value : value;
+  if (suffix === undefined) return toMm(signed);
+  return suffix.toLowerCase() === "mm" ? signed : tidy(signed * INCH, 9);
+}
+
+/** A number field's value in millimetres: 0 when empty, NaN when unreadable. */
+export function fieldMm(text: string): number {
+  return text.trim() === "" ? 0 : (parseLength(text) ?? NaN);
+}
+
+/** A field's text as millimetres; an empty field stays empty. */
 export function textToMm(text: string): string {
-  return text.trim() === "" ? text : String(toMm(Number(text)));
+  return text.trim() === "" ? text : String(fieldMm(text));
+}
+
+/** A field with a unit written in it, shown in the current units instead. */
+export function inShownUnits(text: string): string {
+  const mm = /[a-z"]\s*$/i.test(text) ? parseLength(text) : null;
+  return mm === null ? text : String(tidy(shown(mm), 5));
 }
 
 /**
@@ -46,8 +79,8 @@ export function textToMm(text: string): string {
  */
 export function typedLength(text: string): number | string {
   const typed = text.trim();
-  const value = Number(typed);
-  if (Number.isFinite(value)) return toMm(value);
+  const value = parseLength(typed);
+  if (value !== null) return value;
   return inches && !/\bin\s*\(/.test(typed) ? `in(${typed})` : typed;
 }
 

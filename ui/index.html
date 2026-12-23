@@ -379,7 +379,7 @@
           <form id="parameter-form" class="parameter-form">
             <label>[[parameter-form.name]]<input id="param-name" type="text" required spellcheck="false" autocomplete="off" placeholder="[[param-name.placeholder]]" /></label>
             <div class="form-row">
-              <label>[[parameter-form.value]]<input id="param-value" type="number" required step="any" placeholder="12" /></label>
+              <label>[[parameter-form.value]]<input id="param-value" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required placeholder="12" /></label>
               <label>[[parameter-form.unit]]
                 <select id="param-unit">
                   <option value="mm">[[param-unit.mm]]</option>
@@ -511,7 +511,7 @@
           </form>
           <form id="blend-dialog" class="dialog" hidden>
             <h3 id="blend-title">[[blend-title]]</h3>
-            <label><span id="blend-size-label">[[blend-size-label]]</span><input id="blend-size" type="number" step="any" min="0" value="0.5" /></label>
+            <label><span id="blend-size-label">[[blend-size-label]]</span><input id="blend-size" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="0.5" /></label>
             <p id="blend-picked" class="muted small"></p>
             <div class="dialog-buttons">
               <button id="blend-cancel" type="button" class="secondary">[[blend-cancel]]</button>
@@ -523,11 +523,11 @@
             <label>[[pattern-dialog.repeat]]<select id="pattern-source"></select></label>
             <div class="form-row">
               <label>[[pattern-dialog.copies-along-x]]<input id="pattern-count-x" type="number" min="1" step="1" value="2" /></label>
-              <label>[[pattern-dialog.spacing-x]]<input id="pattern-spacing-x" type="number" step="any" value="20" /></label>
+              <label>[[pattern-dialog.spacing-x]]<input id="pattern-spacing-x" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="20" /></label>
             </div>
             <div class="form-row">
               <label>[[pattern-dialog.copies-along-y]]<input id="pattern-count-y" type="number" min="1" step="1" value="1" /></label>
-              <label>[[pattern-dialog.spacing-y]]<input id="pattern-spacing-y" type="number" step="any" value="20" /></label>
+              <label>[[pattern-dialog.spacing-y]]<input id="pattern-spacing-y" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="20" /></label>
             </div>
             <p class="muted small">[[pattern-dialog.axes-note]]</p>
             <div class="dialog-buttons">
@@ -569,7 +569,7 @@
                 <option value="tapped">[[hole-type.tapped]]</option>
               </select>
             </label>
-            <label data-for="simple counterbore">[[hole-dialog.diameter]]<input id="hole-diameter" type="number" step="any" min="0" value="6.6" /></label>
+            <label data-for="simple counterbore">[[hole-dialog.diameter]]<input id="hole-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="6.6" /></label>
             <label data-for="tapped">[[hole-dialog.thread]]
               <select id="hole-thread">
                 <option>M3x0.5</option><option>M4x0.7</option><option>M5x0.8</option>
@@ -577,14 +577,14 @@
               </select>
             </label>
             <div class="form-row" data-for="counterbore">
-              <label>[[hole-dialog.counterbore]]<input id="hole-cb-diameter" type="number" step="any" min="0" value="9.5" /></label>
-              <label>[[hole-dialog.counterbore-depth]]<input id="hole-cb-depth" type="number" step="any" min="0" value="5.4" /></label>
+              <label>[[hole-dialog.counterbore]]<input id="hole-cb-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="9.5" /></label>
+              <label>[[hole-dialog.counterbore-depth]]<input id="hole-cb-depth" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="5.4" /></label>
             </div>
             <div class="form-row">
-              <label>[[hole-dialog.depth]]<input id="hole-depth" type="number" step="any" min="0" value="15" /></label>
+              <label>[[hole-dialog.depth]]<input id="hole-depth" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="15" /></label>
               <label class="check"><input id="hole-through" type="checkbox" /> [[hole-dialog.through]]</label>
             </div>
-            <label data-for="tapped">[[hole-dialog.thread-depth]]<input id="hole-thread-depth" type="number" step="any" min="0" value="12" /></label>
+            <label data-for="tapped">[[hole-dialog.thread-depth]]<input id="hole-thread-depth" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" value="12" /></label>
             <div class="form-row">
               <label>[[hole-dialog.point-angle]]<input id="hole-tip" type="number" step="any" value="118" /></label>
               <label>[[hole-dialog.fit]]<input id="hole-fit" type="text" placeholder="[[hole-fit.placeholder]]" spellcheck="false" /></label>
@@ -620,20 +620,20 @@
               </select>
             </label>
             <div class="form-row">
-              <label>[[tool-dialog.diameter]]<input id="tool-diameter" type="number" step="any" min="0" required /></label>
+              <label>[[tool-dialog.diameter]]<input id="tool-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
               <label>[[tool-dialog.rpm]]<input id="tool-rpm" type="number" step="any" min="0" required /></label>
-              <label>[[tool-dialog.feed]]<input id="tool-feed" type="number" step="any" min="0" required /></label>
+              <label>[[tool-dialog.feed]]<input id="tool-feed" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
             </div>
             <label>[[tool-dialog.description]]<input id="tool-description" type="text" spellcheck="false" /></label>
             <label class="check"><input id="tool-measured" type="checkbox" /> [[tool-dialog.measured]]</label>
             <div class="form-row" data-tool-measured>
-              <label>[[tool-dialog.flute-length]]<input id="tool-flute" type="number" step="any" min="0" /></label>
-              <label>[[tool-dialog.stickout]]<input id="tool-stickout" type="number" step="any" min="0" /></label>
-              <label>[[tool-dialog.shank]]<input id="tool-shank" type="number" step="any" min="0" /></label>
+              <label>[[tool-dialog.flute-length]]<input id="tool-flute" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+              <label>[[tool-dialog.stickout]]<input id="tool-stickout" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+              <label>[[tool-dialog.shank]]<input id="tool-shank" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
             </div>
             <div class="form-row" data-tool-measured>
-              <label>[[tool-dialog.holder-diameter]]<input id="tool-holder-diameter" type="number" step="any" min="0" /></label>
-              <label>[[tool-dialog.holder-length]]<input id="tool-holder-length" type="number" step="any" min="0" /></label>
+              <label>[[tool-dialog.holder-diameter]]<input id="tool-holder-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+              <label>[[tool-dialog.holder-length]]<input id="tool-holder-length" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
             </div>
             <p id="tool-typical" class="muted small"></p>
             <div class="dialog-buttons">
