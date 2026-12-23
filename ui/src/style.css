@@ -1616,6 +1616,29 @@ span.ribbon-label {
   gap: 8px;
 }
 
+.assembly-dialog {
+  width: min(720px, calc(100% - 24px));
+  overflow: auto;
+}
+
+.assembly-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assembly-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 0;
+}
+
+.assembly-list input {
+  width: 58px;
+}
+
 .report-head {
   display: flex;
   align-items: center;

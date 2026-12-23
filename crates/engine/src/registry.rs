@@ -20,7 +20,7 @@ use crate::{
 };
 use crate::{AddDeleteFaces, AddDraft, AddPressPull, AddRib, EditDraft, EditPressPull, EditRib};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
-use crate::{EditAnnotation, SetDrawing};
+use crate::{AssemblyChange, EditAnnotation, EditAssembly, SetDrawing};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
 use cndt_model::{FeatureId, Operation, RevolveAxis};
@@ -1108,6 +1108,218 @@ impl Registry {
                         FeatureId(id(args, "feature")?),
                         mirror_plane(args)?,
                     )))
+                },
+            },
+            CommandSpec {
+                name: "assembly.add",
+                description: "Make a component from bodies of the design, to place and joint.",
+                args: &[
+                    ArgSpec {
+                        name: "bodies",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The features that made the bodies.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Part N.",
+                    },
+                ],
+                build: |args| {
+                    let bodies = ids(args, "bodies")?
+                        .into_iter()
+                        .map(|id| FeatureId(id.0))
+                        .collect();
+                    let name = if args.contains_key("name") {
+                        text(args, "name")?
+                    } else {
+                        String::new()
+                    };
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Add {
+                        name,
+                        bodies,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.place",
+                description: "Move a component from where it was designed: turned about X, Y and Z, then moved. What is left out is zero.",
+                args: &[
+                    ArgSpec {
+                        name: "component",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component's number.",
+                    },
+                    ArgSpec {
+                        name: "x",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "y",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "z",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "rx",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about X.",
+                    },
+                    ArgSpec {
+                        name: "ry",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about Y.",
+                    },
+                    ArgSpec {
+                        name: "rz",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about Z.",
+                    },
+                ],
+                build: |args| {
+                    let get = |key| optional_number(args, key).map(|v| v.unwrap_or(0.0));
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Place {
+                        component: id(args, "component")?,
+                        translate: [get("x")?, get("y")?, get("z")?],
+                        rotate: [get("rx")?, get("ry")?, get("rz")?],
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.remove",
+                description: "Delete a component and the joints on it.",
+                args: &[ArgSpec {
+                    name: "component",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "The component's number.",
+                }],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Remove {
+                        component: id(args, "component")?,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.joint",
+                description: "Tie a child component to a parent: rigid, revolute about a face's axis, or a slider along it.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "rigid, revolute or slider.",
+                    },
+                    ArgSpec {
+                        name: "parent",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component it hangs from.",
+                    },
+                    ArgSpec {
+                        name: "child",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component that moves.",
+                    },
+                    ArgSpec {
+                        name: "face",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "A face of the parent: a round one's axis, or a flat one's normal.",
+                    },
+                    ArgSpec {
+                        name: "value",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned or mm slid (default 0).",
+                    },
+                    ArgSpec {
+                        name: "min",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The least the value may be.",
+                    },
+                    ArgSpec {
+                        name: "max",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The most.",
+                    },
+                ],
+                build: |args| {
+                    let kind = serde_json::from_value(Value::String(text(args, "type")?))
+                        .map_err(|_| String::from("\"type\" is rigid, revolute or slider"))?;
+                    let face = if args.contains_key("face") {
+                        text(args, "face")?
+                    } else {
+                        String::new()
+                    };
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Joint(
+                        cndt_model::assembly::Joint {
+                            id: 0,
+                            kind,
+                            parent: id(args, "parent")?,
+                            child: id(args, "child")?,
+                            face,
+                            value: optional_number(args, "value")?.unwrap_or(0.0),
+                            min: optional_number(args, "min")?,
+                            max: optional_number(args, "max")?,
+                        },
+                    ))))
+                },
+            },
+            CommandSpec {
+                name: "assembly.set_joint",
+                description: "Turn or slide a joint.",
+                args: &[
+                    ArgSpec {
+                        name: "joint",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The joint's number.",
+                    },
+                    ArgSpec {
+                        name: "value",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees or mm.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::SetJoint {
+                        joint: id(args, "joint")?,
+                        value: number(args, "value")?,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.remove_joint",
+                description: "Delete a joint.",
+                args: &[ArgSpec {
+                    name: "joint",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "The joint's number.",
+                }],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::RemoveJoint {
+                        joint: id(args, "joint")?,
+                    })))
                 },
             },
             CommandSpec {
@@ -4223,6 +4435,15 @@ mod tests {
                 json!({"faces": ["f0/side/e1"], "neutral": "f0/start/1", "angle": 2}),
             ),
             ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
+            ("assembly.add", json!({"bodies": [0]})),
+            ("assembly.place", json!({"component": 0, "x": 5})),
+            ("assembly.remove", json!({"component": 0})),
+            (
+                "assembly.joint",
+                json!({"type": "rigid", "parent": 0, "child": 1}),
+            ),
+            ("assembly.set_joint", json!({"joint": 0, "value": 5})),
+            ("assembly.remove_joint", json!({"joint": 0})),
             ("drawing.set", json!({"sheet": "a3", "title": "Bracket"})),
             (
                 "drawing.annotate",

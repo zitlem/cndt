@@ -7,7 +7,9 @@
 //! through the [`Registry`], which is how the UI, the CLI and scripts reach
 //! them.
 
+mod assembly_commands;
 mod commands;
+pub use assembly_commands::{AssemblyChange, EditAssembly};
 mod drawing_commands;
 pub use drawing_commands::{EditAnnotation, SetDrawing};
 mod feature_commands;

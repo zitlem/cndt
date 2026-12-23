@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub mod assembly;
 pub mod cam;
 pub mod drawing;
 pub mod expr;
@@ -313,6 +314,9 @@ pub struct Document {
     /// The drawing sheet's settings (decision 0068).
     #[serde(default, skip_serializing_if = "drawing::Drawing::is_default")]
     drawing: drawing::Drawing,
+    /// Components and joints (decision 0072).
+    #[serde(default, skip_serializing_if = "assembly::Assembly::is_empty")]
+    assembly: assembly::Assembly,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes fields by reference
@@ -327,6 +331,25 @@ impl Default for Document {
 }
 
 impl Document {
+    /// The components and joints.
+    #[must_use]
+    pub const fn assembly(&self) -> &assembly::Assembly {
+        &self.assembly
+    }
+
+    /// Replaces the components and joints, returning what they were.
+    ///
+    /// # Errors
+    ///
+    /// The first rule the new ones break, in words.
+    pub fn set_assembly(
+        &mut self,
+        assembly: assembly::Assembly,
+    ) -> Result<assembly::Assembly, String> {
+        assembly.check()?;
+        Ok(std::mem::replace(&mut self.assembly, assembly))
+    }
+
     /// The drawing sheet's settings.
     #[must_use]
     pub const fn drawing(&self) -> &drawing::Drawing {
@@ -363,6 +386,7 @@ impl Document {
             cam: cam::Cam::default(),
             length_units: LengthUnits::default(),
             drawing: drawing::Drawing::default(),
+            assembly: assembly::Assembly::default(),
         }
     }
 

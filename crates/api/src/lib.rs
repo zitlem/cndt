@@ -260,6 +260,9 @@ pub enum Request {
         /// The file to write.
         path: PathBuf,
     },
+    /// The pairs of components that share material (decision 0072).
+    /// Replies `{clashes}`.
+    Interference,
     /// The drawing sheet's lines (decision 0068). Replies `{width, height,
     /// scale, items, notes}`.
     Drawing,
@@ -490,6 +493,9 @@ struct StateView<'a> {
     sketch_frames: &'a BTreeMap<SketchId, FrameStatus>,
     /// The rebuilt part, if any feature made one.
     body: Option<BodyView>,
+    /// The feature that made the first body, which names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_body: Option<FeatureId>,
     /// Every body, first first, when there are several (decision 0036).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyEntry>,
@@ -1701,6 +1707,39 @@ impl Api {
         encode_mesh(&mesh)
     }
 
+    /// The assembly's components where they are, as one mesh in the layout
+    /// of [`Api::body_mesh`].
+    ///
+    /// # Errors
+    ///
+    /// `assembly` when a component cannot be placed.
+    pub fn assembly_mesh(&self) -> Result<Vec<u8>, ApiError> {
+        let bodies = cndt_model::assembly::placed_bodies(
+            self.session.document().assembly(),
+            &self.rebuilt,
+            self.kernel.as_ref(),
+        )
+        .map_err(|e| ApiError::new("assembly", e))?;
+        let mut whole = TriangleMesh {
+            positions: Vec::new(),
+            indices: Vec::new(),
+            triangle_faces: Vec::new(),
+            face_count: 0,
+        };
+        for (_, body) in bodies {
+            let mesh = self.kernel.mesh(&body, self.deflection())?;
+            let base = u32::try_from(whole.positions.len() / 3)
+                .map_err(|_| ApiError::new("kernel", "the mesh is too large to send"))?;
+            whole.positions.extend_from_slice(&mesh.positions);
+            whole.indices.extend(mesh.indices.iter().map(|i| i + base));
+            whole
+                .triangle_faces
+                .extend(mesh.triangle_faces.iter().map(|f| f + whole.face_count));
+            whole.face_count += mesh.face_count;
+        }
+        encode_mesh(&whole)
+    }
+
     fn body_list(&self) -> Vec<BodyEntry> {
         let (Some(first), Some(properties)) = (self.rebuilt.first, self.rebuilt.properties) else {
             return Vec::new();
@@ -2028,6 +2067,16 @@ impl Api {
                     Err(error) => failure(error),
                 };
             }
+            Request::Interference => {
+                return match cndt_model::assembly::interference(
+                    self.session.document().assembly(),
+                    &self.rebuilt,
+                    self.kernel.as_ref(),
+                ) {
+                    Ok(clashes) => success(serde_json::json!({ "clashes": clashes })),
+                    Err(error) => failure(ApiError::new("assembly", error)),
+                };
+            }
             Request::Drawing => {
                 return match self.drawing_sheet().and_then(|sheet| {
                     serde_json::to_value(sheet)
@@ -2199,6 +2248,7 @@ impl Api {
                 .collect(),
             feature_status: &self.rebuilt.status,
             sketch_frames: &self.rebuilt.frames,
+            first_body: self.rebuilt.first,
             body: self.rebuilt.properties.map(|p| BodyView {
                 volume: p.volume,
                 bounds: p.bounds,
@@ -2418,6 +2468,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_step", &["path", "operation", "name"]),
     ("import_mesh", &["path", "name"]),
     ("drawing", &[]),
+    ("interference", &[]),
     ("export_drawing", &["path"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
@@ -3318,7 +3369,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 82, "{names:?}");
+        assert_eq!(names.len(), 88, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

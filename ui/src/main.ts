@@ -26,6 +26,7 @@ import {
   execute,
   type Parameter,
   otherBodyMesh,
+  assemblyMesh,
   request,
   state,
   type ProjectThumbnail,
@@ -40,6 +41,7 @@ import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
 import { type Sheet, sheetPaths } from "./drawing";
+import { placeArgs } from "./assembly";
 import { type OpDefinition, type OpField, opDefinition, opFields, repeatArgs, repeatFields } from "./opform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
@@ -695,12 +697,18 @@ async function showBody(state: DocumentState): Promise<void> {
     return;
   }
   try {
-    const [mesh, edges] = await Promise.all([bodyMesh(), bodyEdges()]);
+    // The assembly, where it is shown, takes the design's place.
+    const assembled = assemblyShown && (state.document.assembly?.components?.length ?? 0) > 0;
+    const [mesh, edges] = await Promise.all(
+      assembled ? [assemblyMesh(), Promise.resolve([] as Float32Array[])] : [bodyMesh(), bodyEdges()],
+    );
     bodyTriangles = { mesh };
     viewer.setEdges(edges);
     // Keep the camera where it is once a part is on screen.
     viewer.show(mesh, bodyShown);
-    viewer.setOtherBodies(await Promise.all((state.bodies ?? []).slice(1).map((b) => otherBodyMesh(b.feature))));
+    viewer.setOtherBodies(
+      assembled ? [] : await Promise.all((state.bodies ?? []).slice(1).map((b) => otherBodyMesh(b.feature))),
+    );
     simulatedSetup = null;
     bodyShown = true;
     // A drawn toolpath follows the part.
@@ -4312,6 +4320,142 @@ element("export").addEventListener(
   }),
 );
 
+// Components, joints and interference (decision 0072).
+let assemblyShown = false;
+
+function renderAssembly(): void {
+  const assembly = current?.document.assembly;
+  const components = assembly?.components ?? [];
+  const nameOf = (id: number): string => components.find((c) => c.id === id)?.name ?? String(id);
+  const button = (label: string, action: () => Promise<void>): HTMLButtonElement => {
+    const made = globalThis.document.createElement("button");
+    made.type = "button";
+    made.className = "secondary";
+    made.textContent = label;
+    made.addEventListener("click", guarded(action));
+    return made;
+  };
+  const change = async (command: string, args: Record<string, unknown>): Promise<void> => {
+    render(await execute(command, args));
+    renderAssembly();
+  };
+  element("assembly-components").replaceChildren(
+    ...components.map((component) => {
+      const row = globalThis.document.createElement("li");
+      row.append(component.name);
+      const inputs = [...component.translate, ...component.rotate].map((value, i) => {
+        const input = globalThis.document.createElement("input");
+        input.type = "text";
+        input.inputMode = "decimal";
+        input.title = ["X", "Y", "Z", "RX", "RY", "RZ"][i] ?? "";
+        input.value = String(value);
+        row.append(input);
+        return input;
+      });
+      row.append(
+        button(text.componentMove, async () => {
+          const args = placeArgs(component.id, inputs.map((input) => input.value));
+          if (!args) throw new Error(text.componentBad);
+          await change("assembly.place", args);
+        }),
+        button(text.deleteAnnotation, () => change("assembly.remove", { component: component.id })),
+      );
+      return row;
+    }),
+  );
+  element("assembly-joints").replaceChildren(
+    ...(assembly?.joints ?? []).map((joint) => {
+      const row = globalThis.document.createElement("li");
+      row.append(text.jointText(joint.kind, nameOf(joint.parent), nameOf(joint.child)));
+      if (joint.kind !== "rigid") {
+        const input = globalThis.document.createElement("input");
+        input.type = "number";
+        input.step = "any";
+        input.value = String(joint.value);
+        input.addEventListener(
+          "change",
+          guarded(() => change("assembly.set_joint", { joint: joint.id, value: Number(input.value) })),
+        );
+        row.append(input);
+      }
+      row.append(button(text.deleteAnnotation, () => change("assembly.remove_joint", { joint: joint.id })));
+      return row;
+    }),
+  );
+  const fill = (id: string, options: [string, string][]): void => {
+    const select = element<HTMLSelectElement>(id);
+    const kept = select.value;
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+    if (options.some(([value]) => value === kept)) select.value = kept;
+  };
+  const bodies: [string, string][] = (current?.bodies ?? []).map((b) => [String(b.feature), b.name]);
+  if (bodies.length === 0 && current?.first_body !== undefined) {
+    const feature = current.document.features?.find((f) => f.id === current?.first_body);
+    bodies.push([String(current.first_body), feature?.feature.name ?? String(current.first_body)]);
+  }
+  fill("assembly-body", bodies);
+  const parts: [string, string][] = components.map((c) => [String(c.id), c.name]);
+  fill("joint-parent", parts);
+  fill("joint-child", parts);
+  const faces: [string, string][] = (current?.body?.faces ?? [])
+    .map((names) => names[0])
+    .filter((name): name is string => name !== undefined)
+    .map((name) => [name, name]);
+  fill("joint-face", [["", text.noFace], ...faces]);
+  element<HTMLInputElement>("assembly-show").checked = assemblyShown;
+}
+
+element("assembly").addEventListener("click", () => {
+  element("assembly-result").textContent = "";
+  renderAssembly();
+  element("assembly-dialog").hidden = false;
+});
+element("assembly-close").addEventListener("click", () => (element("assembly-dialog").hidden = true));
+element("assembly-show").addEventListener(
+  "change",
+  guarded(async () => {
+    assemblyShown = element<HTMLInputElement>("assembly-show").checked;
+    if (current) render(current);
+  }),
+);
+element("assembly-add").addEventListener(
+  "click",
+  guarded(async () => {
+    const body = element<HTMLSelectElement>("assembly-body").value;
+    if (body === "") return;
+    render(await execute("assembly.add", { bodies: [Number(body)] }));
+    renderAssembly();
+  }),
+);
+element("joint-add").addEventListener(
+  "click",
+  guarded(async () => {
+    const value = (id: string): string => element<HTMLSelectElement>(id).value;
+    const args: Record<string, unknown> = {
+      type: value("joint-type"),
+      parent: Number(value("joint-parent")),
+      child: Number(value("joint-child")),
+    };
+    if (value("joint-face") !== "") args["face"] = value("joint-face");
+    render(await execute("assembly.joint", args));
+    renderAssembly();
+  }),
+);
+element("assembly-check").addEventListener(
+  "click",
+  guarded(async () => {
+    const { clashes } = await request<{ clashes: { first: number; second: number; volume: number }[] }>({
+      method: "interference",
+    });
+    const components = current?.document.assembly?.components ?? [];
+    const nameOf = (id: number): string => components.find((c) => c.id === id)?.name ?? String(id);
+    element("assembly-result").textContent =
+      clashes.length === 0
+        ? text.noClash
+        : clashes.map((c) => text.clash(nameOf(c.first), nameOf(c.second), c.volume.toFixed(1))).join(" ");
+  }),
+);
+
 // The drawing sheet (decision 0068).
 const drawingFields = ["title", "number", "revision", "drawn_by", "date", "material"] as const;
 
@@ -4721,6 +4865,7 @@ const PANELS: [HTMLElement, () => void][] = [
   [element("report-dialog"), () => (element("report-dialog").hidden = true)],
   [element("backplot-panel"), closeBackplot],
   [element("drawing-dialog"), () => (element("drawing-dialog").hidden = true)],
+  [element("assembly-dialog"), () => (element("assembly-dialog").hidden = true)],
 ];
 
 /** Closes every open panel but `keep`, and any face a CAM command waits for. */

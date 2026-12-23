@@ -156,6 +156,7 @@ fn context(command: &str, argument: &str) -> Value {
         }
         ("drawing.annotate", _) => json!({"type": "overall", "view": "front"}),
         ("drawing.set", "section_at") => json!({"section": "x"}),
+        ("assembly.joint", _) => json!({"type": "rigid", "parent": 0, "child": 1}),
         ("cam.set_vise", _) => json!({"grip": 5}),
         ("feature.chamfer" | "feature.fillet", _) => json!({"faces": ["f0/end/4-5-6-7"]}),
         ("feature.hole" | "feature.edit_hole", "counterbore_diameter" | "counterbore_depth") => {

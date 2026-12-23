@@ -417,3 +417,10 @@ A tool's kind may be `{"type": "probe"}`, and an operation `{"type": "probe", "f
 
 - **Why a version bump:** a version 61 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 63
+
+The document may hold `"assembly"`: components, joints and the next number (decision 0072).
+
+- **Why a version bump:** a version 62 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

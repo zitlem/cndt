@@ -76,9 +76,9 @@ never stops the run. Never mark a task done that is partly done; split it and sa
       has the control. Writing them from memory could crash a machine.
 
 ### E. Assemblies
-- [ ] E1 Components that hold bodies, placed in one project.
-- [ ] E2 Joints (rigid, revolute, slider).
-- [ ] E3 Interference check.
+- [x] E1 Components that hold bodies, placed in one project.
+- [x] E2 Joints (rigid, revolute, slider).
+- [x] E3 Interference check.
 
 ### F. Turning
 - [ ] F1 Lathe machine definition, setup and tools (decision 0041).
@@ -127,3 +127,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - D1: done (decision 0070, schema 61): spiral, radial, constant scallop and morph between two sketch curves, all dropped onto the same height field as parallel passes. Verified on a filleted block through `cndt api`. Tool lifts between paths; scallop spacing is approximate.
 - D2: done (decision 0071, schema 62): probe Z, X or Y faces and bores, to set the work offset or check, as Renishaw-style `G65 P98xx` calls on Fanuc and Haas, with golden files and read-back; other posts refuse. Tried through `cndt api`. The macros' own motion is not simulated and nothing has run on a machine. No bosses, webs or corners.
 - D3: done for Mach3 and Mach4 (no tapping, no compensation, on purpose); read back and checked. Okuma and Heidenhain split off as D3b and blocked.
+- E1 to E3: done together (decision 0072, schema 63): components placing the design's bodies, rigid, revolute and slider joints on a parent's face with limits, and interference by boolean common. Tried through `cndt api` and `crates/api/tests/assembly.rs`. The panel and assembly view were not clicked in the app. No linked part files, mates or closed linkages.

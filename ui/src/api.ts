@@ -204,6 +204,10 @@ export interface DocumentState {
     length_units?: "millimetre" | "inch";
     parameters: Record<string, Parameter>;
     sketches?: Record<string, SketchRecord>;
+    assembly?: {
+      components?: { id: number; name: string; bodies: number[]; translate: number[]; rotate: number[] }[];
+      joints?: { id: number; kind: string; parent: number; child: number; value: number; face?: string }[];
+    };
     drawing?: {
       sheet?: string;
       scale?: number;
@@ -227,6 +231,8 @@ export interface DocumentState {
   undo: string | null;
   redo: string | null;
   freedom: Record<string, Freedom>;
+  /** The feature that made the first body. */
+  first_body?: number;
   /** The pen strokes of each sketch's text, by sketch and entity id. */
   text_strokes?: Record<string, Record<string, [number, number][][]>>;
   feature_status: Record<string, FeatureStatus>;
@@ -359,6 +365,16 @@ export async function stepPreview(path: string): Promise<Mesh> {
 export async function bodyMesh(): Promise<Mesh> {
   try {
     return decodeMesh(await invoke<ArrayBuffer>("body_mesh"));
+  } catch (error) {
+    if (error instanceof ApiFailure) throw error;
+    throw new ApiFailure("kernel", String(error));
+  }
+}
+
+/** Every component of the assembly where it is, as one mesh. */
+export async function assemblyMesh(): Promise<Mesh> {
+  try {
+    return decodeMesh(await invoke<ArrayBuffer>("assembly_mesh"));
   } catch (error) {
     if (error instanceof ApiFailure) throw error;
     throw new ApiFailure("kernel", String(error));
