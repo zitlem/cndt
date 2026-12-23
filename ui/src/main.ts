@@ -648,6 +648,15 @@ async function showBody(state: DocumentState): Promise<void> {
     bodyTriangles = null;
     if (bodyShown) viewer.clear();
     bodyShown = false;
+    // What was drawn of the old part goes with it. A backplot needs no part.
+    viewer.setStock(null);
+    if (shownSetup !== null || simulatedSetup !== null) {
+      if (shownSetup !== null) viewer.setToolpath(null);
+      shownSetup = null;
+      shownPath = null;
+      simulatedSetup = null;
+      renderSetups(state);
+    }
     renderBodyInfo(state);
     return;
   }
