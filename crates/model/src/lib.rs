@@ -20,6 +20,7 @@ mod features;
 pub mod materials;
 mod projection;
 mod reference;
+pub mod sheet;
 pub mod threads;
 
 pub use cndt_sketch::{self as sketch, Sketch, SketchError};

@@ -2376,3 +2376,123 @@ impl Command for AddSurface {
         Ok(())
     }
 }
+
+/// Adds a sheet-metal blank, or a fold to one (decision 0079).
+#[derive(Debug)]
+pub struct SheetMetal {
+    change: SheetChange,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+    before: Option<cndt_model::Feature>,
+}
+
+/// What a sheet-metal command does.
+#[derive(Debug, Clone)]
+pub enum SheetChange {
+    /// A new blank from a sketch.
+    Base {
+        /// The blank's sketch.
+        sketch: SketchId,
+        /// Thickness, radius and K-factor.
+        sheet: cndt_model::sheet::SheetSpec,
+    },
+    /// A flange or bend on an existing sheet.
+    Fold {
+        /// The feature that made it.
+        sheet: FeatureId,
+        /// The fold.
+        fold: cndt_model::sheet::Fold,
+    },
+}
+
+impl SheetMetal {
+    /// The command for one change.
+    #[must_use]
+    pub const fn new(change: SheetChange) -> Self {
+        Self {
+            change,
+            created: None,
+            undone: None,
+            before: None,
+        }
+    }
+}
+
+impl Command for SheetMetal {
+    fn name(&self) -> &'static str {
+        match self.change {
+            SheetChange::Base { .. } => "sheet.base",
+            SheetChange::Fold {
+                fold: cndt_model::sheet::Fold::Flange { .. },
+                ..
+            } => "sheet.flange",
+            SheetChange::Fold { .. } => "sheet.bend",
+        }
+    }
+
+    fn label(&self) -> String {
+        String::from(match self.name() {
+            "sheet.base" => "Sheet blank",
+            "sheet.flange" => "Flange",
+            _ => "Bend",
+        })
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        match &self.change {
+            SheetChange::Base { sketch, sheet } => {
+                if let Some((index, entry)) = self.undone.take() {
+                    document.restore_feature(index, entry);
+                    return Ok(());
+                }
+                let record = document
+                    .sketch(*sketch)
+                    .ok_or(ModelError::UnknownSketch(*sketch))?;
+                cndt_model::sheet::layout(&record.sketch, sheet)
+                    .map_err(ModelError::InvalidFeature)?;
+                let name = document.next_feature_name("Sheet");
+                self.created = Some(document.add_feature(Feature::SheetMetal {
+                    name,
+                    sketch: *sketch,
+                    sheet: sheet.clone(),
+                })?);
+            }
+            SheetChange::Fold { sheet: id, fold } => {
+                let feature = document
+                    .feature(*id)
+                    .ok_or(ModelError::UnknownFeature(*id))?
+                    .clone();
+                let mut changed = feature.clone();
+                let Feature::SheetMetal { sketch, sheet, .. } = &mut changed else {
+                    return Err(ModelError::InvalidFeature(String::from(
+                        "that feature is not a sheet-metal blank",
+                    ))
+                    .into());
+                };
+                sheet.folds.push(*fold);
+                let record = document
+                    .sketch(*sketch)
+                    .ok_or(ModelError::UnknownSketch(*sketch))?;
+                cndt_model::sheet::layout(&record.sketch, sheet)
+                    .map_err(ModelError::InvalidFeature)?;
+                document.replace_feature(*id, changed)?;
+                self.before = Some(feature);
+            }
+        }
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        match &self.change {
+            SheetChange::Base { .. } => {
+                let id = self.created.ok_or(CommandError::NotApplied)?;
+                self.undone = Some(document.remove_feature(id)?);
+            }
+            SheetChange::Fold { sheet, .. } => {
+                let before = self.before.clone().ok_or(CommandError::NotApplied)?;
+                document.replace_feature(*sheet, before)?;
+            }
+        }
+        Ok(())
+    }
+}

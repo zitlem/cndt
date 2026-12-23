@@ -100,7 +100,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 
 ### I. Surfaces, sheet metal, analysis
 - [x] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
-- [ ] I2 Sheet metal: flange, bend, flat pattern to DXF.
+- [x] I2 Sheet metal: flange, bend, flat pattern to DXF.
 - [ ] I3 Rendered view with materials and lighting.
 - [ ] I4 Linear static stress analysis, checked against textbook cases.
 
@@ -135,3 +135,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - H3: done (decision 0077): a leaning tool is checked on a stock of 0.75 mm cubes (tool, shank, holder; gouges, rapids), and posting is refused on any problem. The table, head and vise are not checked; shallow gouges below cube size are not seen. Committed with H4.
 - H4: done (0077, schema 68): swarf along a flat sloped wall, and surfacing with a fixed lean towards +Y, posted with G43.4/G234 by the 5-axis posts and read back. Tried through `cndt api`; the UI choices were not clicked. Ruled and twisted walls are not supported.
 - I1: done (decision 0078, schema 69): `feature.surface` extrudes, revolves, lofts, patches (flat), trims, stitches and thickens surface bodies; surfaces are shown and measured, not machined or exported. Tried through the JSON API and `cndt api`; the Surface button was not clicked. No editing of a surface feature.
+- I2: done (decision 0079, schema 70): a sheet blank with flanges on its edges and bends along construction lines, folded solid checked against hand sums, flat pattern saved as DXF. Tried through `cndt api`; the Sheet button was not clicked. No flange on a flange, no corner reliefs, no holes in folded walls; the K-factor needs a test bend.

@@ -7,6 +7,7 @@
 //! (decision 0012): the feature and sketch curve that made it, carried
 //! through every later operation by the kernel's face history.
 
+use crate::sheet::SheetSpec;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -192,6 +193,15 @@ impl SurfaceOp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Feature {
+    /// A sheet-metal part: a flat blank and its folds (decision 0079).
+    SheetMetal {
+        /// Shown in the timeline, such as `Sheet1`.
+        name: String,
+        /// The sketch of the blank.
+        sketch: SketchId,
+        /// Thickness, bend radius and folds.
+        sheet: SheetSpec,
+    },
     /// Makes or changes a surface body (decision 0078).
     Surface {
         /// Shown in the timeline, such as `Surface1`.
@@ -647,6 +657,7 @@ impl Feature {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
             | Self::Surface { name, .. }
+            | Self::SheetMetal { name, .. }
             | Self::Loft { name, .. }
             | Self::Sweep { name, .. }
             | Self::Combine { name, .. }
@@ -698,7 +709,8 @@ impl Feature {
             | Self::Revolve { sketch, .. }
             | Self::Hole { sketch, .. }
             | Self::Sweep { sketch, .. }
-            | Self::Rib { sketch, .. } => Some(*sketch),
+            | Self::Rib { sketch, .. }
+            | Self::SheetMetal { sketch, .. } => Some(*sketch),
             Self::Loft { sketches, .. } => sketches.first().copied(),
             // Surfaces place their own sketches.
             Self::Surface { .. }
@@ -732,6 +744,7 @@ impl Feature {
     pub(crate) fn check(&self) -> Result<(), String> {
         match self {
             Self::Surface { surface, .. } => surface.check(),
+            Self::SheetMetal { sheet, .. } => sheet.check(),
             Self::Import {
                 source,
                 bytes,
@@ -2649,6 +2662,122 @@ fn open_chain(sketch: &Sketch, frame: &Frame) -> Result<Vec<(Curve, EntityId)>, 
     loop_curves(sketch, frame, &l)
 }
 
+/// Folds a sheet: the flat part, and for each bend its curve and wall.
+fn sheet_tool(
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    sketch: &Sketch,
+    spec: &SheetSpec,
+    frame: &Frame,
+) -> Result<(Body, Names), String> {
+    let layout = crate::sheet::layout(sketch, spec)?;
+    let n = frame.normal;
+    let fail = |e: cndt_kernel::KernelError| format!("the sheet could not be made: {e}");
+    let lines = |points: &[Point3]| -> Vec<Curve> {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(start, end)| Curve::Line {
+                start: *start,
+                end: *end,
+            })
+            .collect()
+    };
+    let flat: Vec<Point3> = layout.base.iter().map(|p| frame.at(p[0], p[1])).collect();
+    let mut loops = vec![lines(&flat)];
+    loops.extend(layout.holes.iter().map(|(c, r)| {
+        vec![Curve::Circle {
+            center: frame.at(c[0], c[1]),
+            radius: *r,
+        }]
+    }));
+    let t = spec.thickness;
+    let mut body = kernel.extrude(&loops, n, t).map_err(fail)?.body;
+    let direction = |d: [f64; 2]| [0, 1, 2].map(|k| frame.x[k] * d[0] + frame.y[k] * d[1]);
+    for leg in &layout.legs {
+        let (u, v) = (direction(leg.along), direction(leg.out));
+        let origin = frame.at(leg.origin[0], leg.origin[1]);
+        let angle = leg.angle.abs().to_radians();
+        let up = leg.angle > 0.0;
+        let r = spec.radius;
+        // A point `a` along the hinge, `b` out from it and `z` above the
+        // blank's lower face; folding down is the same, mirrored in z.
+        let at = |a: f64, b: f64, z: f64| {
+            let z = if up { z } else { t - z };
+            Point3::new(
+                origin.x + u[0] * a + v[0] * b + n[0] * z,
+                origin.y + u[1] * a + v[1] * b + n[1] * z,
+                origin.z + u[2] * a + v[2] * b + n[2] * z,
+            )
+        };
+        let [from, to] = leg.span;
+        let turned =
+            |radius: f64, angle: f64| at(from, radius * angle.sin(), t + r - radius * angle.cos());
+        let centre = at(from, 0.0, t + r);
+        // Arcs run anticlockwise about the hinge.
+        let arc = |radius: f64, first: f64, last: f64| {
+            let (start, end) = if up { (last, first) } else { (first, last) };
+            Curve::Arc {
+                center: centre,
+                start: turned(radius, start),
+                end: turned(radius, end),
+            }
+        };
+        let curve = vec![
+            arc(r, 0.0, angle),
+            Curve::Line {
+                start: turned(r, angle),
+                end: turned(r + t, angle),
+            },
+            arc(r + t, 0.0, angle),
+            Curve::Line {
+                start: turned(r + t, 0.0),
+                end: turned(r, 0.0),
+            },
+        ];
+        let bend = kernel.extrude(&[curve], u, to - from).map_err(fail)?.body;
+        // The wall leaves the end of the curve along its tangent.
+        let (sin, cos) = angle.sin_cos();
+        let allowance = spec.allowance(leg.angle);
+        let start = turned(r + t, angle);
+        let sign = if up { 1.0 } else { -1.0 };
+        let onward = [0, 1, 2].map(|k| v[k] * cos + n[k] * sin * sign);
+        let through = [0, 1, 2].map(|k| -v[k] * sin + n[k] * cos * sign);
+        let wall: Vec<Point3> = leg
+            .wall
+            .iter()
+            .map(|p| {
+                let (a, b) = (p[0] - from, p[1] - allowance);
+                Point3::new(
+                    start.x + u[0] * a + onward[0] * b,
+                    start.y + u[1] * a + onward[1] * b,
+                    start.z + u[2] * a + onward[2] * b,
+                )
+            })
+            .collect();
+        let wall = kernel
+            .extrude(&[lines(&wall)], through, t)
+            .map_err(fail)?
+            .body;
+        for piece in [bend, wall] {
+            body = kernel
+                .boolean(&body, &piece, BooleanOp::Fuse)
+                .map_err(fail)?
+                .body;
+        }
+    }
+    let faces = kernel.properties(&body).map_err(|e| e.to_string())?.faces;
+    let names = (0..faces)
+        .map(|face| {
+            BTreeSet::from([FaceName {
+                feature: id,
+                origin: FaceOrigin::Imported { face },
+            }])
+        })
+        .collect();
+    Ok((body, names))
+}
+
 /// The curves a surface takes from a sketch: its one closed outline, or
 /// else its one open chain.
 fn surface_curves(sketch: &Sketch, frame: &Frame) -> Result<Vec<Curve>, String> {
@@ -3600,6 +3729,11 @@ pub fn rebuild_to_with(
                     })?;
                     let (tool, names) =
                         rib_tool(document, kernel, entry.id, &entry.feature, &frame, body)?;
+                    (tool, names, Operation::Join)
+                }
+                Feature::SheetMetal { sheet, .. } => {
+                    let (tool, names) =
+                        sheet_tool(kernel, entry.id, &record.sketch, sheet, &frame)?;
                     (tool, names, Operation::Join)
                 }
                 Feature::Revolve { operation, .. } => {

@@ -466,3 +466,10 @@ A feature may be `{"type": "surface", "name", "surface": {…}}` (decision 0078)
 
 - **Why a version bump:** a version 68 build refuses the unknown feature as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 70
+
+A feature may be `{"type": "sheet_metal", "name", "sketch", "sheet": {"thickness", "radius", "k_factor", "folds"}}` (decision 0079).
+
+- **Why a version bump:** a version 69 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

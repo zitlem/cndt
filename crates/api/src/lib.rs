@@ -24,6 +24,7 @@ mod export;
 mod lathe;
 mod motion_check;
 mod setup_sheet;
+mod sheet;
 mod simulate;
 mod stale;
 mod thumbnail;
@@ -275,6 +276,15 @@ pub enum Request {
     /// The drawing sheet's lines (decision 0068). Replies `{width, height,
     /// scale, items, notes}`.
     Drawing,
+    /// A sheet-metal blank laid flat, as DXF text (decision 0079), also
+    /// written to `path` if given. Replies `{dxf}`.
+    FlatPattern {
+        /// The feature that made the blank.
+        feature: u32,
+        /// The file to write.
+        #[serde(default)]
+        path: Option<PathBuf>,
+    },
     /// Writes the drawing as PDF, SVG or DXF, by the file's ending. Replies
     /// `{format, notes}`.
     ExportDrawing {
@@ -2185,6 +2195,12 @@ impl Api {
                     Err(error) => failure(error),
                 };
             }
+            Request::FlatPattern { feature, path } => {
+                return match self.save_flat_pattern(feature, path.as_deref()) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
             Request::ExportDrawing { path } => {
                 return match self.export_drawing(&path) {
                     Ok(value) => success(value),
@@ -2570,6 +2586,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("interference", &[]),
     ("face_angles", &["face"]),
     ("export_drawing", &["path"]),
+    ("flat_pattern", &["feature", "path"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
     ("backplot_line", &["segment"]),
@@ -3469,7 +3486,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 93, "{names:?}");
+        assert_eq!(names.len(), 96, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

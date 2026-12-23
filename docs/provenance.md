@@ -114,3 +114,4 @@ Never: decompiled or disassembled code, leaked source, or proprietary file-forma
 | Sim | Leaning-tool check on a voxel stock, part voxels from ray crossings of the mesh (decision 0077) | Voxel material-removal simulation as in Jang, Kim and Jung (2000) and textbooks; ray-parity inside test; own implementation | — | 2026-12-23 |
 | CAM | Swarf along a planar ruled wall; fixed-lean ball surfacing keeping the ball centre (decision 0077) | Elementary geometry; public Fanuc (G43.4) and Haas (G234) manuals | — | 2026-12-23 |
 | Modeling | Surface extrude, revolve, loft, patch, trim, sew and thicken through OpenCascade (decision 0078) | OpenCascade public reference documentation | LGPL-2.1 (already linked) | 2026-12-23 |
+| Modeling | Sheet-metal bend allowance with a K-factor (decision 0079) | Standard press-brake formula as in Machinery's Handbook; own geometry | — | 2026-12-23 |

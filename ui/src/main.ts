@@ -5,6 +5,7 @@
 // core, not from here.
 
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
+import { sheetChoices, type SheetSketches } from "./sheet";
 import { iconButton } from "./widgets/iconButton";
 import { timelineOrder } from "./timelineorder";
 import { combineArgs, extrudeBodyChoices } from "./bodies";
@@ -867,7 +868,7 @@ function renderFeatures(state: DocumentState): void {
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
     } });
     item.addEventListener("click", () => {
-      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "surface" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
+      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "surface" || feature.type === "sheet_metal" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
       const picking = !ui.mirrorDialog.hidden && editingMirror === null;
       if (picking && mirrorPlanes(feature.type).length > 0) {
@@ -1048,6 +1049,52 @@ element("cam-add-wire").addEventListener(
     if (current) renderSetups(current);
   }),
 );
+
+// Sheet metal (decision 0079): one form for the blank, folds and flat pattern.
+element("sheet").addEventListener("click", () => {
+  const choices = sheetChoices(
+    current?.document.features ?? [],
+    (current?.document.sketches ?? {}) as unknown as SheetSketches,
+    text.sheetChoice,
+    len,
+  );
+  const first = choices[0]?.[0];
+  if (first === undefined) return showError(new Error(text.sheetNoSketch));
+  const target: OpField = {
+    key: "sm_target",
+    kind: "choice",
+    value: first,
+    choices: choices.map(([value]) => value),
+    labels: choices.map(([, label]) => label),
+  };
+  const number = (key: string, length: boolean, value = ""): OpField & { kind: "number" } => ({ key, kind: "number", value, length });
+  const thickness = number("sm_thickness", true, "1");
+  const radius = number("sm_radius", true);
+  const factor = number("sm_k_factor", false);
+  const length = number("sm_length", true, "20");
+  const angle = number("sm_angle", false);
+  openForm(text.sheetSettings, [target, thickness, radius, factor, length, angle], async () => {
+    const [what, id, line] = target.value.split(":");
+    const given = (field: { value: string }, key: string) =>
+      field.value === "" ? {} : { [key]: Number(field.value) };
+    if (what === "flat") {
+      const path = await save({
+        title: text.sheetSettings,
+        defaultPath: `${current?.document.name ?? text.untitled} flat.dxf`,
+        filters: [{ name: text.drawingFiles, extensions: ["dxf"] }],
+      });
+      if (!path) return;
+      await request({ method: "flat_pattern", feature: Number(id), path });
+      showError(new Error(text.wroteDrawing(path)));
+    } else if (what === "blank") {
+      render(await execute("sheet.base", { sketch: Number(id), ...given(thickness, "thickness"), ...given(radius, "radius"), ...given(factor, "k_factor") }));
+    } else if (what === "flange") {
+      render(await execute("sheet.flange", { sheet: Number(id), edge: Number(line), ...given(length, "length"), ...given(angle, "angle") }));
+    } else {
+      render(await execute("sheet.bend", { sheet: Number(id), line: Number(line), ...given(angle, "angle") }));
+    }
+  });
+});
 
 // Surface bodies (decision 0078): one form, taking what the choice needs.
 element("surface").addEventListener("click", () => {
@@ -1776,6 +1823,8 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     return text.revolveDetail(fx, feature.operation === "cut", formatNumber(feature.angle));
   }
   if (feature.type === "sweep") return text.sweepDetail(feature.operation === "cut");
+  if (feature.type === "sheet_metal")
+    return text.sheetDetail(len(feature.sheet.thickness), feature.sheet.folds?.length ?? 0);
   if (feature.type === "surface") return text.surfaceDetail(feature.surface.type);
   if (feature.type === "loft") return text.loftDetail(feature.operation === "cut", feature.sketches.length);
   if (feature.type === "combine") return text.combineDetail(feature.operation, feature.tools.length);

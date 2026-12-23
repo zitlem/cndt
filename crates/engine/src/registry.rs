@@ -965,6 +965,129 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "sheet.base",
+                description: "Make a sheet-metal blank from a sketch: straight outline, round holes.",
+                args: &[
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The blank's sketch.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Sheet thickness, mm.",
+                    },
+                    ArgSpec {
+                        name: "radius",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Inside bend radius, mm; the thickness by default.",
+                    },
+                    ArgSpec {
+                        name: "k_factor",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Neutral axis, 0 to 1; 0.44 by default.",
+                    },
+                ],
+                build: |args| {
+                    let thickness = number(args, "thickness")?;
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Base {
+                            sketch: SketchId(id(args, "sketch")?),
+                            sheet: cndt_model::sheet::SheetSpec {
+                                thickness,
+                                radius: optional_number(args, "radius")?.unwrap_or(thickness),
+                                k_factor: optional_number(args, "k_factor")?.unwrap_or(0.44),
+                                folds: Vec::new(),
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "sheet.flange",
+                description: "Add a wall on a straight edge of a blank.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The feature that made the blank.",
+                    },
+                    ArgSpec {
+                        name: "edge",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The line of the blank's sketch.",
+                    },
+                    ArgSpec {
+                        name: "length",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The flat wall beyond the bend, mm.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned, 90 by default; negative folds down.",
+                    },
+                ],
+                build: |args| {
+                    let angle = optional_number(args, "angle")?.unwrap_or(90.0);
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Fold {
+                            sheet: FeatureId(id(args, "sheet")?),
+                            fold: cndt_model::sheet::Fold::Flange {
+                                edge: EntityId(id(args, "edge")?),
+                                length: number(args, "length")?,
+                                angle,
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "sheet.bend",
+                description: "Fold a blank along a construction line of its sketch.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The feature that made the blank.",
+                    },
+                    ArgSpec {
+                        name: "line",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The construction line in the middle of the bend.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned, 90 by default; negative folds down.",
+                    },
+                ],
+                build: |args| {
+                    let angle = optional_number(args, "angle")?.unwrap_or(90.0);
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Fold {
+                            sheet: FeatureId(id(args, "sheet")?),
+                            fold: cndt_model::sheet::Fold::Bend {
+                                line: EntityId(id(args, "line")?),
+                                angle,
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
                 name: "feature.surface",
                 description: "Make or change a surface body: extrude, revolve, loft, patch, trim, stitch, or thicken into a solid.",
                 args: &[
@@ -4826,6 +4949,9 @@ mod tests {
                 json!({"feature": 2, "count": 4, "angle": 90}),
             ),
             ("feature.loft", json!({"sketches": [0, 1]})),
+            ("sheet.base", json!({"sketch": 0, "thickness": 1})),
+            ("sheet.flange", json!({"sheet": 0, "edge": 4, "length": 10})),
+            ("sheet.bend", json!({"sheet": 0, "line": 4})),
             (
                 "feature.surface",
                 json!({"type": "extrude", "sketch": 0, "distance": 5}),
