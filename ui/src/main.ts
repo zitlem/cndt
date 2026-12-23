@@ -2320,7 +2320,7 @@ element("preview-step").addEventListener(
 
 element("fit").addEventListener("click", () => {
   if (editor.editing !== null) editor.fit();
-  else viewer.fit();
+  else viewer.zoomToFit();
 });
 
 /** Whether some sketch has not yet been made into anything. */

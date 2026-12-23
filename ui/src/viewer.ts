@@ -782,6 +782,12 @@ export class Viewer {
     this.render();
   }
 
+  /** Centres and zooms to the whole model without turning the view. */
+  zoomToFit(): void {
+    const direction = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.fit(direction, this.camera.up.clone());
+  }
+
   /** Points the camera at the whole model, from an isometric-style view
    * unless a direction is given. */
   fit(
@@ -792,6 +798,7 @@ export class Viewer {
     const box = only?.clone() ?? new THREE.Box3();
     if (!only) {
       if (this.model) box.expandByObject(this.model);
+      if (this.planePicker) box.expandByObject(this.planePicker);
       if (this.sketches.children.length > 0) box.expandByObject(this.sketches);
       if (this.references.visible && this.references.children.length > 0) box.expandByObject(this.references);
     }
