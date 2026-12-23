@@ -1968,3 +1968,13 @@ span.ribbon-label {
 .status-units:hover {
   color: var(--text);
 }
+
+/* The right-click menu over the view. */
+.view-menu {
+  position: fixed;
+  z-index: 20;
+}
+
+.view-menu[hidden] {
+  display: none;
+}
