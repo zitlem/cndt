@@ -107,18 +107,55 @@ impl Api {
         let gcode = posted["gcode"].as_str().unwrap_or_default();
         let (loaded, ..) = post.load().map_err(|e| e.message)?;
         let back = loaded.read_back(gcode).map_err(|e| e.to_string())?;
+        // A setup that repeats is checked part by part: each work offset's
+        // moves must be the one part's plan (decision 0062).
+        let offsets: Vec<u8> = self
+            .session
+            .document()
+            .cam()
+            .setups
+            .iter()
+            .find(|s| s.id == id && !s.setup.repeat.is_empty())
+            .map(|s| {
+                std::iter::once(s.setup.work_offset)
+                    .chain(s.setup.repeat.iter().copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if offsets.is_empty() {
+            return self.check_part(&loaded, &back, sim, planned);
+        }
+        for (offset, part) in offsets
+            .iter()
+            .zip(crate::motion_check::per_offset(&back, &offsets))
+        {
+            if let Some(problem) = self.check_part(&loaded, &part, sim, planned)? {
+                return Ok(Some(format!("at G{}, {problem}", 53 + u32::from(*offset))));
+            }
+        }
+        Ok(None)
+    }
+
+    /// One part's posted moves against its plan and its simulation.
+    fn check_part(
+        &self,
+        loaded: &cndt_post::Post,
+        back: &cndt_cam_core::Program,
+        sim: &crate::simulate::Simulated,
+        planned: Option<&cndt_cam_core::Program>,
+    ) -> Result<Option<String>, String> {
         // Material removed is not all: a wrong feed, a cut posted as a
         // rapid, or a wrong spindle speed, coolant or tool number removes
         // the same stock. Compared first, so a tool number that has no
         // shape to simulate is still a problem, not only "not checked".
         if let Some(planned) = planned.map(|p| loaded.as_posted(p))
-            && let Some(problem) = crate::motion_check::compare(&planned, &back)
-                .or_else(|| crate::motion_check::compare_state(&planned, &back))
-                .or_else(|| crate::motion_check::compare_ends(&planned, &back))
+            && let Some(problem) = crate::motion_check::compare(&planned, back)
+                .or_else(|| crate::motion_check::compare_state(&planned, back))
+                .or_else(|| crate::motion_check::compare_ends(&planned, back))
         {
             return Ok(Some(problem));
         }
-        let report = cndt_sim::simulate_controlled(&back, &sim.tools, &sim.input, &self.control)
+        let report = cndt_sim::simulate_controlled(back, &sim.tools, &sim.input, &self.control)
             .map_err(|e| format!("it could not be simulated: {e}"))?;
         let worst = report
             .heights
@@ -248,8 +285,14 @@ impl Api {
             let name = &entry.setup.name;
             let _ = writeln!(
                 sections,
-                "\n{name} · G{}{}",
+                "\n{name} · G{}{}{}",
                 53 + u32::from(entry.setup.work_offset),
+                entry
+                    .setup
+                    .repeat
+                    .iter()
+                    .map(|o| format!(", G{}", 53 + u32::from(*o)))
+                    .collect::<String>(),
                 entry
                     .setup
                     .index

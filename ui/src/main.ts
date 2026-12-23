@@ -39,7 +39,7 @@ import { progressFraction, progressPercent } from "./job";
 import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
-import { type OpDefinition, type OpField, opDefinition, opFields } from "./opform";
+import { type OpDefinition, type OpField, opDefinition, opFields, repeatArgs, repeatFields } from "./opform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
 import { convertField, fieldMm, inInches, inShownUnits, parseLength, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
@@ -1001,12 +1001,29 @@ function operationText(op: CamOperation): string {
   }
 }
 
-/** The operation whose settings are open. */
-let editedOperation: { setup: number; operation: number; definition: OpDefinition; fields: OpField[] } | null = null;
+/** What the settings form does on OK. */
+let applyForm: (() => Promise<void>) | null = null;
 
 function openOperation(setup: number, operation: number, definition: OpDefinition): void {
   const fields = opFields(definition);
-  editedOperation = { setup, operation, definition, fields };
+  openForm(text.operationSettings, fields, async () => {
+    const result = opDefinition(definition, fields);
+    if (!result.ok) throw new Error(text.opBadNumber(text.opField[result.key] ?? result.key));
+    render(await execute("cam.set_operation", { setup, operation, definition: result.definition }));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
+function openRepeat(setup: number, own: number, repeat: number[], byTool: boolean): void {
+  const fields = repeatFields(own, repeat, byTool);
+  openForm(text.repeatSettings, fields, async () => {
+    render(await execute("cam.set_repeat", { setup, ...repeatArgs(fields) }));
+  });
+}
+
+function openForm(title: string, fields: OpField[], apply: () => Promise<void>): void {
+  applyForm = apply;
+  element("op-title").textContent = title;
   const rows = fields.map((field) => {
     const label = globalThis.document.createElement("label");
     const name = text.opField[field.key] ?? field.key;
@@ -1044,7 +1061,7 @@ function openOperation(setup: number, operation: number, definition: OpDefinitio
 }
 
 function closeOperation(): void {
-  editedOperation = null;
+  applyForm = null;
   element("op-dialog").hidden = true;
 }
 
@@ -1312,7 +1329,15 @@ function renderSetups(state: DocumentState): void {
         render(await execute("cam.remove_setup", { setup: id }));
       }),
     );
-    head.append(name, show, controller, post, remove);
+    const repeat = globalThis.document.createElement("button");
+    repeat.type = "button";
+    repeat.className = "secondary";
+    repeat.textContent = text.repeatMark;
+    repeat.title = text.repeatSettings;
+    repeat.addEventListener("click", () =>
+      openRepeat(id, setup.work_offset, setup.repeat ?? [], setup.repeat_by_tool ?? false),
+    );
+    head.append(name, show, controller, post, repeat, remove);
     const ops = globalThis.document.createElement("ol");
     ops.className = "ops";
     for (const op of setup.operations) {
@@ -3278,15 +3303,11 @@ element("op-dialog").addEventListener("keydown", (event) => {
 });
 element<HTMLFormElement>("op-dialog").addEventListener("submit", (event) => {
   event.preventDefault();
+  const apply = applyForm;
+  if (!apply) return;
   guarded(async () => {
-    const edit = editedOperation;
-    if (!edit) return;
-    const result = opDefinition(edit.definition, edit.fields);
-    if (!result.ok) throw new Error(text.opBadNumber(text.opField[result.key] ?? result.key));
-    const { setup, operation } = edit;
-    render(await execute("cam.set_operation", { setup, operation, definition: result.definition }));
+    await apply();
     closeOperation();
-    if (shownSetup === setup) await showToolpath(setup);
   })();
 });
 ui.patternButton.addEventListener("click", () => openPattern(null));

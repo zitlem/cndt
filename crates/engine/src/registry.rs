@@ -1086,6 +1086,46 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.set_repeat",
+                description: "Run a setup's program at further work offsets too, for identical parts held side by side. The tool goes home between parts. An empty list runs it once.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "offsets",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The other work offsets, 1 (G54) to 6 (G59), such as [2, 3].",
+                    },
+                    ArgSpec {
+                        name: "by_tool",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Each tool does every part before the next tool.",
+                    },
+                ],
+                build: |args| {
+                    let offsets = ids(args, "offsets")?
+                        .into_iter()
+                        .map(|id| {
+                            u8::try_from(id.0).map_err(|_| String::from("\"offsets\" are 1 to 6"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    cam(
+                        "cam.set_repeat",
+                        cndt_model::cam::CamEdit::SetRepeat {
+                            setup: id(args, "setup")?,
+                            offsets,
+                            by_tool: args.contains_key("by_tool") && boolean(args, "by_tool")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.set_setup_body",
                 description: "Choose which body a setup machines, when the part has several.",
                 args: &[
@@ -3581,6 +3621,7 @@ mod tests {
                 json!({"setup": 0, "name": "clamp", "shape": "cylinder", "x": 0, "y": 0, "top": 5, "diameter": 10}),
             ),
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
+            ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
             (
                 "cam.add_operation",

@@ -13,6 +13,7 @@
 
 mod adaptive;
 mod lead;
+mod repeat;
 mod surface;
 mod tabs;
 
@@ -29,6 +30,8 @@ use cndt_model::cam::{EntryStyle, FlipAxis, LeadStyle, OperationDef, SetupDef, S
 use cndt_model::{Document, Feature, FeatureId, FrameStatus, HoleDepth, Rebuilt, threads};
 
 pub use cndt_model::cam::{Tool, ToolKind};
+
+pub use repeat::repeated;
 
 /// The tools a program may use, by number.
 #[derive(Debug, Clone, PartialEq)]

@@ -93,3 +93,20 @@ export function opDefinition(
   if (tabs && !tabs.count) delete definition["tabs"];
   return { ok: true, definition };
 }
+
+/** A setup's further work offsets as tick boxes: every offset but its own. */
+export function repeatFields(own: number, repeat: number[], byTool: boolean): OpField[] {
+  const offsets = [1, 2, 3, 4, 5, 6].filter((offset) => offset !== own);
+  return [
+    ...offsets.map((offset): OpField => ({ key: `G${53 + offset}`, kind: "flag", value: repeat.includes(offset) })),
+    { key: "by_tool", kind: "flag", value: byTool },
+  ];
+}
+
+export function repeatArgs(fields: OpField[]): { offsets: number[]; by_tool: boolean } {
+  const ticked = fields.filter((field) => field.value === true).map((field) => field.key);
+  return {
+    offsets: ticked.filter((key) => key.startsWith("G")).map((key) => Number(key.slice(1)) - 53),
+    by_tool: ticked.includes("by_tool"),
+  };
+}

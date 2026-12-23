@@ -2053,6 +2053,7 @@ impl Command for EditCam {
             E::SetStock(_) => "Set stock",
             E::AddSetup { .. } => "Add setup",
             E::RemoveSetup(_) => "Delete setup",
+            E::SetRepeat { .. } => "Repeat setup",
             E::AddOperation { .. } => "Add operation",
             E::AddOperations { .. } => "Add operations",
             E::SetOperation { .. } => "Change operation",

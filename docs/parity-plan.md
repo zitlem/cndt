@@ -50,7 +50,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] A2 Lead-in and lead-out (line, arc) and entry style (plunge, ramp, helix) per operation.
 - [x] A3 Tabs on contour operations.
 - [x] A4 Material list with cutting speeds and chip loads, filling feeds and speeds per tool.
-- [ ] A5 Multiple work offsets (G54 and up) and repeating a setup across them.
+- [x] A5 Multiple work offsets (G54 and up) and repeating a setup across them.
 
 ### B. Sketch and solid tools
 - [ ] B1 Sketch polygon and ellipse.
@@ -110,3 +110,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - A2: done (decision 0059, schema 50) for the operations that finish a wall: contour and pocket take line/arc leads and plunge/ramp/helix entry, each lead gouge-checked. Surfacing, roughing and drilling keep their method's entry. Verified four combinations through `cndt api` (this caught a zero-length plunge, fixed).
 - A3: done (decision 0060, schema 51): count, width, height; 45° ramps on straight sides, works with ramp entry and compensation. Checked by unit tests and by verify through `cndt api`. Tabs cannot sit on arcs and cannot be placed by hand.
 - A4: done (decision 0061, schema 52): nine materials, carbide or HSS, `cam.apply_material` and a row in the tool library; flute count added. Tried through `cndt api`. The figures are cautious handbook-style values nobody has cut with.
+- A5: done (decision 0062, schema 53): `cam.set_repeat` and a Repeat button, part by part or tool by tool, G54 to G59 (no G54.1). Verified on five posts through `cndt api`; GRBL refuses. The simulation checks one part only; parts are not checked against each other.

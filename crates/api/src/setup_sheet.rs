@@ -141,9 +141,13 @@ impl Api {
             .map_err(cam_error)?;
             let _ = write!(
                 body,
-                "<section class=\"setup\">\n<h2>{} <span>G{} work offset</span></h2>\n<table class=\"facts\">\n",
+                "<section class=\"setup\">\n<h2>{} <span>G{} work offset{}</span></h2>\n<table class=\"facts\">\n",
                 esc(&def.name),
-                53 + u32::from(def.work_offset)
+                53 + u32::from(def.work_offset),
+                def.repeat
+                    .iter()
+                    .map(|o| format!(", again at G{}", 53 + u32::from(*o)))
+                    .collect::<String>()
             );
             let fact = |body: &mut String, label: &str, value: &str| {
                 let _ = writeln!(

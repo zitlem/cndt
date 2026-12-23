@@ -2,7 +2,7 @@
 // Run with `npm --prefix ui test` (Node's own test runner; no dependency).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { opDefinition, opFields } from "../src/opform.ts";
+import { opDefinition, opFields, repeatArgs, repeatFields } from "../src/opform.ts";
 
 const contour = { type: "contour", face: "f0/end/1", tool: 3 };
 
@@ -47,4 +47,13 @@ test("tabs are sent as one group, and not at all without a count", () => {
   assert.deepEqual(opDefinition(contour, fields).definition.tabs, { count: 4, width: 6 });
   const kept = { ...contour, tabs: { count: 2, width: 5, height: 1.5 } };
   assert.deepEqual(opDefinition(kept, opFields(kept)).definition, kept);
+});
+
+test("repeat offers every work offset but the setup's own", () => {
+  const fields = repeatFields(2, [3], true);
+  assert.deepEqual(
+    fields.map((f) => f.key),
+    ["G54", "G56", "G57", "G58", "G59", "by_tool"],
+  );
+  assert.deepEqual(repeatArgs(fields), { offsets: [3], by_tool: true });
 });

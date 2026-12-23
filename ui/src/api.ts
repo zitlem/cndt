@@ -175,6 +175,8 @@ export interface Cam {
       name: string;
       side: "top" | "bottom" | "front" | "back" | "left" | "right";
       work_offset: number;
+      repeat?: number[];
+      repeat_by_tool?: boolean;
       flip_about?: "x" | "y";
       index?: number;
       body?: number;

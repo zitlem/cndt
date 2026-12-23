@@ -97,6 +97,45 @@ fn runs(program: &Program) -> Vec<Item> {
     out
 }
 
+/// A program that repeats at several work offsets, split into one program
+/// for each of `offsets`: every step that is not a motion, and the motions
+/// made while that offset is active (decision 0062). Moves at an offset not
+/// listed go to the first, where they will not match the plan.
+#[must_use]
+pub(crate) fn per_offset(back: &Program, offsets: &[u8]) -> Vec<Program> {
+    let mut parts: Vec<Vec<Step>> = offsets.iter().map(|_| Vec::new()).collect();
+    let part_of = |offset: u8| offsets.iter().position(|o| *o == offset).unwrap_or(0);
+    let mut active = part_of(back.work_offset);
+    for step in back.operations.iter().flat_map(|o| &o.steps) {
+        match step {
+            Step::Event(Event::WorkOffset { offset }) => active = part_of(*offset),
+            Step::Move(_) => {
+                if let Some(part) = parts.get_mut(active) {
+                    part.push(step.clone());
+                }
+            }
+            Step::Event(_) => {
+                for part in &mut parts {
+                    part.push(step.clone());
+                }
+            }
+        }
+    }
+    parts
+        .into_iter()
+        .zip(offsets)
+        .map(|(steps, &work_offset)| Program {
+            name: back.name.clone(),
+            number: back.number,
+            work_offset,
+            operations: vec![cndt_cam_core::Operation {
+                name: String::from("read back"),
+                steps,
+            }],
+        })
+        .collect()
+}
+
 /// `None` when the posted program's moves are, in order, the planned ones'
 /// kinds and feed rates; otherwise what differs first.
 #[must_use]
@@ -671,6 +710,22 @@ mod tests {
             compare_ends(&a, &circle(4.0, ArcDirection::CounterClockwise)).expect("differs");
         assert!(found.contains("counter-clockwise"), "{found}");
         assert!(compare_ends(&a, &program(vec![rapid(0.0)])).is_some());
+    }
+
+    #[test]
+    fn a_repeated_program_splits_into_its_parts() {
+        let step = |x: f64| Step::Move(rapid(x));
+        let whole = program(vec![rapid(1.0)]);
+        let mut back = whole.clone();
+        back.operations[0].steps = vec![
+            step(1.0),
+            Step::Event(Event::WorkOffset { offset: 2 }),
+            step(2.0),
+        ];
+        let parts = per_offset(&back, &[1, 2]);
+        assert_eq!(parts[0].operations[0].steps, [step(1.0)]);
+        assert_eq!(parts[1].operations[0].steps, [step(2.0)]);
+        assert_eq!(parts[1].work_offset, 2);
     }
 
     #[test]

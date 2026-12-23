@@ -445,6 +445,22 @@ impl EntryStyle {
     }
 }
 
+/// Whether a setup at `own` can repeat at `offsets`.
+fn repeat_check(own: u8, offsets: &[u8]) -> Result<(), String> {
+    for (i, offset) in offsets.iter().enumerate() {
+        if !(1..=6).contains(offset) {
+            return Err(format!("work offsets are 1 (G54) to 6 (G59), not {offset}"));
+        }
+        if *offset == own || offsets.iter().take(i).any(|o| o == offset) {
+            return Err(format!(
+                "G{} is listed twice; each part needs its own work offset",
+                53 + u32::from(*offset)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Holding tabs left on a contour (decision 0060).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -629,6 +645,14 @@ pub struct SetupDef {
     pub side: Side,
     /// 1 (G54) to 6 (G59).
     pub work_offset: u8,
+    /// Further work offsets the same program runs at, for identical parts
+    /// held side by side (decision 0062).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeat: Vec<u8>,
+    /// Whether each tool does all its work on every part before the next
+    /// tool, rather than finishing one part before the next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_by_tool: bool,
     /// For the bottom side: the model axis the part is turned about.
     #[serde(default, skip_serializing_if = "FlipAxis::is_x")]
     pub flip_about: FlipAxis,
@@ -868,6 +892,15 @@ pub enum CamEdit {
     },
     /// Removes a setup and its operations.
     RemoveSetup(u32),
+    /// Sets the further work offsets a setup repeats at (decision 0062).
+    SetRepeat {
+        /// The setup.
+        setup: u32,
+        /// The offsets beside its own, 1 to 6, in the order machined.
+        offsets: Vec<u8>,
+        /// Tool by tool instead of part by part.
+        by_tool: bool,
+    },
     /// Adds an operation at the end of a setup.
     AddOperation {
         /// The setup.
@@ -1005,6 +1038,8 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
                         vise: None,
                         body: None,
                         fixtures: Vec::new(),
@@ -1157,6 +1192,20 @@ impl Cam {
                 if def.fixtures.len() == before {
                     return Err(format!("there is no fixture {name:?}"));
                 }
+            }
+            CamEdit::SetRepeat {
+                setup,
+                offsets,
+                by_tool,
+            } => {
+                let entry = self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?;
+                repeat_check(entry.setup.work_offset, &offsets)?;
+                entry.setup.repeat_by_tool = by_tool && !offsets.is_empty();
+                entry.setup.repeat = offsets;
             }
             CamEdit::SetVise { setup, vise } => {
                 if let Some(vise) = &vise {

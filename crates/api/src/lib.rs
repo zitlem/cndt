@@ -1220,8 +1220,46 @@ impl Api {
         }
         .map_err(crate::simulate::cam_error)?;
         let mut notes = planned.notes;
+        // A setup that repeats at further work offsets (decision 0062).
+        let cam = self.session.document().cam();
+        let posted: Vec<u32> = match (setup, setups) {
+            (_, Some(ids)) => ids.to_vec(),
+            (Some(id), None) => vec![id],
+            (None, None) => cam.setups.first().map(|e| e.id).into_iter().collect(),
+        };
+        let repeating = cam
+            .setups
+            .iter()
+            .filter(|e| posted.contains(&e.id))
+            .find(|e| !e.setup.repeat.is_empty());
+        let program = match repeating {
+            Some(entry) if posted.len() > 1 => {
+                return Err(ApiError::new(
+                    "cam",
+                    format!(
+                        "{} repeats at several work offsets; post it on its own",
+                        entry.setup.name
+                    ),
+                ));
+            }
+            Some(entry) => {
+                notes.push(format!(
+                    "{} runs at {}: set each work offset on the machine for its own part. The \
+                     simulation checks one part; it does not see the others or whether they \
+                     are clear of each other.",
+                    entry.setup.name,
+                    std::iter::once(&entry.setup.work_offset)
+                        .chain(&entry.setup.repeat)
+                        .map(|o| format!("G{}", 53 + u32::from(*o)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                cndt_process_mill::repeated(planned.program, &entry.setup)
+            }
+            None => planned.program,
+        };
         let lifted = prove_out
-            .map(|lift| planned.program.lifted(lift))
+            .map(|lift| program.lifted(lift))
             .transpose()
             .map_err(|e| ApiError::new("bad_request", e))?;
         // A lift smaller than the program's depth would still reach the
@@ -1261,7 +1299,7 @@ impl Api {
                 ));
             }
             machine
-                .check(&planned.program)
+                .check(&program)
                 .map_err(|e| ApiError::new("machine", e.to_string()))?;
             // The lifted program must fit the machine's travel too.
             if let Some(lifted) = &lifted {
@@ -1276,7 +1314,7 @@ impl Api {
                 ));
             }
         }
-        let program = lifted.as_ref().unwrap_or(&planned.program);
+        let program = lifted.as_ref().unwrap_or(&program);
         let inch = self.session.document().length_units() == cndt_model::LengthUnits::Inch;
         let gcode = if inch {
             // The control's own offsets are read in its units.
@@ -3212,7 +3250,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 71, "{names:?}");
+        assert_eq!(names.len(), 72, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

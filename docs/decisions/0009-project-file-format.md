@@ -347,3 +347,10 @@ A tool may hold `"flutes"`, and the CAM data `"material"` (decision 0061).
 
 - **Why a version bump:** a version 51 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 53
+
+A setup may hold `"repeat": [2, 3]` and `"repeat_by_tool"` (decision 0062).
+
+- **Why a version bump:** a version 52 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
