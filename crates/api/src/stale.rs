@@ -115,8 +115,13 @@ pub fn operation_fingerprint(
     placement.operations.clear();
     hash.value(&placement);
     hash.value(&entry.operation);
-    // An engraving follows its sketch.
-    if let OperationDef::Engrave { sketch, .. } = entry.operation {
+    // An engraving, and a morph, follow their sketch.
+    if let OperationDef::Engrave { sketch, .. }
+    | OperationDef::Surface {
+        curves: Some(sketch),
+        ..
+    } = entry.operation
+    {
         hash.value(
             &document
                 .sketch(cndt_model::SketchId(sketch))

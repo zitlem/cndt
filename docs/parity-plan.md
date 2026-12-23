@@ -65,7 +65,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] C3 Export to PDF and DXF.
 
 ### D. More machining
-- [ ] D1 3D finishing patterns: scallop, spiral, radial, morph between curves.
+- [x] D1 3D finishing patterns: scallop, spiral, radial, morph between curves.
 - [ ] D2 Probing cycles for work offset and feature checks, for posts that define them.
 - [ ] D3 More mill posts from public manuals (for example Okuma, Heidenhain, Mach3, Mach4), each
       with golden files and marked unverified.
@@ -119,3 +119,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - C1: done (decision 0068, schema 59): new `drawing` crate, `TKHLR` hidden lines, third-angle front/top/right plus isometric, title block, a Drawing panel and `cndt drawing`. Rendered the PDF of a test part and looked at it. The panel was not clicked in the app.
 - C2: done (decision 0069, schema 60): overall, distance and diameter dimensions, hole callouts, notes, hatched section on X, Y or Z. Checked by rendering the PDF and by `crates/api/tests/drawing.rs`. In the panel only overall sizes, callouts and notes can be added; distance and diameter need the command. No tolerances or datums.
 - C3: done with C1: `cndt drawing` and the panel write PDF, DXF R12 and SVG; the DXF was read back by CNDT's importer and the PDF rendered by macOS. PDF text is strokes, so it cannot be searched.
+- D1: done (decision 0070, schema 61): spiral, radial, constant scallop and morph between two sketch curves, all dropped onto the same height field as parallel passes. Verified on a filleted block through `cndt api`. Tool lifts between paths; scallop spacing is approximate.

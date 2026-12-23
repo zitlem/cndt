@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 60;
+pub const SCHEMA_VERSION: u32 = 61;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,26 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 60 knew nothing of finishing patterns.
+    if manifest.schema_version < 61
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Surface { pattern, curves, .. }
+                        if !pattern.is_parallel() || curves.is_some()
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain finishing patterns",
             manifest.schema_version
         )));
     }
@@ -2193,6 +2213,8 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Surface {
+                    pattern: Default::default(),
+                    curves: None,
                     tool: None,
                     stepover: None,
                 },

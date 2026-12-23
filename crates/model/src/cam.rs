@@ -485,6 +485,31 @@ impl Tabs {
     }
 }
 
+/// The shape of a surfacing operation's passes (decision 0070).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfacePattern {
+    /// Straight passes along X.
+    #[default]
+    Parallel,
+    /// One spiral out from the middle.
+    Spiral,
+    /// Spokes from the middle.
+    Radial,
+    /// A constant distance apart over the surface.
+    Scallop,
+    /// Changing gradually between two curves of a sketch.
+    Morph,
+}
+
+impl SurfacePattern {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_parallel(&self) -> bool {
+        *self == Self::Parallel
+    }
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -582,6 +607,12 @@ pub enum OperationDef {
         /// Millimetres between passes; by default a tenth of the cutter.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stepover: Option<f64>,
+        /// The shape of the passes.
+        #[serde(default, skip_serializing_if = "SurfacePattern::is_parallel")]
+        pattern: SurfacePattern,
+        /// For morph: the sketch holding the two curves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curves: Option<u32>,
     },
     /// Clears the stock above the part, from the spindle's side, with a flat
     /// end mill in parallel passes by levels, leaving material for

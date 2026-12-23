@@ -123,7 +123,7 @@ fn context(command: &str, argument: &str) -> Value {
             json!({"type": "pocket", "floor": "x"})
         }
         ("cam.add_operation", "sketch") => json!({"type": "engrave"}),
-        ("cam.add_operation", "stepover") => json!({"type": "surface"}),
+        ("cam.add_operation", "stepover" | "pattern" | "curves") => json!({"type": "surface"}),
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
         ("cam.add_operation", "tab_width" | "tab_height") => {
             json!({"type": "contour", "face": "x", "tabs": 2})

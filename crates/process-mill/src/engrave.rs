@@ -307,6 +307,127 @@ pub(super) fn engrave(
     })
 }
 
+/// The curves of a sketch flat to the spindle, joined end to end into
+/// chains, as points in program X and Y about `spacing` apart on arcs.
+pub(super) fn curves_in_program(
+    document: &Document,
+    rebuilt: &Rebuilt,
+    setup: &Setup,
+    sketch: u32,
+    spacing: f64,
+) -> Result<Vec<Vec<[f64; 2]>>, CamError> {
+    let bad = |reason: String| CamError::Contour(reason);
+    let id = SketchId(sketch);
+    let record = document
+        .sketch(id)
+        .ok_or_else(|| bad(format!("the sketch {sketch} no longer exists")))?;
+    let Some(FrameStatus::Ok { frame }) = rebuilt.frames.get(&id) else {
+        return Err(bad(format!("{} has no place", record.name)));
+    };
+    let origin = along_both(frame, setup, Point2::new(0.0, 0.0));
+    for axis in [Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)] {
+        if (along_both(frame, setup, axis).z - origin.z).abs() > 1e-9 {
+            return Err(bad(format!(
+                "{} is not square to the spindle in this setup",
+                record.name
+            )));
+        }
+    }
+    let mut chains: Vec<Vec<Point2>> = Vec::new();
+    for stroke in strokes(&record.sketch) {
+        let mut points = vec![stroke.start];
+        let mut at = stroke.start;
+        for segment in &stroke.segments {
+            match *segment {
+                Seg::Line(p) => points.push(p),
+                Seg::Arc { to, center } => arc_points(&mut points, at, to, center, spacing),
+            }
+            at = match *segment {
+                Seg::Line(p) | Seg::Arc { to: p, .. } => p,
+            };
+        }
+        chains.push(points);
+    }
+    // Strokes that share an end are one chain.
+    let near = |a: Option<&Point2>, b: Option<&Point2>| {
+        a.zip(b).is_some_and(|(a, b)| a.distance(*b) < 1e-6)
+    };
+    let mut joined: Vec<Vec<Point2>> = Vec::new();
+    while !chains.is_empty() {
+        let mut chain = chains.remove(0);
+        loop {
+            let found = chains.iter().enumerate().find_map(|(i, other)| {
+                let (cf, cl) = (chain.first(), chain.last());
+                let (of, ol) = (other.first(), other.last());
+                if near(cl, of) {
+                    Some((i, false, false))
+                } else if near(cl, ol) {
+                    Some((i, false, true))
+                } else if near(cf, ol) {
+                    Some((i, true, false))
+                } else if near(cf, of) {
+                    Some((i, true, true))
+                } else {
+                    None
+                }
+            });
+            let Some((i, before, turn)) = found else {
+                break;
+            };
+            let mut other = chains.remove(i);
+            if turn {
+                other.reverse();
+            }
+            if before {
+                other.extend(chain.into_iter().skip(1));
+                chain = other;
+            } else {
+                chain.extend(other.into_iter().skip(1));
+            }
+        }
+        joined.push(chain);
+    }
+    Ok(joined
+        .into_iter()
+        .map(|chain| {
+            chain
+                .into_iter()
+                .map(|p| {
+                    let q = along_both(frame, setup, p);
+                    [q.x, q.y]
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// Points along the anticlockwise arc from `from` to `to`, by halving: only
+/// square roots, which are the same on every platform.
+fn arc_points(out: &mut Vec<Point2>, from: Point2, to: Point2, center: Point2, spacing: f64) {
+    let (ax, ay) = (from.x - center.x, from.y - center.y);
+    let (bx, by) = (to.x - center.x, to.y - center.y);
+    let radius = ax.hypot(ay);
+    if from.distance(to) <= spacing && ax * by - ay * bx >= 0.0 {
+        out.push(to);
+        return;
+    }
+    let cross = ax * by - ay * bx;
+    let (sx, sy) = (ax + bx, ay + by);
+    let length = sx.hypot(sy);
+    // Half way round: along the chord's side for a small sweep, the other
+    // for a large one, and a quarter turn when the ends are opposite.
+    let (mx, my) = if length < 1e-9 * radius.max(1.0) {
+        (-ay, ax)
+    } else if cross >= 0.0 {
+        (sx * radius / length, sy * radius / length)
+    } else {
+        (-sx * radius / length, -sy * radius / length)
+    };
+    let middle = Point2::new(center.x + mx, center.y + my);
+    arc_points(out, from, middle, center, spacing);
+    arc_points(out, middle, to, center, spacing);
+}
+
 /// A sketch position in program coordinates.
 fn along_both(frame: &cndt_model::Frame, setup: &Setup, p: Point2) -> Point3 {
     let at = |a: usize| frame.x[a] * p.x + frame.y[a] * p.y;

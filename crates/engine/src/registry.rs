@@ -1731,6 +1731,18 @@ impl Registry {
                         description: "For engrave: the sketch whose lines, curves and text are followed.",
                     },
                     ArgSpec {
+                        name: "pattern",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For surface: parallel (default), spiral, radial, scallop or morph.",
+                    },
+                    ArgSpec {
+                        name: "curves",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For morph: the sketch holding the two curves.",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -1795,6 +1807,12 @@ impl Registry {
                     let operation = match text(args, "type")?.as_str() {
                         "holes" => cndt_model::cam::OperationDef::Holes,
                         "surface" => cndt_model::cam::OperationDef::Surface {
+                            pattern: choice(args, "pattern")?,
+                            curves: if args.contains_key("curves") {
+                                Some(id(args, "curves")?)
+                            } else {
+                                None
+                            },
                             tool: if args.contains_key("tool") {
                                 Some(id(args, "tool")?)
                             } else {

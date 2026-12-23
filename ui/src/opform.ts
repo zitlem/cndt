@@ -44,6 +44,12 @@ function specs(op: OpDefinition): Spec[] {
         { key: "compensation", kind: "flag" },
         ...approach,
       ];
+    case "surface":
+      return [
+        { key: "stepover", kind: "number", length: true },
+        { key: "pattern", kind: "choice", choices: ["parallel", "spiral", "radial", "scallop", "morph"] },
+        { key: "curves", kind: "number", length: false },
+      ];
     case "engrave":
       return [{ key: "depth", kind: "number", length: true }];
     default:

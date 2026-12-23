@@ -403,3 +403,10 @@ The drawing may hold `"section"`, `"annotations"` and `"next_annotation"` (decis
 
 - **Why a version bump:** a version 59 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 61
+
+A surface operation may hold `"pattern"` and `"curves"` (decision 0070).
+
+- **Why a version bump:** a version 60 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
