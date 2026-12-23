@@ -172,27 +172,73 @@ struct Bench {
 }
 
 impl Bench {
-    /// Runs `job` `runs` times, prints the median and spread, keeps what it
-    /// made and fails if two runs made different bytes.
-    fn time(&self, name: &str, mut job: impl FnMut() -> Vec<u8>) {
+    /// Times `job` on the project `part` holds, `runs` times, each in a
+    /// session of its own, opened from the saved file: no run sees what an
+    /// earlier one left behind. `meshed` draws the part first, as the app
+    /// does before anything else (that changes some toolpaths). Prints the
+    /// median and spread, keeps what was made and fails if two runs differ.
+    fn time(
+        &self,
+        name: &str,
+        part: &mut Session,
+        meshed: bool,
+        job: impl Fn(&mut Session) -> Vec<u8>,
+    ) {
         if self.only.as_ref().is_some_and(|only| !name.contains(only)) {
             return;
         }
+        let file =
+            std::env::temp_dir().join(format!("cndt-timings-{}-{name}.cndt", std::process::id()));
+        part.call(json!({"method": "save_as", "path": file}));
         let mut seconds = Vec::new();
         let mut made: Option<Vec<u8>> = None;
         for _ in 0..self.runs {
+            let mut s = Session::new();
+            s.call(json!({"method": "open", "path": file}));
+            if meshed {
+                s.api.body_mesh().unwrap();
+            }
             let start = Instant::now();
-            let output = job();
+            let output = job(&mut s);
             seconds.push(start.elapsed().as_secs_f64());
             if let Some(first) = &made {
                 assert!(*first == output, "{name}: two runs made different output");
             }
             made = Some(output);
         }
+        std::fs::remove_file(&file).unwrap();
+        self.report(name, seconds, made.unwrap());
+    }
+
+    /// Times opening the saved project, which rebuilds the whole timeline.
+    fn time_open(&self, name: &str, part: &mut Session) {
+        if self.only.as_ref().is_some_and(|only| !name.contains(only)) {
+            return;
+        }
+        let file =
+            std::env::temp_dir().join(format!("cndt-timings-{}-{name}.cndt", std::process::id()));
+        part.call(json!({"method": "save_as", "path": file}));
+        let mut seconds = Vec::new();
+        let mut made: Option<Vec<u8>> = None;
+        for _ in 0..self.runs {
+            let mut s = Session::new();
+            let start = Instant::now();
+            s.call(json!({"method": "open", "path": file}));
+            seconds.push(start.elapsed().as_secs_f64());
+            let mesh = s.api.body_mesh().unwrap();
+            if let Some(first) = &made {
+                assert!(*first == mesh, "{name}: two runs made different output");
+            }
+            made = Some(mesh);
+        }
+        std::fs::remove_file(&file).unwrap();
+        self.report(name, seconds, made.unwrap());
+    }
+
+    fn report(&self, name: &str, mut seconds: Vec<f64>, made: Vec<u8>) {
         seconds.sort_by(f64::total_cmp);
-        let made = made.unwrap();
         println!(
-            "timing {name:<24} median {:>8.3} s  min {:>8.3}  max {:>8.3}  {} bytes",
+            "timing {name:<28} median {:>8.3} s  min {:>8.3}  max {:>8.3}  {} bytes",
             seconds[seconds.len() / 2],
             seconds[0],
             seconds[seconds.len() - 1],
@@ -211,6 +257,10 @@ fn post(s: &mut Session) -> Vec<u8> {
     reply["gcode"].as_str().unwrap().as_bytes().to_vec()
 }
 
+fn toolpath(s: &mut Session) -> Vec<u8> {
+    s.api.toolpath_preview(Some(0)).unwrap()
+}
+
 #[test]
 #[ignore = "timings; run by hand in release"]
 fn timings() {
@@ -224,70 +274,58 @@ fn timings() {
         only: std::env::var("CNDT_TIMINGS_ONLY").ok(),
     };
 
-    // Rebuild: opening the saved file rebuilds the whole timeline.
     let (mut large, floors) = large_part();
-    let file = std::env::temp_dir().join(format!("cndt-timings-{}.cndt", std::process::id()));
-    large.call(json!({"method": "save_as", "path": file}));
-    bench.time("rebuild-large-part", || {
-        let mut s = Session::new();
-        s.call(json!({"method": "open", "path": file}));
-        s.api.body_mesh().unwrap()
-    });
-    std::fs::remove_file(&file).unwrap();
+    bench.time_open("rebuild-large-part", &mut large);
 
     // Simulation: face the large plate and clear ten of its pockets.
     large.exec("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 2}));
     large.exec("cam.add_setup", json!({"side": "bottom"}));
     large.exec("cam.add_operation", json!({"setup": 0, "type": "face"}));
+    large.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "contour", "face": "f0/end/0"}),
+    );
     for floor in floors.iter().take(10) {
         large.exec(
             "cam.add_operation",
             json!({"setup": 0, "type": "pocket", "floor": floor}),
         );
     }
-    bench.time("simulate-large-part", || {
-        large
-            .call(json!({"method": "simulate", "setup": 0}))
+    bench.time("simulate-large-part", &mut large, false, |s| {
+        s.call(json!({"method": "simulate", "setup": 0}))
             .to_string()
             .into_bytes()
     });
-    bench.time("post-large-part", || post(&mut large));
+    bench.time("post-large-part", &mut large, false, post);
 
     let mut adaptive = adaptive_part();
-    bench.time("adaptive-toolpath", || {
-        adaptive.api.toolpath_preview(Some(0)).unwrap()
-    });
-    bench.time("adaptive-post", || post(&mut adaptive));
+    bench.time("adaptive-toolpath", &mut adaptive, false, toolpath);
+    bench.time("adaptive-post", &mut adaptive, false, post);
 
-    let kinds = [
-        (
-            "surface",
-            json!({"setup": 0, "type": "surface", "stepover": 0.5}),
-        ),
-        (
-            "rough",
-            json!({"setup": 0, "type": "rough", "stepdown": 1.0}),
-        ),
-    ];
-    for (kind, operation) in kinds {
-        let mut s = rounded_part();
-        s.exec("cam.add_operation", operation);
-        bench.time(&format!("3d-{kind}-toolpath"), || {
-            s.api.toolpath_preview(Some(0)).unwrap()
-        });
-        bench.time(&format!("3d-{kind}-post"), || post(&mut s));
-    }
-    let mut s = rounded_part();
-    s.exec("cam.add_operation", json!({"setup": 0, "type": "rough"}));
-    s.exec(
+    let mut surface = rounded_part();
+    surface.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "surface", "stepover": 0.5}),
+    );
+    bench.time("3d-surface-toolpath", &mut surface, false, toolpath);
+    bench.time("3d-surface-meshed-toolpath", &mut surface, true, toolpath);
+    bench.time("3d-surface-post", &mut surface, false, post);
+
+    let mut rough = rounded_part();
+    rough.exec(
+        "cam.add_operation",
+        json!({"setup": 0, "type": "rough", "stepdown": 1.0}),
+    );
+    bench.time("3d-rough-toolpath", &mut rough, false, toolpath);
+    bench.time("3d-rough-post", &mut rough, false, post);
+
+    let mut waterline = rounded_part();
+    waterline.exec("cam.add_operation", json!({"setup": 0, "type": "rough"}));
+    waterline.exec(
         "cam.add_operation",
         json!({"setup": 0, "type": "waterline", "stepdown": 0.5}),
     );
-    bench.time("3d-waterline-toolpath", || {
-        s.api.toolpath_preview(Some(0)).unwrap()
-    });
-    let s = pencil_part();
-    bench.time("3d-pencil-toolpath", || {
-        s.api.toolpath_preview(Some(0)).unwrap()
-    });
+    bench.time("3d-waterline-toolpath", &mut waterline, false, toolpath);
+    let mut pencil = pencil_part();
+    bench.time("3d-pencil-toolpath", &mut pencil, false, toolpath);
 }
