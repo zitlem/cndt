@@ -52,7 +52,8 @@ impl ToolLibrary {
     }
 
     fn drill(&self, diameter: f64) -> Option<(u32, &Tool)> {
-        self.find(|t| t.kind == ToolKind::Drill && (t.diameter - diameter).abs() < 1e-6)
+        // Hole sizes are grouped to 0.001 mm: match a drill as finely.
+        self.find(|t| t.kind == ToolKind::Drill && (t.diameter - diameter).abs() <= 0.0005 + 1e-9)
     }
 }
 

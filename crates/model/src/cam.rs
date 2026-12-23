@@ -224,6 +224,98 @@ pub fn default_tools() -> BTreeMap<u32, Tool> {
     ])
 }
 
+/// The library an inch project starts with (decision 0057): the slots of
+/// [`default_tools`] in inch sizes, with drills that match the Unified tap
+/// drills and close-fit clearance holes. Lengths are millimetres here too.
+#[must_use]
+pub fn inch_tools() -> BTreeMap<u32, Tool> {
+    let tool = |kind, inches: f64, rpm, feed, description: &str| Tool {
+        kind,
+        diameter: inches * 25.4,
+        rpm,
+        feed,
+        description: description.to_owned(),
+        assembly: None,
+    };
+    let tap = ToolKind::Tap {
+        thread: String::from("1/4-20"),
+    };
+    BTreeMap::from([
+        (
+            1,
+            tool(
+                ToolKind::SpotDrill,
+                0.375,
+                3000.0,
+                200.0,
+                "3/8 in 90 deg spot drill",
+            ),
+        ),
+        (
+            2,
+            tool(ToolKind::Drill, 0.201, 2500.0, 250.0, "No. 7 drill"),
+        ),
+        (
+            3,
+            tool(ToolKind::Drill, 0.265_625, 2000.0, 250.0, "17/64 in drill"),
+        ),
+        (4, tool(ToolKind::Drill, 0.257, 2000.0, 250.0, "F drill")),
+        (
+            5,
+            tool(ToolKind::Drill, 0.3125, 1600.0, 220.0, "5/16 in drill"),
+        ),
+        (6, tool(tap, 0.25, 500.0, 635.0, "1/4-20 UNC tap")),
+        (
+            7,
+            tool(ToolKind::Reamer, 0.3125, 400.0, 120.0, "5/16 in reamer"),
+        ),
+        (
+            10,
+            tool(ToolKind::FaceMill, 2.0, 6000.0, 1500.0, "2 in face mill"),
+        ),
+        (
+            11,
+            tool(
+                ToolKind::EndMill,
+                0.5,
+                8000.0,
+                1200.0,
+                "1/2 in 3 flute end mill",
+            ),
+        ),
+        (
+            12,
+            tool(
+                ToolKind::EndMill,
+                0.25,
+                10000.0,
+                900.0,
+                "1/4 in 3 flute end mill",
+            ),
+        ),
+        (
+            13,
+            tool(
+                ToolKind::EndMill,
+                0.125,
+                12000.0,
+                500.0,
+                "1/8 in 3 flute end mill",
+            ),
+        ),
+        (
+            14,
+            tool(
+                ToolKind::ChamferMill,
+                0.25,
+                8000.0,
+                600.0,
+                "1/4 in 90 deg chamfer mill",
+            ),
+        ),
+    ])
+}
+
 /// The raw stock: the part's bounding box grown by these allowances, in
 /// millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

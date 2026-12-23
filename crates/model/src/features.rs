@@ -475,7 +475,7 @@ impl HoleSpec {
         if let Some(thread) = &self.thread {
             let size = crate::threads::thread(&thread.size).ok_or_else(|| {
                 format!(
-                    "unknown thread {:?}; use a metric coarse size such as M6x1.0",
+                    "unknown thread {:?}; use a size such as M6x1.0 or 1/4-20",
                     thread.size
                 )
             })?;

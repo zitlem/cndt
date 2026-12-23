@@ -686,6 +686,13 @@ impl Document {
     ///
     /// [`ModelError::InvalidCam`] with the reason; nothing changes then.
     pub fn edit_cam(&mut self, edit: cam::CamEdit) -> Result<Option<u32>, ModelError> {
+        // The first setup of an inch project brings inch tools, not metric.
+        if self.length_units == LengthUnits::Inch
+            && self.cam.tools.is_empty()
+            && matches!(edit, cam::CamEdit::AddSetup { .. })
+        {
+            self.cam.tools = cam::inch_tools();
+        }
         self.cam.apply(edit).map_err(ModelError::InvalidCam)
     }
 

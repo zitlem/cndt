@@ -2732,9 +2732,8 @@ fn hole_spec(args: &Map<String, Value>) -> Result<HoleSpec, String> {
     let known = thread_size
         .as_deref()
         .map(|t| {
-            cndt_model::threads::thread(t).ok_or_else(|| {
-                format!("unknown thread {t:?}; use a metric coarse size such as M6x1.0")
-            })
+            cndt_model::threads::thread(t)
+                .ok_or_else(|| format!("unknown thread {t:?}; use a size such as M6x1.0 or 1/4-20"))
         })
         .transpose()?;
     let diameter = match (optional_number(args, "diameter")?, known) {

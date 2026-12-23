@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 47;
+pub const SCHEMA_VERSION: u32 = 48;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -229,6 +229,20 @@ pub fn write<W: Write + Seek>(project: &Project, writer: W) -> Result<(), Format
     Ok(())
 }
 
+/// Whether a tapped hole or a tap tool names a Unified thread.
+fn uses_unified_thread(document: &Document) -> bool {
+    let unified = |name: &str| !name.trim_start().starts_with(['M', 'm']);
+    let holes = document.features().iter().any(|e| {
+        matches!(&e.feature, cndt_model::Feature::Hole { spec, .. }
+            if spec.thread.as_ref().is_some_and(|t| unified(&t.size)))
+    });
+    let taps =
+        document.cam().tools.values().any(
+            |t| matches!(&t.kind, cndt_model::cam::ToolKind::Tap { thread } if unified(thread)),
+        );
+    holes || taps
+}
+
 /// Reads a project from any seekable reader.
 ///
 /// # Errors
@@ -329,6 +343,13 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 26 && document.features().iter().any(|e| e.suppressed) {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain suppressed features",
+            manifest.schema_version
+        )));
+    }
+    // Version 47 knew only metric threads.
+    if manifest.schema_version < 48 && uses_unified_thread(&document) {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain Unified threads",
             manifest.schema_version
         )));
     }
