@@ -2683,14 +2683,16 @@ fn sample_part(
     let step = [(x1 - x0) / (nx - 1) as f64, (y1 - y0) / (ny - 1) as f64];
     let at_x = |i: usize| x0 + step[0] * i as f64;
     let at_y = |j: usize| y0 + step[1] * j as f64;
-    // Sample just inside the box, where its walls still count.
+    // Sample just inside the part's box, where its walls still count. A ray
+    // exactly on its outline only grazes the top edge, and finds it or not by
+    // whether the part has been drawn.
     let inward = |v: f64, lo: f64, hi: f64| v.clamp(lo + 1e-4, hi - 1e-4);
     let points: Vec<[f64; 2]> = (0..ny)
         .flat_map(|j| (0..nx).map(move |i| (i, j)))
         .map(|(i, j)| {
             let p = setup.model_point(Point3::new(
-                inward(at_x(i), x0, x1),
-                inward(at_y(j), y0, y1),
+                inward(at_x(i), inner.0.0, inner.0.1),
+                inward(at_y(j), inner.1.0, inner.1.1),
                 0.0,
             ));
             [p.x, p.y]
