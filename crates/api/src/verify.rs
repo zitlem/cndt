@@ -152,6 +152,7 @@ impl Api {
             && let Some(problem) = crate::motion_check::compare(&planned, back)
                 .or_else(|| crate::motion_check::compare_state(&planned, back))
                 .or_else(|| crate::motion_check::compare_ends(&planned, back))
+                .or_else(|| crate::motion_check::compare_probes(&planned, back))
         {
             return Ok(Some(problem));
         }

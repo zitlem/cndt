@@ -136,6 +136,49 @@ pub enum CompSide {
     Right,
 }
 
+/// What a touch probe measures (decision 0071). Values are nominal and
+/// absolute, in program coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProbeFeature {
+    /// A face square to X, at this X.
+    SurfaceX {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A face square to Y, at this Y.
+    SurfaceY {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A face square to Z, at this height.
+    SurfaceZ {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A round hole, probed from where the tool stands on its axis.
+    Bore {
+        /// Millimetres.
+        diameter: f64,
+    },
+}
+
+/// What the control does with a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProbeAction {
+    /// Writes it into a work offset: 1 is G54.
+    SetOffset {
+        /// The offset.
+        offset: u8,
+    },
+    /// Stops the program if it is further than this from nominal.
+    Check {
+        /// Millimetres.
+        tolerance: f64,
+    },
+}
+
 /// Anything in a toolpath that is not a motion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -183,6 +226,22 @@ pub enum Event {
         /// The angle in degrees.
         angle: f64,
     },
+    /// Switch the touch probe on. Until it is off, cutting moves are
+    /// protected positioning moves that stop if the probe touches, and the
+    /// spindle stays still.
+    ProbeOn,
+    /// Measure from where the tool stands, coming back to it.
+    Probe {
+        /// What is measured.
+        feature: ProbeFeature,
+        /// What is done with it.
+        action: ProbeAction,
+        /// Where the tool's tip goes to touch, for checking the approach;
+        /// not posted.
+        touch: Vec<Point3>,
+    },
+    /// Switch the touch probe off.
+    ProbeOff,
     /// Turn cutter compensation on (decision 0058). The next move is a
     /// straight lead-in across which the control shifts the tool by the
     /// value in its compensation register. The path stays the tool's centre
@@ -280,6 +339,8 @@ pub enum ToolpathError {
     NotHome(Location),
     /// Cutter compensation is used where a control cannot; says how.
     BadCompensation(Location, &'static str),
+    /// A probing step is out of place; says how.
+    BadProbe(Location, &'static str),
 }
 
 impl fmt::Display for ToolpathError {
@@ -300,7 +361,9 @@ impl fmt::Display for ToolpathError {
             }
             Self::NoTool(at) => write!(f, "{at}: cutting before any tool is loaded"),
             Self::SpindleOff(at) => write!(f, "{at}: cutting with the spindle off"),
-            Self::BadCycle(at, reason) | Self::BadCompensation(at, reason) => {
+            Self::BadCycle(at, reason)
+            | Self::BadCompensation(at, reason)
+            | Self::BadProbe(at, reason) => {
                 write!(f, "{at}: {reason}")
             }
             Self::SpindleRunning(at) => write!(
@@ -361,6 +424,17 @@ impl Program {
                 "a prove-out lift must be above 0 and at most {MAX_PROVE_OUT} mm, not {lift}"
             ));
         }
+        let probes = self
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .any(|s| matches!(s, Step::Event(Event::ProbeOn)));
+        if probes {
+            return Err(String::from(
+                "a program that probes cannot be proved out in the air: the probe would find \
+                 nothing to touch",
+            ));
+        }
         let up = |p: &Point3| Point3::new(p.x, p.y, p.z + lift);
         let mut lifted = self.clone();
         for operation in &mut lifted.operations {
@@ -404,6 +478,7 @@ impl Program {
         let mut home = false;
 
         let mut compensation = Compensation::Off;
+        let mut probing = false;
 
         for operation in &self.operations {
             for (index, step) in operation.steps.iter().enumerate() {
@@ -416,6 +491,57 @@ impl Program {
                     .map_err(|reason| ToolpathError::BadCompensation(at(), reason))?;
                 if matches!(step, Step::Move(_)) {
                     home = false;
+                }
+                let misplaced = |why| Err(ToolpathError::BadProbe(at(), why));
+                match step {
+                    Step::Event(Event::ProbeOn) => {
+                        if probing || spindle_on || !tool_loaded {
+                            return misplaced(
+                                "the probe is switched on only once, with its tool loaded and \
+                                 the spindle stopped",
+                            );
+                        }
+                        probing = true;
+                        continue;
+                    }
+                    Step::Event(Event::ProbeOff) => {
+                        if !probing {
+                            return misplaced("the probe is switched off without being on");
+                        }
+                        probing = false;
+                        continue;
+                    }
+                    Step::Event(Event::Probe { touch, .. }) => {
+                        if !probing || position.is_none() {
+                            return misplaced("a measurement needs the probe on and in place");
+                        }
+                        for point in touch {
+                            check_point(point, &at)?;
+                        }
+                        continue;
+                    }
+                    Step::Event(
+                        Event::SpindleOn { .. } | Event::ToolChange { .. } | Event::Home,
+                    ) if probing => {
+                        return misplaced("switch the probe off first");
+                    }
+                    Step::Move(Move::Linear { to, feed }) if probing => {
+                        if !(feed.is_finite() && *feed > 0.0) {
+                            return Err(ToolpathError::BadFeed(at()));
+                        }
+                        if position.is_none() {
+                            return Err(ToolpathError::UnknownStart(at()));
+                        }
+                        check_point(to, &at)?;
+                        position = Some(*to);
+                        continue;
+                    }
+                    Step::Move(_) if probing => {
+                        return misplaced(
+                            "with the probe on, only protected straight moves are made",
+                        );
+                    }
+                    _ => {}
                 }
                 match step {
                     Step::Event(Event::Home) => {
@@ -496,6 +622,15 @@ impl Program {
                         position = Some(*to);
                     }
                 }
+            }
+            if probing {
+                return Err(ToolpathError::BadProbe(
+                    Location {
+                        operation: operation.name.clone(),
+                        step: operation.steps.len(),
+                    },
+                    "the operation ends with the probe on",
+                ));
             }
             if compensation != Compensation::Off {
                 return Err(ToolpathError::BadCompensation(

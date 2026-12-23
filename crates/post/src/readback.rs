@@ -7,8 +7,8 @@
 //! a program it cannot read is reported as not read back.
 
 use cndt_cam_core::{
-    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
-    SpindleDirection, Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, ProbeAction,
+    ProbeFeature, Program, SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -298,6 +298,12 @@ impl Reader {
             }));
             return Ok(());
         }
+        if words
+            .iter()
+            .any(|(letter, value)| *letter == 'G' && trim_code(value) == "65")
+        {
+            return self.macro_call(&words);
+        }
         let mut axes: [Option<f64>; 3] = [None; 3];
         let (mut i, mut j) = (None, None);
         let (mut r, mut q, mut k, mut d) = (None, None, None, None);
@@ -507,6 +513,76 @@ impl Reader {
                 Mode::Cycle => self.hole(axes, r, q)?,
             }
         }
+        Ok(())
+    }
+
+    /// A probing macro call (decision 0071); any other macro is not read.
+    fn macro_call(&mut self, words: &[(char, String)]) -> Result<(), String> {
+        let find = |letter: char| -> Result<Option<f64>, String> {
+            words
+                .iter()
+                .find(|(l, _)| *l == letter)
+                .map(|(_, v)| number(v))
+                .transpose()
+        };
+        let unknown = words
+            .iter()
+            .any(|(l, _)| !matches!(l, 'G' | 'P' | 'X' | 'Y' | 'Z' | 'D' | 'S' | 'H' | 'F'));
+        if unknown {
+            return Err(String::from(
+                "a macro call with words that are not read back",
+            ));
+        }
+        let scale = self.scale();
+        let length =
+            |letter: char| -> Result<Option<f64>, String> { Ok(find(letter)?.map(|v| v * scale)) };
+        let program = find('P')?.ok_or("a macro call with no program number")?;
+        self.finish_cycle();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        match program.round() as u32 {
+            9832 => self.steps.push(Step::Event(Event::ProbeOn)),
+            9833 => self.steps.push(Step::Event(Event::ProbeOff)),
+            9810 => {
+                let axes = [length('X')?, length('Y')?, length('Z')?];
+                let to = self.target(axes, false)?;
+                let feed = length('F')?.ok_or("a protected move with no feed rate")?;
+                self.steps.push(Step::Move(Move::Linear { to, feed }));
+            }
+            code @ (9811 | 9814) => {
+                let feature = if code == 9814 {
+                    ProbeFeature::Bore {
+                        diameter: length('D')?.ok_or("a bore with no diameter")?,
+                    }
+                } else {
+                    match (length('X')?, length('Y')?, length('Z')?) {
+                        (Some(at), None, None) => ProbeFeature::SurfaceX { at },
+                        (None, Some(at), None) => ProbeFeature::SurfaceY { at },
+                        (None, None, Some(at)) => ProbeFeature::SurfaceZ { at },
+                        _ => return Err(String::from("a surface is measured along one axis")),
+                    }
+                };
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let action = match (find('S')?, length('H')?) {
+                    (Some(offset), None) => ProbeAction::SetOffset {
+                        offset: offset as u8,
+                    },
+                    (None, Some(tolerance)) => ProbeAction::Check { tolerance },
+                    _ => {
+                        return Err(String::from(
+                            "a measurement must set an offset or check a tolerance",
+                        ));
+                    }
+                };
+                self.steps.push(Step::Event(Event::Probe {
+                    feature,
+                    action,
+                    touch: Vec::new(),
+                }));
+            }
+            other => return Err(format!("unknown macro P{other}")),
+        }
+        // The control's motion mode after a macro is not assumed.
+        self.mode = Mode::None;
         Ok(())
     }
 

@@ -56,6 +56,7 @@ fn kind_name(kind: &ToolKind) -> String {
         ToolKind::BallMill => String::from("ball end mill"),
         ToolKind::FaceMill => String::from("face mill"),
         ToolKind::ChamferMill => String::from("chamfer mill"),
+        ToolKind::Probe => String::from("touch probe"),
     }
 }
 

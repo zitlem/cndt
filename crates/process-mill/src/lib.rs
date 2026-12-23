@@ -15,6 +15,7 @@ mod adaptive;
 mod engrave;
 mod lead;
 mod patterns;
+mod probe;
 mod repeat;
 mod surface;
 mod tabs;
@@ -4245,6 +4246,7 @@ pub fn detect(
         (OperationDef::Engrave { sketch: x, .. }, OperationDef::Engrave { sketch: y, .. }) => {
             x == y
         }
+        (OperationDef::Probe { face: x, .. }, OperationDef::Probe { face: y, .. }) => x == y,
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,
@@ -4679,6 +4681,31 @@ fn plan_entry(
                     raw_top(document, &setup, faced),
                     &earlier,
                 )?);
+            }
+            OperationDef::Probe {
+                ref face,
+                set_offset,
+                tolerance,
+                tool,
+            } => {
+                program.operations.push(probe::probe(
+                    document,
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    face,
+                    set_offset,
+                    tolerance,
+                    tool,
+                    raw_top(document, &setup, faced),
+                )?);
+                if !notes.iter().any(|n: &String| n.starts_with("Probing")) {
+                    notes.push(String::from(
+                        "Probing calls macros on the control (O9810 to O9833): they must be \
+                         installed and the probe calibrated.",
+                    ));
+                }
             }
             OperationDef::Face { tool } => {
                 program

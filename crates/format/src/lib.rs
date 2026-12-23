@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 61;
+pub const SCHEMA_VERSION: u32 = 62;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,25 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 61 knew nothing of probing.
+    if manifest.schema_version < 62
+        && (document
+            .cam()
+            .tools
+            .values()
+            .any(|t| t.kind == cndt_model::cam::ToolKind::Probe)
+            || document
+                .cam()
+                .setups
+                .iter()
+                .flat_map(|s| &s.setup.operations)
+                .any(|o| matches!(o.operation, cndt_model::cam::OperationDef::Probe { .. })))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain probing",
             manifest.schema_version
         )));
     }

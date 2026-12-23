@@ -6,7 +6,8 @@
 //! or coolant left running.
 
 use cndt_cam_core::{
-    ArcDirection, CompSide, Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step,
+    ArcDirection, CompSide, Coolant, CycleKind, Event, Move, ProbeAction, ProbeFeature, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -134,6 +135,51 @@ pub(crate) fn per_offset(back: &Program, offsets: &[u8]) -> Vec<Program> {
             }],
         })
         .collect()
+}
+
+/// `None` when the posted program probes what the plan does, the same way
+/// and in the same order.
+#[must_use]
+pub(crate) fn compare_probes(planned: &Program, back: &Program) -> Option<String> {
+    let probes = |program: &Program| {
+        program
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .filter_map(|s| match s {
+                Step::Event(Event::Probe {
+                    feature, action, ..
+                }) => Some((*feature, *action)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (probes(planned), probes(back));
+    // Within the posts' rounding.
+    let value = |f: ProbeFeature| match f {
+        ProbeFeature::SurfaceX { at } => (0, at),
+        ProbeFeature::SurfaceY { at } => (1, at),
+        ProbeFeature::SurfaceZ { at } => (2, at),
+        ProbeFeature::Bore { diameter } => (3, diameter),
+    };
+    let action = |a: ProbeAction| match a {
+        ProbeAction::SetOffset { offset } => (0, f64::from(offset)),
+        ProbeAction::Check { tolerance } => (1, tolerance),
+    };
+    let same = a.len() == b.len()
+        && a.iter().zip(&b).all(|(p, q)| {
+            let (k, v) = value(p.0);
+            let (l, w) = value(q.0);
+            let (m, x) = action(p.1);
+            let (n, y) = action(q.1);
+            k == l && m == n && near(v, w) && near(x, y)
+        });
+    (!same).then(|| {
+        String::from(
+            "the posted G-code does not probe what was planned. The post may be wrong; do not \
+             run it.",
+        )
+    })
 }
 
 /// `None` when the posted program's moves are, in order, the planned ones'
@@ -409,8 +455,13 @@ fn states(program: &Program) -> Vec<State> {
         compensation: None,
     };
     let mut out: Vec<State> = Vec::new();
+    // A probe's protected moves cut nothing.
+    let mut probing = false;
     for step in program.operations.iter().flat_map(|o| &o.steps) {
         match step {
+            Step::Event(Event::ProbeOn) => probing = true,
+            Step::Event(Event::ProbeOff) => probing = false,
+            Step::Move(_) if probing => {}
             Step::Event(Event::ToolChange { number, .. }) => now.tool = Some(*number),
             Step::Event(Event::SpindleOn { rpm, direction }) => {
                 now.spindle = Some((*rpm, *direction));

@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use cndt_cam_core::{
-    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
-    SpindleDirection, Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, ProbeAction,
+    ProbeFeature, Program, SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 use cndt_post::{Post, PostError, UNKNOWN_HEIGHT, check_clear, read_back};
@@ -915,4 +915,101 @@ fn a_post_without_compensation_codes_refuses_it() {
         error.to_string().contains("no cutter compensation codes"),
         "{error}"
     );
+}
+
+/// Probes a face in Z to set G54 and a bore as a check (decision 0071).
+fn probing() -> Program {
+    let measure = |feature, action| {
+        Step::Event(Event::Probe {
+            feature,
+            action,
+            touch: vec![p(10.0, 10.0, 0.0)],
+        })
+    };
+    let travel = |x: f64, y: f64, z: f64| cut(x, y, z, 2000.0);
+    Program {
+        name: String::from("Probe"),
+        number: 1004,
+        work_offset: 1,
+        operations: vec![Operation {
+            name: String::from("Probe"),
+            steps: vec![
+                Step::Event(Event::ToolChange {
+                    number: 25,
+                    description: String::from("6 mm probe"),
+                }),
+                rapid(10.0, 10.0, 20.0),
+                Step::Event(Event::ProbeOn),
+                travel(10.0, 10.0, 5.0),
+                measure(
+                    ProbeFeature::SurfaceZ { at: 0.0 },
+                    ProbeAction::SetOffset { offset: 1 },
+                ),
+                travel(10.0, 10.0, 20.0),
+                travel(30.0, 10.0, -4.0),
+                measure(
+                    ProbeFeature::Bore { diameter: 12.0 },
+                    ProbeAction::Check { tolerance: 0.05 },
+                ),
+                travel(30.0, 10.0, 20.0),
+                Step::Event(Event::ProbeOff),
+            ],
+        }],
+    }
+}
+
+#[test]
+fn probing_matches_golden_and_reads_back() {
+    for id in ["fanuc-mill", "haas-mill"] {
+        let program = probing();
+        compare(id, &format!("{id}-probe"), &program);
+        let post = load(id);
+        let output = post.run(&program, APP_VERSION).unwrap();
+        let back = post.read_back(&output).unwrap();
+        back.validate().unwrap();
+        let measured: Vec<(ProbeFeature, ProbeAction)> = back.operations[0]
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Event(Event::Probe {
+                    feature, action, ..
+                }) => Some((*feature, *action)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            measured,
+            [
+                (
+                    ProbeFeature::SurfaceZ { at: 0.0 },
+                    ProbeAction::SetOffset { offset: 1 }
+                ),
+                (
+                    ProbeFeature::Bore { diameter: 12.0 },
+                    ProbeAction::Check { tolerance: 0.05 }
+                ),
+            ],
+            "{id}"
+        );
+        assert_eq!(check_clear(&output), None, "{id}");
+    }
+}
+
+#[test]
+fn a_post_without_probing_refuses_it_and_it_is_never_proved_out() {
+    let error = load("linuxcnc-mill")
+        .run(&probing(), APP_VERSION)
+        .unwrap_err();
+    assert!(error.to_string().contains("no probing cycles"), "{error}");
+    assert!(probing().lifted(50.0).unwrap_err().contains("probes"));
+    let mut spinning = probing();
+    spinning.operations[0].steps.insert(
+        3,
+        Step::Event(Event::SpindleOn {
+            rpm: 100.0,
+            direction: SpindleDirection::Clockwise,
+        }),
+    );
+    let error = load("haas-mill").run(&spinning, APP_VERSION).unwrap_err();
+    assert!(error.to_string().contains("probe off first"), "{error}");
 }

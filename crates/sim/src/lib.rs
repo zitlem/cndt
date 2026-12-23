@@ -502,6 +502,7 @@ pub fn simulate_controlled(
         tool: None,
         position: None,
         moved: false,
+        probing: false,
         removed: 0.0,
         collisions: Vec::new(),
         gouges: BTreeMap::new(),
@@ -610,6 +611,8 @@ struct Sim<'a> {
     tool: Option<Tool>,
     position: Option<Point3>,
     moved: bool,
+    /// Whether the touch probe is on, so straight moves cut nothing.
+    probing: bool,
     removed: f64,
     collisions: Vec<Finding>,
     /// The deepest gouge of each operation, by its index.
@@ -618,6 +621,10 @@ struct Sim<'a> {
     rapid_length: f64,
     cut_minutes: f64,
 }
+
+/// How far short of contact a probing approach is checked: the grid's cells
+/// cannot say more.
+const PROBE_SHORT: f64 = 0.75;
 
 impl Sim<'_> {
     fn step(
@@ -633,6 +640,25 @@ impl Sim<'_> {
                 self.highest = self.heights.iter().copied().fold(f64::MIN, f64::max);
             }
             Step::Event(Event::Home) => self.position = None,
+            Step::Event(Event::ProbeOn) => self.probing = true,
+            Step::Event(Event::ProbeOff) => self.probing = false,
+            // The approach of each touch, short of contact, and back.
+            Step::Event(Event::Probe { touch, .. }) => {
+                if let Some(from) = self.position {
+                    for &point in touch {
+                        let (dx, dy, dz) = (point.x - from.x, point.y - from.y, point.z - from.z);
+                        let length = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let short = ((length - PROBE_SHORT) / length.max(1e-9)).max(0.0);
+                        let near = Point3::new(
+                            from.x + dx * short,
+                            from.y + dy * short,
+                            from.z + dz * short,
+                        );
+                        self.line(near, Kind::Rapid, None, at);
+                        self.line(from, Kind::Rapid, None, at);
+                    }
+                }
+            }
             Step::Event(Event::Index { .. } | Event::WorkOffset { .. }) => {
                 if self.moved {
                     return Err(SimError::SeveralSides);
@@ -641,6 +667,10 @@ impl Sim<'_> {
             }
             Step::Event(_) | Step::Move(Move::Dwell { .. }) => {}
             Step::Move(Move::Rapid { to }) => self.line(*to, Kind::Rapid, None, at),
+            // A protected positioning move of the probe cuts nothing.
+            Step::Move(Move::Linear { to, .. }) if self.probing => {
+                self.line(*to, Kind::Rapid, None, at);
+            }
             Step::Move(Move::Linear { to, feed }) => self.line(*to, Kind::Cut, Some(*feed), at),
             Step::Move(Move::Arc {
                 to,

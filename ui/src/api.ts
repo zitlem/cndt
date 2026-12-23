@@ -161,6 +161,7 @@ export interface BodyView {
 
 export type CamOperation =
   | { type: "holes" }
+  | { type: "probe"; face: string; set_offset?: boolean; tolerance?: number; tool?: number }
   | { type: "engrave"; sketch: number; depth?: number; tool?: number }
   | { type: "face"; tool?: number }
   | { type: "waterline"; tool?: number; stepdown?: number }

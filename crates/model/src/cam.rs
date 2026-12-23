@@ -36,6 +36,8 @@ pub enum ToolKind {
     FaceMill,
     /// A 90° chamfer mill.
     ChamferMill,
+    /// A touch probe; its diameter is the stylus ball's (decision 0071).
+    Probe,
 }
 
 /// A tool in the library, with its cutting data.
@@ -127,6 +129,9 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
         // One tooth on a neck.
         ToolKind::ThreadMill { pitch } => (*pitch, 3.0 * d + 15.0, 0.7 * d, holder(d)),
         ToolKind::ChamferMill => (d / 2.0 + 2.0, 30.0, d, holder(d)),
+        // A stylus on a probe body; nothing of it cuts, so nothing of it
+        // counts as rubbing.
+        ToolKind::Probe => (50.0, 50.0, d, (40.0, 80.0)),
     };
     Assembly {
         flute_length: flute,
@@ -657,6 +662,22 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<f64>,
         /// The tool; by default the library's first chamfer mill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
+    /// Measures one face with a touch probe (decision 0071): a flat face
+    /// square to X, Y or Z, or the wall of a round hole.
+    Probe {
+        /// The face, by its persistent name.
+        face: String,
+        /// Write the measurement into the setup's work offset instead of
+        /// checking it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        set_offset: bool,
+        /// For a check: the most it may be out, in millimetres; 0.05.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
+        /// The probe; by default the library's first.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
@@ -1330,7 +1351,9 @@ impl Cam {
                 ("spindle speed", tool.rpm),
                 ("feed", tool.feed),
             ] {
-                if !(value.is_finite() && value > 0.0) {
+                // A probe never turns, so its spindle speed may be zero.
+                let still = tool.kind == ToolKind::Probe && what == "spindle speed";
+                if !(value.is_finite() && (value > 0.0 || still && value >= 0.0)) {
                     return Err(format!(
                         "tool {number}'s {what} must be more than zero, not {value}"
                     ));

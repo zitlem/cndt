@@ -50,6 +50,11 @@ function specs(op: OpDefinition): Spec[] {
         { key: "pattern", kind: "choice", choices: ["parallel", "spiral", "radial", "scallop", "morph"] },
         { key: "curves", kind: "number", length: false },
       ];
+    case "probe":
+      return [
+        { key: "set_offset", kind: "flag" },
+        { key: "tolerance", kind: "number", length: true },
+      ];
     case "engrave":
       return [{ key: "depth", kind: "number", length: true }];
     default:

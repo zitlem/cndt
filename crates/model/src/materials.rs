@@ -84,7 +84,7 @@ pub const fn usual_flutes(kind: &ToolKind) -> u32 {
         ToolKind::BallMill | ToolKind::Drill | ToolKind::SpotDrill => 2,
         ToolKind::FaceMill | ToolKind::ChamferMill => 4,
         ToolKind::Reamer => 6,
-        ToolKind::ThreadMill { .. } | ToolKind::Tap { .. } => 1,
+        ToolKind::ThreadMill { .. } | ToolKind::Tap { .. } | ToolKind::Probe => 1,
     }
 }
 
@@ -98,7 +98,7 @@ pub fn cutting_data(
     max_rpm: f64,
 ) -> Option<(f64, f64)> {
     let d = tool.diameter;
-    if !(d > 0.0 && max_rpm >= 10.0) {
+    if tool.kind == ToolKind::Probe || !(d > 0.0 && max_rpm >= 10.0) {
         return None;
     }
     let speed = match tooling {

@@ -994,6 +994,8 @@ function operationText(op: CamOperation): string {
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
+    case "probe":
+      return op.set_offset ? text.opProbeSet : text.opProbeCheck;
     case "engrave":
       return text.opEngrave(current?.document.sketches?.[String(op.sketch)]?.name ?? String(op.sketch));
     case "surface":
@@ -1137,6 +1139,7 @@ const pickPrompts: Record<string, string> = {
   trochoidal: text.pickTrochoidal,
   adaptive: text.pickAdaptive,
   chamfer: text.pickChamfer,
+  probe: text.pickProbe,
 };
 
 /** A CAM operation waiting for its face to be picked. */
@@ -1448,6 +1451,7 @@ function renderSetups(state: DocumentState): void {
       ["holes", text.addHoles],
       ["chamfer", text.addChamfer],
       ["engrave", text.addEngrave],
+      ["probe", text.addProbe],
     ]) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";

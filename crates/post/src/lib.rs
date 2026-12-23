@@ -24,8 +24,8 @@ pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
 use std::fmt;
 
 use cndt_cam_core::{
-    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Program, SpindleDirection,
-    Step, ToolpathError,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, ProbeAction, ProbeFeature,
+    Program, SpindleDirection, Step, ToolpathError,
 };
 use cndt_geom::Point3;
 use serde::Deserialize;
@@ -50,10 +50,39 @@ pub struct PostDefinition {
     /// into rapid and feed moves, and cannot tap.
     #[serde(default)]
     pub cycles: Option<Cycles>,
+    /// Touch probe cycles (decision 0071). A post without them refuses a
+    /// program that probes.
+    #[serde(default)]
+    pub probe: Option<ProbeCodes>,
     /// A Rhai script that rewrites blocks and adds header comments
     /// (decision 0037).
     #[serde(default)]
     pub script: Option<String>,
+}
+
+/// Templates for touch probing. `{x}`, `{y}`, `{z}` are positions, `{at}` a
+/// nominal face, `{diameter}` a bore, `{action}` the `set` or `check` words.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeCodes {
+    /// Switches the probe on.
+    pub on: Vec<String>,
+    /// Switches it off.
+    pub off: Vec<String>,
+    /// A protected positioning move: `{x}`, `{y}`, `{z}`, `{feed}`.
+    pub travel: String,
+    /// A face square to X: `{at}`, `{action}`.
+    pub surface_x: String,
+    /// A face square to Y.
+    pub surface_y: String,
+    /// A face square to Z.
+    pub surface_z: String,
+    /// A hole from its axis: `{diameter}`, `{action}`.
+    pub bore: String,
+    /// Writes a work offset: `{offset}`, 1 being G54.
+    pub set: String,
+    /// Checks a size: `{tolerance}`.
+    pub check: String,
 }
 
 /// The words for each unit system (decision 0055). `{units}` in a start line
@@ -70,6 +99,10 @@ pub struct UnitCodes {
 /// Written in the header of a program that uses cutter compensation.
 const COMPENSATION_NOTE: &str = "Cutter compensation: the control's D value for each \
      compensated tool must hold wear only, 0 for a new tool";
+
+/// Written in the header of a program that probes.
+const PROBE_NOTE: &str = "Probing: macros O9810 to O9833 must be installed and the probe \
+     calibrated. Watch the first run with the feed override low";
 
 /// Millimetres in an inch, exactly.
 const INCH: f64 = 25.4;
@@ -502,6 +535,14 @@ impl Post {
                 if compensated {
                     out.comment(COMPENSATION_NOTE);
                 }
+                let probes = program
+                    .operations
+                    .iter()
+                    .flat_map(|o| &o.steps)
+                    .any(|s| matches!(s, Step::Event(Event::ProbeOn)));
+                if probes {
+                    out.comment(PROBE_NOTE);
+                }
             } else {
                 let line = out.lengths(&fill(line, &values));
                 out.block(&line);
@@ -789,6 +830,44 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
         ])
         .collect();
     let mut checks = checks;
+    if let Some(probe) = &def.probe {
+        checks.extend(
+            probe
+                .on
+                .iter()
+                .chain(&probe.off)
+                .map(|line| ("probe.on", line.as_str(), &[][..])),
+        );
+        checks.extend([
+            (
+                "probe.travel",
+                probe.travel.as_str(),
+                &["x", "y", "z", "feed"][..],
+            ),
+            (
+                "probe.surface_x",
+                probe.surface_x.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.surface_y",
+                probe.surface_y.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.surface_z",
+                probe.surface_z.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.bore",
+                probe.bore.as_str(),
+                &["diameter", "action"][..],
+            ),
+            ("probe.set", probe.set.as_str(), &["offset"][..]),
+            ("probe.check", probe.check.as_str(), &["tolerance"][..]),
+        ]);
+    }
     let hole = &["x", "y", "z", "r", "feed"][..];
     let peck = &["x", "y", "z", "r", "feed", "peck"][..];
     if let Some(cycles) = &def.cycles {
@@ -943,6 +1022,8 @@ struct Output<'a> {
     pending_length_compensation: Option<u32>,
     /// The spindle speed last set, for rigid tapping.
     rpm: f64,
+    /// Whether the probe is on: moves are then written as protected ones.
+    probing: bool,
     /// The cutter compensation word waiting for its lead-in or lead-out.
     pending_comp: Option<String>,
     /// The tool in the spindle, to compensate again after going home.
@@ -966,6 +1047,7 @@ impl<'a> Output<'a> {
             feed: None,
             pending_length_compensation: None,
             rpm: 0.0,
+            probing: false,
             pending_comp: None,
             tool: None,
             inch: false,
@@ -1102,6 +1184,23 @@ impl<'a> Output<'a> {
                     ));
                 }
             }
+        }
+        if let (true, Move::Linear { to, feed }) = (self.probing, motion) {
+            let Some(probe) = self.def.probe.clone() else {
+                return Err(String::from("it has no probing cycles"));
+            };
+            let line = fill(
+                &probe.travel,
+                &[
+                    ("x", &self.coordinate(to.x)),
+                    ("y", &self.coordinate(to.y)),
+                    ("z", &self.coordinate(to.z)),
+                    ("feed", &self.feed_rate(*feed)),
+                ],
+            );
+            self.block(&line);
+            self.position = Some(*to);
+            return Ok(());
         }
         let codes = &self.def.codes;
         match motion {
@@ -1419,6 +1518,47 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::ProbeOn | Event::ProbeOff => {
+                let Some(probe) = self.def.probe.clone() else {
+                    return Err(String::from(
+                        "it has no probing cycles; use a post that has them or remove the probing",
+                    ));
+                };
+                let on = matches!(event, Event::ProbeOn);
+                for line in if on { &probe.on } else { &probe.off } {
+                    self.block(line);
+                }
+                self.probing = on;
+                // The macros move the tool and change modal codes.
+                self.reset_modal();
+            }
+            Event::Probe {
+                feature, action, ..
+            } => {
+                let Some(probe) = self.def.probe.clone() else {
+                    return Err(String::from("it has no probing cycles"));
+                };
+                let action = match *action {
+                    ProbeAction::SetOffset { offset } => {
+                        fill(&probe.set, &[("offset", &offset.to_string())])
+                    }
+                    ProbeAction::Check { tolerance } => {
+                        fill(&probe.check, &[("tolerance", &self.coordinate(tolerance))])
+                    }
+                };
+                let (template, key, value) = match *feature {
+                    ProbeFeature::SurfaceX { at } => (&probe.surface_x, "at", at),
+                    ProbeFeature::SurfaceY { at } => (&probe.surface_y, "at", at),
+                    ProbeFeature::SurfaceZ { at } => (&probe.surface_z, "at", at),
+                    ProbeFeature::Bore { diameter } => (&probe.bore, "diameter", diameter),
+                };
+                let line = fill(
+                    template,
+                    &[(key, &self.coordinate(value)), ("action", &action)],
+                );
+                self.block(&line);
+                self.reset_modal();
+            }
         }
         Ok(())
     }

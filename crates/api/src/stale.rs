@@ -90,6 +90,7 @@ fn tool_of(operation: &OperationDef) -> Option<u32> {
         | OperationDef::Waterline { tool, .. }
         | OperationDef::Pencil { tool }
         | OperationDef::Engrave { tool, .. }
+        | OperationDef::Probe { tool, .. }
         | OperationDef::Face { tool } => *tool,
     }
 }

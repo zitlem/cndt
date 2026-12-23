@@ -1662,7 +1662,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil or engrave",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave or probe",
                     },
                     ArgSpec {
                         name: "width",
@@ -1741,6 +1741,18 @@ impl Registry {
                         kind: ArgKind::Id,
                         required: false,
                         description: "For morph: the sketch holding the two curves.",
+                    },
+                    ArgSpec {
+                        name: "set_offset",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For probe: write what is measured into the setup's work offset.",
+                    },
+                    ArgSpec {
+                        name: "tolerance",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For probe checks: the most it may be out in mm (default 0.05).",
                     },
                     ArgSpec {
                         name: "rest",
@@ -1897,6 +1909,17 @@ impl Registry {
                                 None
                             },
                         },
+                        "probe" => cndt_model::cam::OperationDef::Probe {
+                            face: text(args, "face")?,
+                            set_offset: args.contains_key("set_offset")
+                                && boolean(args, "set_offset")?,
+                            tolerance: optional_number(args, "tolerance")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                        },
                         "face" => cndt_model::cam::OperationDef::Face {
                             tool: if args.contains_key("tool") {
                                 Some(id(args, "tool")?)
@@ -2037,7 +2060,7 @@ impl Registry {
                         name: "kind",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill or chamfer_mill.",
+                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill, chamfer_mill or probe.",
                     },
                     ArgSpec {
                         name: "thread",
@@ -3710,6 +3733,7 @@ fn tool_kind(args: &Map<String, Value>) -> Result<cndt_model::cam::ToolKind, Str
         "end_mill" => K::EndMill,
         "ball_mill" => K::BallMill,
         "face_mill" => K::FaceMill,
+        "probe" => cndt_model::cam::ToolKind::Probe,
         "chamfer_mill" => K::ChamferMill,
         other => {
             return Err(format!(

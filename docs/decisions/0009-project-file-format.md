@@ -410,3 +410,10 @@ A surface operation may hold `"pattern"` and `"curves"` (decision 0070).
 
 - **Why a version bump:** a version 60 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 62
+
+A tool's kind may be `{"type": "probe"}`, and an operation `{"type": "probe", "face", "set_offset", "tolerance", "tool"}` (decision 0071).
+
+- **Why a version bump:** a version 61 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
