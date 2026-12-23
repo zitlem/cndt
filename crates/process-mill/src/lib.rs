@@ -12,6 +12,7 @@
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
 mod adaptive;
+mod lead;
 mod surface;
 
 use std::borrow::Cow;
@@ -23,7 +24,7 @@ use cndt_cam_core::{
     SpindleDirection, Step,
 };
 use cndt_geom::Point3;
-use cndt_model::cam::{FlipAxis, OperationDef, SetupDef, Side};
+use cndt_model::cam::{EntryStyle, FlipAxis, LeadStyle, OperationDef, SetupDef, Side};
 use cndt_model::{Document, Feature, FeatureId, FrameStatus, HoleDepth, Rebuilt, threads};
 
 pub use cndt_model::cam::{Tool, ToolKind};
@@ -1081,6 +1082,7 @@ fn contour(
     tool: Option<u32>,
     depth: Option<f64>,
     compensation: bool,
+    approach: Approach,
 ) -> Result<Operation, CamError> {
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
     let (number, cutter) = match tool {
@@ -1192,9 +1194,45 @@ fn contour(
     // Outward from a clockwise loop is to the left of travel.
     let length = (end.x - start.x).hypot(end.y - start.y);
     let (ux, uy) = ((end.x - start.x) / length, (end.y - start.y) / length);
-    let lead = document.cam().stock.map_or(0.0, |s| s.side) + 2.0;
-    let entry = Point3::new(round3(mid.x - uy * lead), round3(mid.y + ux * lead), 0.0);
-
+    let side = document.cam().stock.map_or(0.0, |s| s.side);
+    let size = approach.size()?;
+    let (radius, lead_length) = match approach.lead {
+        LeadStyle::Line => {
+            let lead = size.unwrap_or(side + 2.0);
+            if lead < side + 0.5 {
+                return Err(CamError::Contour(format!(
+                    "the lead must be at least {} mm to start outside the stock",
+                    round3(side + 0.5)
+                )));
+            }
+            (None, lead)
+        }
+        LeadStyle::Arc => {
+            let radius = size.unwrap_or((cutter.diameter / 2.0).min(length / 2.0));
+            if radius > length / 2.0 + 1e-9 {
+                return Err(CamError::Contour(format!(
+                    "the lead's radius must be at most {} mm, half the side it starts on",
+                    round3(length / 2.0)
+                )));
+            }
+            (Some(radius), side + 2.0)
+        }
+    };
+    let lead_in = lead::lead_in(mid, [ux, uy], radius, lead_length);
+    let lead_out = lead::lead_out(mid, [ux, uy], radius, lead_length);
+    let entry = lead_in.first().map_or(mid, lead::start_of);
+    let exit = lead_out.last().map_or(mid, lead::end_of);
+    let mut moves_outside = lead_in.clone();
+    moves_outside.extend(lead_out.iter().copied());
+    moves_outside.push(Piece::Line {
+        start: exit,
+        end: entry,
+    });
+    if lead::gouges(&moves_outside, &path, true) {
+        return Err(CamError::Contour(String::from(
+            "the lead-in or lead-out would cut into the part; use a smaller lead",
+        )));
+    }
     let passes = ((total / (cutter.diameter * CONTOUR_DEPTH_PER_PASS)).ceil() as usize).max(1);
     let levels: Vec<f64> = (1..=passes)
         .map(|k| round3(-total * k as f64 / passes as f64))
@@ -1229,45 +1267,88 @@ fn contour(
         }),
     ];
     let plunge = cutter.feed / 3.0;
+    let lap: f64 = path.iter().map(piece_length).sum();
+    // Ramps and helices start from the level above, the first from the top
+    // of the stock.
+    let mut above = round3(stock_top.max(0.0));
+    let mut height = round3(stock_top + setup.clearance);
+    // Out in the air, further from the wall than the entry.
+    let helix_radius = cutter.diameter / 4.0;
+    let helix_center = at(
+        Point3::new(
+            entry.x - uy * helix_radius,
+            entry.y + ux * helix_radius,
+            0.0,
+        ),
+        0.0,
+    );
     for z in levels {
-        steps.push(Step::Move(Move::Linear {
-            to: at(entry, z),
-            feed: plunge,
-        }));
+        // The height the lead in is made at.
+        let from = match approach.entry {
+            EntryStyle::Ramp => above,
+            _ => z,
+        };
+        // Down to where the entry starts, unless the tool is there already:
+        // a move of no length would be left out of the posted program.
+        let start = if approach.entry == EntryStyle::Helix {
+            above
+        } else {
+            from
+        };
+        if height.total_cmp(&start).is_ne() {
+            steps.push(Step::Move(Move::Linear {
+                to: at(entry, start),
+                feed: plunge,
+            }));
+        }
+        if approach.entry == EntryStyle::Helix {
+            steps.extend(lead::helix(
+                entry,
+                helix_center,
+                above,
+                z,
+                RAMP_DEGREES,
+                plunge,
+            ));
+        }
+        height = z;
         if compensation {
             steps.push(compensation_on(number));
         }
-        steps.push(Step::Move(Move::Linear {
-            to: at(mid, z),
-            feed: cutter.feed,
-        }));
+        for piece in &lead_in {
+            steps.push(Step::Move(piece_move(piece, from, cutter.feed)));
+        }
+        if approach.entry == EntryStyle::Ramp {
+            // Down along the wall, then once round at the level.
+            let per_lap = lap * RAMP_DEGREES.to_radians().tan();
+            let laps = ((above - z) / per_lap).ceil().max(1.0) as usize;
+            let total = lap * laps as f64;
+            let mut travelled = 0.0;
+            for _ in 0..laps {
+                for piece in &path {
+                    travelled += piece_length(piece);
+                    let h = above - (above - z) * (travelled / total).min(1.0);
+                    steps.push(Step::Move(piece_move(piece, h, plunge)));
+                }
+            }
+        }
         for piece in &path {
-            steps.push(Step::Move(match *piece {
-                Piece::Line { end, .. } => Move::Linear {
-                    to: at(end, z),
-                    feed: cutter.feed,
-                },
-                Piece::Arc {
-                    end, center, ccw, ..
-                } => Move::Arc {
-                    to: at(end, z),
-                    center: at(center, z),
-                    direction: if ccw {
-                        ArcDirection::CounterClockwise
-                    } else {
-                        ArcDirection::Clockwise
-                    },
-                    feed: cutter.feed,
-                },
+            steps.push(Step::Move(piece_move(piece, z, cutter.feed)));
+        }
+        for (k, piece) in lead_out.iter().enumerate() {
+            // Compensation ends over the straight line out.
+            if compensation && k + 1 == lead_out.len() {
+                steps.push(Step::Event(Event::CompensationOff));
+            }
+            steps.push(Step::Move(piece_move(piece, z, cutter.feed)));
+        }
+        if at(exit, z) != at(entry, z) {
+            steps.push(Step::Move(Move::Linear {
+                to: at(entry, z),
+                feed: cutter.feed,
             }));
         }
-        if compensation {
-            steps.push(Step::Event(Event::CompensationOff));
-        }
-        steps.push(Step::Move(Move::Linear {
-            to: at(entry, z),
-            feed: cutter.feed,
-        }));
+        above = z;
     }
     steps.push(Step::Move(Move::Rapid {
         to: at(entry, safe),
@@ -1277,6 +1358,33 @@ fn contour(
         name: format!("Contour {} mm deep", round3(total)),
         steps,
     })
+}
+
+/// How an operation's finishing cut approaches the wall and gets down
+/// (decision 0059).
+#[derive(Debug, Clone, Copy, Default)]
+struct Approach {
+    lead: LeadStyle,
+    size: Option<f64>,
+    entry: EntryStyle,
+}
+
+impl Approach {
+    fn is_default(self) -> bool {
+        self.lead.is_line() && self.size.is_none() && self.entry.is_auto()
+    }
+
+    /// The lead's size, if one was given, checked.
+    fn size(self) -> Result<Option<f64>, CamError> {
+        match self.size {
+            Some(size) if !(size.is_finite() && size >= COMPENSATION_LEAD) => {
+                Err(CamError::Contour(format!(
+                    "the lead's size must be at least {COMPENSATION_LEAD} mm, not {size}"
+                )))
+            }
+            size => Ok(size),
+        }
+    }
 }
 
 /// Turns wear compensation on (decision 0058): climb milling with a
@@ -1597,6 +1705,68 @@ fn piece_length(piece: &Piece) -> f64 {
         .sum()
 }
 
+/// The centre of a helix down to the start of the innermost loop: to the
+/// left of travel, far enough from every wall that the whole circle stays
+/// where the pocket is cleared.
+fn pocket_helix(
+    kernel: &dyn cndt_kernel::Kernel,
+    body: &cndt_kernel::Body,
+    setup: &Setup,
+    floor: u32,
+    innermost: &[Piece],
+    r: f64,
+    finish: f64,
+) -> Result<Point3, CamError> {
+    let no_room = || {
+        CamError::Contour(String::from(
+            "there is no room for a helix in this pocket; ramp in instead",
+        ))
+    };
+    let first = innermost.first().ok_or_else(no_room)?;
+    let (s, t) = (lead::start_of(first), tangent_at_start(first));
+    let flip = setup.side == Side::Bottom;
+    let walls: Vec<Piece> = kernel
+        .face_outline(body, floor, 0.0)
+        .map_err(|e| CamError::Contour(e.to_string()))?
+        .into_iter()
+        .map(|segment| match segment {
+            cndt_kernel::OutlineSegment::Line { start, end } => Piece::Line {
+                start: setup.program_point(start),
+                end: setup.program_point(end),
+            },
+            cndt_kernel::OutlineSegment::Arc {
+                start,
+                end,
+                center,
+                ccw,
+            } => Piece::Arc {
+                start: setup.program_point(start),
+                end: setup.program_point(end),
+                center: setup.program_point(center),
+                ccw: ccw != flip,
+            },
+        })
+        .collect();
+    [0.9, 0.6, 0.3]
+        .into_iter()
+        .map(|part| r * part)
+        .map(|h| {
+            (
+                h,
+                Point3::new(round3(s.x - t[1] * h), round3(s.y + t[0] * h), 0.0),
+            )
+        })
+        .find(|&(h, center)| {
+            walls
+                .iter()
+                .map(|w| w.distance(center))
+                .fold(f64::INFINITY, f64::min)
+                >= r + finish + h - 0.001
+        })
+        .map(|(_, center)| center)
+        .ok_or_else(no_room)
+}
+
 /// The unit direction of travel at a piece's start.
 fn tangent_at_start(piece: &Piece) -> [f64; 2] {
     let [x, y] = match *piece {
@@ -1658,6 +1828,8 @@ struct PocketOptions {
     adaptive: Option<Option<f64>>,
     /// Wear compensation on the finishing lap (decision 0058).
     compensation: bool,
+    /// Leads and the way down (decision 0059).
+    approach: Approach,
 }
 
 /// Default width adaptive clearing takes, as a fraction of the cutter, and
@@ -2259,6 +2431,7 @@ fn pocket(
         trochoidal,
         adaptive,
         compensation,
+        approach,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
@@ -2270,6 +2443,17 @@ fn pocket(
         return Err(bad(format!(
             "cutter compensation works on the finishing lap: set a finishing allowance of at \
              least {COMPENSATION_LEAD} mm"
+        )));
+    }
+    let lead_size = approach.size()?;
+    if finish <= 0.0 && (!approach.lead.is_line() || lead_size.is_some()) {
+        return Err(bad(String::from(
+            "a pocket's leads are on its finishing lap: set a finishing allowance",
+        )));
+    }
+    if !approach.is_default() && (trochoidal.is_some() || adaptive.is_some() || after.is_some()) {
+        return Err(bad(String::from(
+            "trochoidal, adaptive and rest pockets choose their own leads and entry",
         )));
     }
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
@@ -2356,6 +2540,11 @@ fn pocket(
                 .map(|(n, t)| (*n, t)),
         };
         if let Some((number, cutter)) = chosen {
+            if !approach.is_default() || compensation {
+                return Err(bad(String::from(
+                    "a slot as wide as the cutter has no leads or entry to choose",
+                )));
+            }
             let mid = Point3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, 0.0);
             floor_open(kernel, body, setup, &[a, b, mid], depth)?;
             return Ok(slot_op(number, cutter, setup, a, b, depth, raw_top));
@@ -2482,6 +2671,13 @@ fn pocket(
     let innermost = loops.first().cloned().unwrap_or_default();
     let entry = start(&innermost);
     let lap: f64 = innermost.iter().map(piece_length).sum();
+    let helix = if approach.entry == EntryStyle::Helix {
+        Some(pocket_helix(
+            kernel, body, setup, index, &innermost, r, finish,
+        )?)
+    } else {
+        None
+    };
     let mut steps = vec![
         Step::Event(Event::ToolChange {
             number,
@@ -2520,7 +2716,21 @@ fn pocket(
         }));
         let drop = above - z;
         let per_lap = lap * RAMP_DEGREES.to_radians().tan();
-        if per_lap > 1e-6 {
+        if let Some(center) = helix {
+            steps.extend(lead::helix(
+                entry,
+                center,
+                round3(above),
+                z,
+                RAMP_DEGREES,
+                ramp_feed,
+            ));
+        } else if approach.entry == EntryStyle::Plunge {
+            steps.push(Step::Move(Move::Linear {
+                to: Point3::new(entry.x, entry.y, z),
+                feed: ramp_feed / 2.0,
+            }));
+        } else if per_lap > 1e-6 {
             let laps = (drop / per_lap).ceil().max(1.0) as usize;
             let total = lap * laps as f64;
             let mut travelled = 0.0;
@@ -2566,36 +2776,55 @@ fn pocket(
             to: Point3::new(entry.x, entry.y, bottom),
             feed: ramp_feed,
         }));
-        // Compensation starts and ends the allowance's width inside the
-        // wall path, square to it, where roughing has already cleared.
-        let lead = match wall.first() {
-            Some(first) if compensation => {
+        // Leads start and end inside the wall path, where roughing has
+        // already cleared.
+        let leads = match wall.first() {
+            Some(first) if compensation || !approach.lead.is_line() || lead_size.is_some() => {
                 let t = tangent_at_start(first);
-                Some(Point3::new(s.x - t[1] * finish, s.y + t[0] * finish, 0.0))
+                let (radius, length) = match approach.lead {
+                    LeadStyle::Line => (None, lead_size.unwrap_or(finish)),
+                    LeadStyle::Arc => (Some(lead_size.unwrap_or(r / 2.0)), finish),
+                };
+                let lead_in = lead::lead_in(s, t, radius, length);
+                let lead_out = lead::lead_out(s, t, radius, length);
+                let mut both = lead_in.clone();
+                both.extend(lead_out.iter().copied());
+                if lead::gouges(&both, &wall, false) {
+                    return Err(bad(String::from(
+                        "the lead-in or lead-out would cut into the wall; use a smaller lead",
+                    )));
+                }
+                Some((lead_in, lead_out))
             }
             _ => None,
         };
         let at = |p: Point3| Point3::new(round3(p.x), round3(p.y), bottom);
-        if let Some(lead) = lead {
-            steps.push(Step::Move(Move::Linear {
-                to: at(lead),
-                feed: cutter.feed,
-            }));
-            steps.push(compensation_on(number));
-        }
+        let from = leads
+            .as_ref()
+            .and_then(|(i, _)| i.first())
+            .map_or(s, lead::start_of);
         steps.push(Step::Move(Move::Linear {
-            to: at(s),
+            to: at(from),
             feed: cutter.feed,
         }));
+        if let Some((lead_in, _)) = &leads {
+            if compensation {
+                steps.push(compensation_on(number));
+            }
+            for piece in lead_in {
+                steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+            }
+        }
         for piece in &wall {
             steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
         }
-        if let Some(lead) = lead {
-            steps.push(Step::Event(Event::CompensationOff));
-            steps.push(Step::Move(Move::Linear {
-                to: at(lead),
-                feed: cutter.feed,
-            }));
+        if let Some((_, lead_out)) = &leads {
+            for (k, piece) in lead_out.iter().enumerate() {
+                if compensation && k + 1 == lead_out.len() {
+                    steps.push(Step::Event(Event::CompensationOff));
+                }
+                steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+            }
         }
         steps.push(Step::Move(Move::Linear {
             to: Point3::new(entry.x, entry.y, bottom),
@@ -3676,9 +3905,21 @@ pub fn detect(
             .and_then(|(index, _, _)| unique(*index));
         if let Some(face) = far {
             match contour(
-                document, rebuilt, kernel, &setup, &library, &face, None, None, false,
+                document,
+                rebuilt,
+                kernel,
+                &setup,
+                &library,
+                &face,
+                None,
+                None,
+                false,
+                Approach::default(),
             ) {
                 Ok(_) => operations.push(OperationDef::Contour {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     compensation: false,
                     face,
                     tool: None,
@@ -3713,6 +3954,9 @@ pub fn detect(
             PocketOptions::default(),
         ) {
             Ok(_) => operations.push(OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
                 compensation: false,
                 floor,
                 tool: None,
@@ -4042,6 +4286,9 @@ fn plan_entry(
                 adaptive,
                 step,
                 compensation,
+                lead,
+                lead_size,
+                entry: down,
             } => {
                 if step.is_some() && !(trochoidal || adaptive) {
                     return Err(CamError::Contour(String::from(
@@ -4079,8 +4326,19 @@ fn plan_entry(
                         trochoidal: trochoidal.then_some(step),
                         adaptive: adaptive.then_some(step),
                         compensation,
+                        approach: Approach {
+                            lead,
+                            size: lead_size,
+                            entry: down,
+                        },
                     },
                 )?;
+                if down == EntryStyle::Plunge {
+                    notes.push(String::from(
+                        "A pocket plunges straight down: its end mill must be able to cut on \
+                         its end (centre cutting).",
+                    ));
+                }
                 let used = planned.steps.iter().find_map(|step| match step {
                     Step::Event(Event::ToolChange { number, .. }) => library.tools.get(number),
                     _ => None,
@@ -4095,6 +4353,9 @@ fn plan_entry(
                 tool,
                 depth,
                 compensation,
+                lead,
+                lead_size,
+                entry: down,
             } => {
                 program.operations.push(contour(
                     document,
@@ -4106,6 +4367,11 @@ fn plan_entry(
                     tool,
                     depth,
                     compensation,
+                    Approach {
+                        lead,
+                        size: lead_size,
+                        entry: down,
+                    },
                 )?);
             }
             OperationDef::Surface { tool, stepover } => {
@@ -4843,6 +5109,9 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup: top,
             operation: OperationDef::Contour {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
                 compensation: false,
                 face: bottom,
                 tool: None,
@@ -5169,6 +5438,9 @@ mod tests {
 
     fn contour_with(face: String, tool: Option<u32>, depth: Option<f64>) -> OperationDef {
         OperationDef::Contour {
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
             compensation: false,
             face,
             tool,
@@ -5184,6 +5456,9 @@ mod tests {
     fn compensation_wraps_each_contour_level_and_leaves_the_path_alone() {
         let plan = |compensation: bool| {
             plan_one(|faces| OperationDef::Contour {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
                 face: bottom_face(faces),
                 tool: None,
                 depth: None,
@@ -5221,6 +5496,9 @@ mod tests {
     fn pocket_compensation_needs_a_finishing_lap() {
         let pocket = |finish| {
             plan_one(|faces| OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
                 floor: bottom_face(faces),
                 tool: None,
                 finish,
@@ -5233,6 +5511,75 @@ mod tests {
         };
         let error = pocket(None).unwrap_err().to_string();
         assert!(error.contains("finishing allowance"), "{error}");
+    }
+
+    #[test]
+    fn arc_leads_ramps_and_helices_make_valid_toolpaths() {
+        for entry in [
+            EntryStyle::Auto,
+            EntryStyle::Plunge,
+            EntryStyle::Ramp,
+            EntryStyle::Helix,
+        ] {
+            let planned = plan_one(|faces| OperationDef::Contour {
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: true,
+                lead: LeadStyle::Arc,
+                lead_size: Some(4.0),
+                entry,
+            })
+            .unwrap();
+            planned.program.validate().unwrap();
+            let steps = &planned.program.operations[0].steps;
+            let arcs = steps
+                .iter()
+                .filter(|s| matches!(s, Step::Move(Move::Arc { center, .. }) if center.z < 0.0))
+                .count();
+            assert!(arcs >= 4, "{entry:?}: {arcs}");
+        }
+    }
+
+    #[test]
+    fn a_lead_that_starts_inside_the_stock_or_is_too_big_is_refused() {
+        let contour = |lead, size| {
+            plan_one(|faces| OperationDef::Contour {
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: false,
+                lead,
+                lead_size: Some(size),
+                entry: EntryStyle::Auto,
+            })
+            .unwrap_err()
+            .to_string()
+        };
+        assert!(contour(LeadStyle::Line, 1.0).contains("outside the stock"));
+        assert!(contour(LeadStyle::Arc, 900.0).contains("half the side"));
+        assert!(contour(LeadStyle::Arc, -1.0).contains("at least"));
+    }
+
+    #[test]
+    fn a_lead_across_the_path_is_a_gouge() {
+        let square: Vec<Piece> = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+            .windows(2)
+            .map(|w| Piece::Line {
+                start: Point3::new(w[0].0, w[0].1, 0.0),
+                end: Point3::new(w[1].0, w[1].1, 0.0),
+            })
+            .chain([Piece::Line {
+                start: Point3::new(10.0, 0.0, 0.0),
+                end: Point3::new(0.0, 0.0, 0.0),
+            }])
+            .collect();
+        let into = [Piece::Line {
+            start: Point3::new(5.0, 5.0, 0.0),
+            end: Point3::new(5.0, 10.0, 0.0),
+        }];
+        assert!(lead::gouges(&into, &square, true));
+        assert!(!lead::gouges(&into, &square, false));
     }
 
     #[test]
@@ -5392,6 +5739,9 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup,
             operation: OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
                 compensation: false,
                 floor,
                 tool,
@@ -5520,6 +5870,9 @@ mod tests {
     #[test]
     fn a_pocket_of_a_face_that_is_gone_or_has_no_walls_is_refused_with_words() {
         let got = plan_one(|_| OperationDef::Pocket {
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
             compensation: false,
             floor: String::from("f9/nothing/0"),
             tool: None,
@@ -5536,6 +5889,9 @@ mod tests {
         );
         // The block's bottom is the outside of the part, not a pocket floor.
         let got = plan_one(|f| OperationDef::Pocket {
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
             compensation: false,
             floor: bottom_face(f),
             tool: None,

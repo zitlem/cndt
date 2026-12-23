@@ -1300,6 +1300,24 @@ impl Registry {
                         description: "For contour, and pocket with a finish allowance: cutter compensation (G41) with a wear offset on the finishing pass.",
                     },
                     ArgSpec {
+                        name: "lead",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For contour and a pocket's finishing lap: line (default) or arc lead-in and lead-out.",
+                    },
+                    ArgSpec {
+                        name: "lead_size",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For lead: the arc's radius or the line's length in mm.",
+                    },
+                    ArgSpec {
+                        name: "entry",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For contour and pocket: auto (default), plunge, ramp or helix.",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -1420,6 +1438,9 @@ impl Registry {
                             step: optional_number(args, "step")?,
                             compensation: args.contains_key("compensation")
                                 && boolean(args, "compensation")?,
+                            lead: choice(args, "lead")?,
+                            lead_size: optional_number(args, "lead_size")?,
+                            entry: choice(args, "entry")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
                             face: text(args, "face")?,
@@ -1431,6 +1452,9 @@ impl Registry {
                             depth: optional_number(args, "depth")?,
                             compensation: args.contains_key("compensation")
                                 && boolean(args, "compensation")?,
+                            lead: choice(args, "lead")?,
+                            lead_size: optional_number(args, "lead_size")?,
+                            entry: choice(args, "entry")?,
                         },
                         "face" => cndt_model::cam::OperationDef::Face {
                             tool: if args.contains_key("tool") {
@@ -2758,6 +2782,18 @@ fn number_or_expression(
             Ok((0.0, Some(text.trim().to_owned())))
         }
         _ => number(args, key).map(|n| (n, None)),
+    }
+}
+
+/// An optional argument naming one of a type's choices; left out, the
+/// default.
+fn choice<T: serde::de::DeserializeOwned + Default>(
+    args: &Map<String, Value>,
+    key: &str,
+) -> Result<T, String> {
+    match args.get(key) {
+        None => Ok(T::default()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|e| format!("{key:?}: {e}")),
     }
 }
 

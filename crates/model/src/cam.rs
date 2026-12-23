@@ -397,6 +397,49 @@ impl FlipAxis {
     }
 }
 
+/// How a finishing cut reaches and leaves the wall (decision 0059).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadStyle {
+    /// A straight line square to the wall.
+    #[default]
+    Line,
+    /// A quarter circle meeting the wall along the direction of travel.
+    Arc,
+}
+
+impl LeadStyle {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_line(&self) -> bool {
+        *self == Self::Line
+    }
+}
+
+/// How the tool gets down to a level (decision 0059).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryStyle {
+    /// The operation's own: a contour plunges in the air outside the
+    /// stock, a pocket ramps.
+    #[default]
+    Auto,
+    /// Straight down.
+    Plunge,
+    /// Down along the path, at a shallow angle.
+    Ramp,
+    /// Down a helix.
+    Helix,
+}
+
+impl EntryStyle {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -417,6 +460,15 @@ pub enum OperationDef {
         /// Cutter compensation with a wear value (decision 0058).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         compensation: bool,
+        /// How the cut reaches and leaves the wall.
+        #[serde(default, skip_serializing_if = "LeadStyle::is_line")]
+        lead: LeadStyle,
+        /// The arc's radius, or the line's length, in millimetres.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead_size: Option<f64>,
+        /// How the tool gets down.
+        #[serde(default, skip_serializing_if = "EntryStyle::is_auto")]
+        entry: EntryStyle,
     },
     /// Clears a pocket, slot or keyway down to its floor: a flat face
     /// facing the spindle whose outer boundary is the pocket's wall.
@@ -451,6 +503,15 @@ pub enum OperationDef {
         /// (decision 0058); needs `finish`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         compensation: bool,
+        /// How the finishing lap reaches and leaves the wall; needs `finish`.
+        #[serde(default, skip_serializing_if = "LeadStyle::is_line")]
+        lead: LeadStyle,
+        /// The arc's radius, or the line's length, in millimetres.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead_size: Option<f64>,
+        /// How the tool gets down.
+        #[serde(default, skip_serializing_if = "EntryStyle::is_auto")]
+        entry: EntryStyle,
     },
     /// Mills the 45° chamfers round every edge of a flat face (its outline
     /// and every hole and opening in it) with a 90° chamfer mill.

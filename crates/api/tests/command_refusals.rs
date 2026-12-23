@@ -124,7 +124,9 @@ fn context(command: &str, argument: &str) -> Value {
         }
         ("cam.add_operation", "stepover") => json!({"type": "surface"}),
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
-        ("cam.add_operation", "depth" | "compensation") => json!({"type": "contour", "face": "x"}),
+        ("cam.add_operation", "depth" | "compensation" | "lead" | "lead_size" | "entry") => {
+            json!({"type": "contour", "face": "x"})
+        }
         ("cam.add_operation", _) => json!({"type": "holes"}),
         ("cam.add_setup", _) => json!({"side": "top"}),
         ("cam.set_tool", "thread") => json!({"kind": "tap"}),

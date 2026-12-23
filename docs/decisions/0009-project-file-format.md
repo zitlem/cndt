@@ -326,3 +326,10 @@ A contour or pocket operation may hold `"compensation": true` (decision 0058).
 
 - **Why a version bump:** a version 48 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 50
+
+A contour or pocket operation may hold `"lead": "arc"`, `"lead_size"` and `"entry": "plunge" | "ramp" | "helix"` (decision 0059).
+
+- **Why a version bump:** a version 49 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed; left out, operations are planned as before.

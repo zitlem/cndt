@@ -10,6 +10,9 @@ test("a contour offers its depth and compensation", () => {
   assert.deepEqual(opFields(contour), [
     { key: "depth", kind: "number", value: "", length: true },
     { key: "compensation", kind: "flag", value: false },
+    { key: "lead", kind: "choice", choices: ["line", "arc"], value: "line" },
+    { key: "lead_size", kind: "number", value: "", length: true },
+    { key: "entry", kind: "choice", choices: ["auto", "plunge", "ramp", "helix"], value: "auto" },
   ]);
 });
 

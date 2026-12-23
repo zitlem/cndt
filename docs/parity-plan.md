@@ -47,7 +47,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 ### A. Getting the part right on the machine
 - [x] A1 Cutter compensation (G41/G42 with a wear offset) in contour and pocket finish passes, in
       every post, understood by the read-back and the simulation.
-- [ ] A2 Lead-in and lead-out (line, arc) and entry style (plunge, ramp, helix) per operation.
+- [x] A2 Lead-in and lead-out (line, arc) and entry style (plunge, ramp, helix) per operation.
 - [ ] A3 Tabs on contour operations.
 - [ ] A4 Material list with cutting speeds and chip loads, filling feeds and speeds per tool.
 - [ ] A5 Multiple work offsets (G54 and up) and repeating a setup across them.
@@ -107,3 +107,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 ## Log
 
 - A1: done (decision 0058, schema 49). G41 D<tool>/G40 on contour levels and the pocket finishing lap, five posts with `-comp` golden files, GRBL refuses; read-back and verification compare side and register. Tried through `cndt api` (post + verify). The new "Settings" dialog is covered by `opform` tests and the build only, not clicked in the app.
+- A2: done (decision 0059, schema 50) for the operations that finish a wall: contour and pocket take line/arc leads and plunge/ramp/helix entry, each lead gouge-checked. Surfacing, roughing and drilling keep their method's entry. Verified four combinations through `cndt api` (this caught a zero-length plunge, fixed).

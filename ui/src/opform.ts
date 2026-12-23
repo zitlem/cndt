@@ -17,6 +17,13 @@ type Spec =
   | { key: string; kind: "flag" }
   | { key: string; kind: "choice"; choices: string[] };
 
+/** Leads and entry, for the operations that finish a wall (decision 0059). */
+const approach: Spec[] = [
+  { key: "lead", kind: "choice", choices: ["line", "arc"] },
+  { key: "lead_size", kind: "number", length: true },
+  { key: "entry", kind: "choice", choices: ["auto", "plunge", "ramp", "helix"] },
+];
+
 /** The settings each kind of operation offers. */
 function specs(op: OpDefinition): Spec[] {
   switch (op.type) {
@@ -24,6 +31,7 @@ function specs(op: OpDefinition): Spec[] {
       return [
         { key: "depth", kind: "number", length: true },
         { key: "compensation", kind: "flag" },
+        ...approach,
       ];
     case "pocket":
       // Rest, trochoidal and adaptive pockets take no finishing lap.
@@ -31,6 +39,7 @@ function specs(op: OpDefinition): Spec[] {
       return [
         { key: "finish", kind: "number", length: true },
         { key: "compensation", kind: "flag" },
+        ...approach,
       ];
     default:
       return [];

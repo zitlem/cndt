@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 49;
+pub const SCHEMA_VERSION: u32 = 50;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,34 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 49 knew nothing of lead styles or entry styles.
+    if manifest.schema_version < 50
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| match o.operation {
+                cndt_model::cam::OperationDef::Contour {
+                    lead,
+                    lead_size,
+                    entry,
+                    ..
+                }
+                | cndt_model::cam::OperationDef::Pocket {
+                    lead,
+                    lead_size,
+                    entry,
+                    ..
+                } => !lead.is_line() || lead_size.is_some() || !entry.is_auto(),
+                _ => false,
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain lead or entry styles",
             manifest.schema_version
         )));
     }
@@ -1861,6 +1889,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
@@ -1899,6 +1930,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Contour {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     face: String::from("f1/end/e0"),
                     tool: None,
                     depth: None,
@@ -1933,6 +1967,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
@@ -1971,6 +2008,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
@@ -2122,6 +2162,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
                     compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
