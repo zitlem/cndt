@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 68;
+pub const SCHEMA_VERSION: u32 = 69;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,18 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 68 knew nothing of surfaces.
+    if manifest.schema_version < 69
+        && document
+            .features()
+            .iter()
+            .any(|e| matches!(e.feature, cndt_model::Feature::Surface { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain surfaces",
             manifest.schema_version
         )));
     }

@@ -2322,3 +2322,57 @@ impl Command for EditCam {
         Ok(())
     }
 }
+
+/// Adds a surface feature (decision 0078).
+#[derive(Debug)]
+pub struct AddSurface {
+    surface: cndt_model::SurfaceOp,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddSurface {
+    /// A surface feature, named `SurfaceN` unless a name is given.
+    #[must_use]
+    pub fn new(surface: cndt_model::SurfaceOp, name: Option<String>) -> Self {
+        Self {
+            surface,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddSurface {
+    fn name(&self) -> &'static str {
+        "feature.surface"
+    }
+
+    fn label(&self) -> String {
+        String::from("Surface")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = match &self.name {
+            Some(name) => name.clone(),
+            None => document.next_feature_name("Surface"),
+        };
+        self.created = Some(document.add_feature(Feature::Surface {
+            name,
+            surface: self.surface.clone(),
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}

@@ -867,7 +867,7 @@ function renderFeatures(state: DocumentState): void {
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
     } });
     item.addEventListener("click", () => {
-      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
+      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "surface" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
       const picking = !ui.mirrorDialog.hidden && editingMirror === null;
       if (picking && mirrorPlanes(feature.type).length > 0) {
@@ -1048,6 +1048,34 @@ element("cam-add-wire").addEventListener(
     if (current) renderSetups(current);
   }),
 );
+
+// Surface bodies (decision 0078): one form, taking what the choice needs.
+element("surface").addEventListener("click", () => {
+  const types = ["extrude", "revolve", "loft", "patch", "trim", "stitch", "thicken"];
+  const type: OpField = { key: "surf_type", kind: "choice", value: "extrude", choices: types };
+  const number = (key: string, length = false): OpField & { kind: "number" } => ({ key, kind: "number", value: "", length });
+  const keep: OpField = { key: "surf_keep_inside", kind: "flag", value: false };
+  const fields = [
+    number("surf_sketch"),
+    number("surf_sketches"),
+    number("surf_surface"),
+    number("surf_surfaces"),
+    number("surf_distance", true),
+    number("surf_angle"),
+    number("surf_thickness", true),
+  ];
+  openForm(text.surfaceSettings, [type, ...fields, keep], async () => {
+    const args: Record<string, unknown> = { type: type.value };
+    for (const field of fields) {
+      if (field.value === "") continue;
+      const key = field.key.replace("surf_", "");
+      const list = key === "sketches" || key === "surfaces";
+      args[key] = list ? String(field.value).split(",").map(Number) : Number(field.value);
+    }
+    if (keep.value) args["keep_inside"] = true;
+    render(await execute("feature.surface", args));
+  });
+});
 
 // A fourth-axis setup round a cylinder, asking its radius.
 element("cam-add-wrap").addEventListener("click", () => {
@@ -1748,6 +1776,7 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     return text.revolveDetail(fx, feature.operation === "cut", formatNumber(feature.angle));
   }
   if (feature.type === "sweep") return text.sweepDetail(feature.operation === "cut");
+  if (feature.type === "surface") return text.surfaceDetail(feature.surface.type);
   if (feature.type === "loft") return text.loftDetail(feature.operation === "cut", feature.sketches.length);
   if (feature.type === "combine") return text.combineDetail(feature.operation, feature.tools.length);
   if (feature.type === "chamfer") return text.chamferDetail(len(feature.distance));

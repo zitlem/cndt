@@ -127,6 +127,20 @@ fn context(command: &str, argument: &str) -> Value {
         ("cam.add_operation", "turn" | "cut_depth" | "pitch") => {
             json!({"type": "turn", "turn": "face"})
         }
+        ("feature.surface", "sketch" | "distance" | "name") => {
+            json!({"type": "extrude", "sketch": 0, "distance": 1})
+        }
+        ("feature.surface", "angle" | "axis" | "axis_line") => {
+            json!({"type": "revolve", "sketch": 0})
+        }
+        ("feature.surface", "sketches") => json!({"type": "loft"}),
+        ("feature.surface", "surface" | "thickness") => {
+            json!({"type": "thicken", "surface": 0, "thickness": 1})
+        }
+        ("feature.surface", "surfaces") => json!({"type": "stitch"}),
+        ("feature.surface", "keep_inside") => {
+            json!({"type": "trim", "surface": 0, "sketch": 0})
+        }
         ("cam.add_lathe_setup", _) => json!({"stock_diameter": 30}),
         ("cam.add_operation", "hole" | "taper" | "top") => json!({"type": "wire", "face": "x"}),
         ("cam.add_wire_setup", _) => json!({"diameter": 0.25}),

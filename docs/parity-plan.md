@@ -99,7 +99,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] H4 Basic five-axis surfacing (swarf and constant tilt).
 
 ### I. Surfaces, sheet metal, analysis
-- [ ] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
+- [x] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
 - [ ] I2 Sheet metal: flange, bend, flat pattern to DXF.
 - [ ] I3 Rendered view with materials and lighting.
 - [ ] I4 Linear static stress analysis, checked against textbook cases.
@@ -134,3 +134,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - H2: done (decision 0076, schema 67): wrap setups engrave sketches round a cylinder on the A axis, posted by the 5-axis posts with `G93`, checked against a plain cylinder and read back. Tried through `cndt api`. Engraving only; the part itself is not simulated; preview and simulation refuse a wrap setup rather than draw it flat.
 - H3: done (decision 0077): a leaning tool is checked on a stock of 0.75 mm cubes (tool, shank, holder; gouges, rapids), and posting is refused on any problem. The table, head and vise are not checked; shallow gouges below cube size are not seen. Committed with H4.
 - H4: done (0077, schema 68): swarf along a flat sloped wall, and surfacing with a fixed lean towards +Y, posted with G43.4/G234 by the 5-axis posts and read back. Tried through `cndt api`; the UI choices were not clicked. Ruled and twisted walls are not supported.
+- I1: done (decision 0078, schema 69): `feature.surface` extrudes, revolves, lofts, patches (flat), trims, stitches and thickens surface bodies; surfaces are shown and measured, not machined or exported. Tried through the JSON API and `cndt api`; the Surface button was not clicked. No editing of a surface feature.

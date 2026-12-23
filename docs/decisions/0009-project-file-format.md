@@ -459,3 +459,10 @@ A surface operation may hold `"tilt"`, and an operation may be `{"type": "swarf"
 
 - **Why a version bump:** a version 67 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 69
+
+A feature may be `{"type": "surface", "name", "surface": {…}}` (decision 0078).
+
+- **Why a version bump:** a version 68 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

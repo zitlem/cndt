@@ -107,6 +107,21 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_surface(
+        kind: c_int,
+        curves: *const RawCurve,
+        curve_count: usize,
+        sizes: *const u32,
+        size_count: usize,
+        normals: *const f64,
+        v: *const f64,
+        bodies: *const *const ShapeHandle,
+        body_count: usize,
+        out: *mut *mut ShapeHandle,
+        solid: *mut c_int,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_revolve_profile(
         curves: *const RawCurve,
         curve_count: usize,
@@ -676,6 +691,61 @@ pub fn loft(sections: &[(Vec<Curve>, [f64; 3])]) -> Result<Made, OcctError> {
     }
     // SAFETY: the call succeeded, so both handles are ours; the lock is held.
     unsafe { take(shape, history) }
+}
+
+/// Makes a surface body, or a solid from surfaces: see the shim for `kind`
+/// and `values`. Returns the shape and whether it is a solid.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] with a reason when nothing valid results.
+pub fn surface(
+    kind: i32,
+    loops: &[Vec<Curve>],
+    normals: &[[f64; 3]],
+    values: [f64; 7],
+    bodies: &[&Shape],
+) -> Result<(Shape, bool), OcctError> {
+    let curves: Vec<RawCurve> = loops.iter().flatten().map(|c| c.raw()).collect();
+    let sizes: Vec<u32> = loops
+        .iter()
+        .map(|l| u32::try_from(l.len()).unwrap_or(u32::MAX))
+        .collect();
+    let normals: Vec<f64> = normals.iter().flatten().copied().collect();
+    let handles: Vec<*const ShapeHandle> =
+        bodies.iter().map(|b| b.ptr.as_ptr().cast_const()).collect();
+    let mut shape: *mut ShapeHandle = std::ptr::null_mut();
+    let mut solid: c_int = 0;
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: the arrays are live and of the stated lengths (the caller gives
+    // a normal for each loop it reads), `values` holds seven numbers and the
+    // handles are borrowed from live shapes. The out-pointers are valid
+    // locals and `err` is writable for its length. The shim catches every
+    // C++ exception.
+    let code = unsafe {
+        cndt_occt_surface(
+            kind,
+            curves.as_ptr(),
+            curves.len(),
+            sizes.as_ptr(),
+            sizes.len(),
+            normals.as_ptr(),
+            values.as_ptr(),
+            handles.as_ptr(),
+            handles.len(),
+            &mut shape,
+            &mut solid,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    let ptr = NonNull::new(shape)
+        .ok_or_else(|| OcctError::Kernel(String::from("the kernel returned no shape")))?;
+    Ok((Shape { ptr }, solid != 0))
 }
 
 /// Revolves a planar region about an axis in its plane, through `angle`

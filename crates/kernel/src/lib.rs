@@ -68,6 +68,63 @@ impl fmt::Display for KernelError {
 
 impl std::error::Error for KernelError {}
 
+/// What makes a surface body, or a solid from surface bodies (decision 0078).
+#[derive(Debug)]
+pub enum SurfaceShape<'a> {
+    /// A chain or outline swept by a vector.
+    Extrude {
+        /// In running order.
+        curves: Vec<Curve>,
+        /// The curves' plane.
+        normal: [f64; 3],
+        /// How far and which way.
+        by: [f64; 3],
+    },
+    /// A chain or outline turned about an axis.
+    Revolve {
+        /// In running order.
+        curves: Vec<Curve>,
+        /// The curves' plane.
+        normal: [f64; 3],
+        /// A point of the axis.
+        origin: Point3,
+        /// Its direction.
+        axis: [f64; 3],
+        /// Degrees, more than 0 up to 360.
+        angle: f64,
+    },
+    /// A skin through chains or outlines, each with its plane's normal.
+    Loft(Vec<(Vec<Curve>, [f64; 3])>),
+    /// The flat face that loops bound: the outline, then openings.
+    Patch {
+        /// Closed loops.
+        loops: Vec<Vec<Curve>>,
+        /// Their plane.
+        normal: [f64; 3],
+    },
+    /// Surfaces sewn along the edges they share; a solid if nothing is open.
+    Stitch(Vec<&'a Body>),
+    /// A surface cut by an outline swept along its normal both ways.
+    Trim {
+        /// The surface.
+        body: &'a Body,
+        /// The outline, then openings.
+        loops: Vec<Vec<Curve>>,
+        /// Their plane.
+        normal: [f64; 3],
+        /// Keep what is inside the outline rather than outside.
+        keep_inside: bool,
+    },
+    /// A surface given a thickness, towards the side of its normal when
+    /// positive.
+    Thicken {
+        /// The surface.
+        body: &'a Body,
+        /// Millimetres.
+        thickness: f64,
+    },
+}
+
 /// The operations CNDT needs from a geometry kernel.
 pub trait Kernel: fmt::Debug + Send + Sync {
     /// The kernel's name and version, such as `OpenCascade 7.9.3`.
@@ -121,6 +178,13 @@ pub trait Kernel: fmt::Debug + Send + Sync {
         path: &[Curve],
         path_normal: [f64; 3],
     ) -> Result<Made, KernelError>;
+
+    /// Makes a surface body, saying whether the result is a solid.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] when nothing valid results.
+    fn surface(&self, shape: SurfaceShape<'_>) -> Result<(Body, bool), KernelError>;
 
     /// Lofts a solid through planar sections, one closed loop each with its
     /// plane's normal, in order. The history numbers the first section's
@@ -692,6 +756,82 @@ impl Kernel for OpenCascade {
         cndt_occt_sys::sweep(&occt_loops(loops), normal, &along, path_normal)
             .map(made)
             .map_err(modelling)
+    }
+
+    fn surface(&self, shape: SurfaceShape<'_>) -> Result<(Body, bool), KernelError> {
+        let one = |curves: &[Curve]| -> Vec<_> {
+            occt_loops(std::slice::from_ref(&curves.to_vec()))
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        let mut v = [0.0; 7];
+        let (mut loops, mut normals, mut bodies) = (Vec::new(), Vec::new(), Vec::new());
+        let kind = match &shape {
+            SurfaceShape::Extrude { curves, normal, by } => {
+                loops.push(one(curves));
+                normals.push(*normal);
+                v[..3].copy_from_slice(by);
+                0
+            }
+            SurfaceShape::Revolve {
+                curves,
+                normal,
+                origin,
+                axis,
+                angle,
+            } => {
+                loops.push(one(curves));
+                normals.push(*normal);
+                v = [
+                    origin.x, origin.y, origin.z, axis[0], axis[1], axis[2], *angle,
+                ];
+                1
+            }
+            SurfaceShape::Loft(sections) => {
+                for (curves, normal) in sections {
+                    loops.push(one(curves));
+                    normals.push(*normal);
+                }
+                2
+            }
+            SurfaceShape::Patch {
+                loops: given,
+                normal,
+            } => {
+                loops = occt_loops(given);
+                normals.push(*normal);
+                3
+            }
+            SurfaceShape::Stitch(given) => {
+                for body in given {
+                    bodies.push(&*body.0);
+                }
+                4
+            }
+            SurfaceShape::Trim {
+                body,
+                loops: given,
+                normal,
+                keep_inside,
+            } => {
+                loops = occt_loops(given);
+                normals.push(*normal);
+                bodies.push(&*body.0);
+                // Far enough either side of the outline for any part.
+                v[0] = 100_000.0;
+                v[1] = if *keep_inside { 1.0 } else { 0.0 };
+                5
+            }
+            SurfaceShape::Thicken { body, thickness } => {
+                bodies.push(&*body.0);
+                v[0] = *thickness;
+                6
+            }
+        };
+        let (made, solid) =
+            cndt_occt_sys::surface(kind, &loops, &normals, v, &bodies).map_err(modelling)?;
+        Ok((Body(Arc::new(made)), solid))
     }
 
     fn loft(&self, sections: &[(Vec<Curve>, [f64; 3])]) -> Result<Made, KernelError> {

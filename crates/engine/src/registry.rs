@@ -965,6 +965,130 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "feature.surface",
+                description: "Make or change a surface body: extrude, revolve, loft, patch, trim, stitch, or thicken into a solid.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "extrude, revolve, loft, patch, trim, stitch or thicken.",
+                    },
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For extrude, revolve, patch and trim.",
+                    },
+                    ArgSpec {
+                        name: "distance",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For extrude: mm along the sketch's normal.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For revolve: degrees; 360 by default.",
+                    },
+                    ArgSpec {
+                        name: "axis",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For revolve: x or y (default) of the sketch.",
+                    },
+                    ArgSpec {
+                        name: "axis_line",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For revolve: a sketch line to turn about.",
+                    },
+                    ArgSpec {
+                        name: "sketches",
+                        kind: ArgKind::Ids,
+                        required: false,
+                        description: "For loft: two or more, in order.",
+                    },
+                    ArgSpec {
+                        name: "surface",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For trim and thicken: the feature that made the surface.",
+                    },
+                    ArgSpec {
+                        name: "surfaces",
+                        kind: ArgKind::Ids,
+                        required: false,
+                        description: "For stitch: the features that made them.",
+                    },
+                    ArgSpec {
+                        name: "keep_inside",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For trim: keep what is inside the outline.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For thicken: mm; the sign picks the side.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next SurfaceN.",
+                    },
+                ],
+                build: |args| {
+                    use cndt_model::SurfaceOp;
+                    let sketch = || id(args, "sketch").map(SketchId);
+                    let surface = || id(args, "surface").map(FeatureId);
+                    let op = match text(args, "type")?.as_str() {
+                        "extrude" => SurfaceOp::Extrude {
+                            sketch: sketch()?,
+                            distance: number(args, "distance")?,
+                        },
+                        "revolve" => SurfaceOp::Revolve {
+                            sketch: sketch()?,
+                            axis: revolve_axis(args)?.unwrap_or(RevolveAxis::SketchY),
+                            angle: optional_number(args, "angle")?.unwrap_or(360.0),
+                        },
+                        "loft" => SurfaceOp::Loft {
+                            sketches: ids(args, "sketches")?
+                                .into_iter()
+                                .map(|s| SketchId(s.0))
+                                .collect(),
+                        },
+                        "patch" => SurfaceOp::Patch { sketch: sketch()? },
+                        "trim" => SurfaceOp::Trim {
+                            surface: surface()?,
+                            sketch: sketch()?,
+                            keep_inside: args.contains_key("keep_inside")
+                                && boolean(args, "keep_inside")?,
+                        },
+                        "stitch" => SurfaceOp::Stitch {
+                            surfaces: ids(args, "surfaces")?
+                                .into_iter()
+                                .map(|s| FeatureId(s.0))
+                                .collect(),
+                        },
+                        "thicken" => SurfaceOp::Thicken {
+                            surface: surface()?,
+                            thickness: number(args, "thickness")?,
+                        },
+                        other => return Err(format!("there is no surface type {other}")),
+                    };
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(crate::feature_commands::AddSurface::new(op, name)))
+                },
+            },
+            CommandSpec {
                 name: "feature.loft",
                 description: "Make a solid through the outlines of two or more sketches, or cut it from the part.",
                 args: &[
@@ -4702,6 +4826,10 @@ mod tests {
                 json!({"feature": 2, "count": 4, "angle": 90}),
             ),
             ("feature.loft", json!({"sketches": [0, 1]})),
+            (
+                "feature.surface",
+                json!({"type": "extrude", "sketch": 0, "distance": 5}),
+            ),
             ("feature.sweep", json!({"sketch": 0, "path": 1})),
             (
                 "feature.combine",

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cndt_geom::{BoundingBox, Point3, TriangleMesh};
-use cndt_kernel::{Blend, Body, BodyProperties, BooleanOp, Curve, Kernel, Made};
+use cndt_kernel::{Blend, Body, BodyProperties, BooleanOp, Curve, Kernel, Made, SurfaceShape};
 use cndt_sketch::{EntityId, Geometry, Loop, ProfileKey, Sketch};
 use serde::{Deserialize, Serialize};
 
@@ -85,10 +85,120 @@ pub enum BodyChoice {
     },
 }
 
+/// What a surface feature does (decision 0078). Surfaces are drawn and
+/// measured but are not part of the solid until thickened or closed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SurfaceOp {
+    /// A sketch's chain or outline swept along its plane's normal.
+    Extrude {
+        /// The sketch.
+        sketch: SketchId,
+        /// Millimetres; negative goes the other way.
+        distance: f64,
+    },
+    /// A sketch's chain or outline turned about an axis.
+    Revolve {
+        /// The sketch.
+        sketch: SketchId,
+        /// What it turns about.
+        axis: RevolveAxis,
+        /// Degrees.
+        angle: f64,
+    },
+    /// A skin through the chains or outlines of sketches, in order.
+    Loft {
+        /// Two or more.
+        sketches: Vec<SketchId>,
+    },
+    /// The flat face a sketch's closed outline bounds.
+    Patch {
+        /// The sketch.
+        sketch: SketchId,
+    },
+    /// Cuts a surface with a sketch's outline, seen along its normal.
+    Trim {
+        /// The surface, by the feature that made it.
+        surface: FeatureId,
+        /// The sketch with the outline.
+        sketch: SketchId,
+        /// Keep the inside rather than the outside.
+        #[serde(default)]
+        keep_inside: bool,
+    },
+    /// Sews surfaces together; a closed result joins the part as a solid.
+    Stitch {
+        /// The surfaces, by the features that made them.
+        surfaces: Vec<FeatureId>,
+    },
+    /// Gives a surface a thickness and joins it to the part.
+    Thicken {
+        /// The surface, by the feature that made it.
+        surface: FeatureId,
+        /// Millimetres; the sign picks the side.
+        thickness: f64,
+    },
+}
+
+impl SurfaceOp {
+    /// The sketches it draws from.
+    fn sketches(&self) -> Vec<SketchId> {
+        match self {
+            Self::Extrude { sketch, .. }
+            | Self::Revolve { sketch, .. }
+            | Self::Patch { sketch }
+            | Self::Trim { sketch, .. } => vec![*sketch],
+            Self::Loft { sketches } => sketches.clone(),
+            Self::Stitch { .. } | Self::Thicken { .. } => Vec::new(),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let size = |v: f64, what: &str| {
+            if v.is_finite() && v != 0.0 {
+                Ok(())
+            } else {
+                Err(format!("the {what} must be a non-zero number, not {v}"))
+            }
+        };
+        match self {
+            Self::Extrude { distance, .. } => size(*distance, "distance"),
+            Self::Thicken { thickness, .. } => size(*thickness, "thickness"),
+            Self::Revolve { angle, .. } if !(*angle > 0.0 && *angle <= 360.0) => Err(format!(
+                "a surface turns more than 0 up to 360 degrees, not {angle}"
+            )),
+            Self::Loft { sketches }
+                if sketches.len() < 2
+                    || sketches.iter().collect::<BTreeSet<_>>().len() != sketches.len() =>
+            {
+                Err(String::from(
+                    "a loft goes through two or more different sketches",
+                ))
+            }
+            Self::Stitch { surfaces }
+                if surfaces.len() < 2
+                    || surfaces.iter().collect::<BTreeSet<_>>().len() != surfaces.len() =>
+            {
+                Err(String::from(
+                    "stitching takes two or more different surfaces",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// A solid feature.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Feature {
+    /// Makes or changes a surface body (decision 0078).
+    Surface {
+        /// Shown in the timeline, such as `Surface1`.
+        name: String,
+        /// What it does.
+        surface: SurfaceOp,
+    },
     /// Turns sketch profiles about an axis in their plane (decision 0020).
     Revolve {
         /// Shown in the timeline, such as `Revolve1`.
@@ -536,6 +646,7 @@ impl Feature {
         match self {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
+            | Self::Surface { name, .. }
             | Self::Loft { name, .. }
             | Self::Sweep { name, .. }
             | Self::Combine { name, .. }
@@ -589,7 +700,9 @@ impl Feature {
             | Self::Sweep { sketch, .. }
             | Self::Rib { sketch, .. } => Some(*sketch),
             Self::Loft { sketches, .. } => sketches.first().copied(),
-            Self::Chamfer { .. }
+            // Surfaces place their own sketches.
+            Self::Surface { .. }
+            | Self::Chamfer { .. }
             | Self::Fillet { .. }
             | Self::Pattern { .. }
             | Self::CircularPattern { .. }
@@ -609,6 +722,7 @@ impl Feature {
     pub fn sketches(&self) -> Vec<SketchId> {
         match self {
             Self::Loft { sketches, .. } => sketches.clone(),
+            Self::Surface { surface, .. } => surface.sketches(),
             Self::Sweep { sketch, path, .. } => vec![*sketch, *path],
             _ => self.sketch().into_iter().collect(),
         }
@@ -617,6 +731,7 @@ impl Feature {
     /// Checks the values the editing commands must keep.
     pub(crate) fn check(&self) -> Result<(), String> {
         match self {
+            Self::Surface { surface, .. } => surface.check(),
             Self::Import {
                 source,
                 bytes,
@@ -1106,6 +1221,27 @@ pub struct ReferenceMesh {
 /// shared buffer), so an edit elsewhere does not read a large file again.
 static MESHES: std::sync::Mutex<Vec<(std::sync::Arc<Vec<u8>>, ReferenceMesh)>> =
     std::sync::Mutex::new(Vec::new());
+
+/// A mesh with the box round it.
+fn shown(mesh: TriangleMesh) -> Option<ReferenceMesh> {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in mesh.positions.chunks(3) {
+        for (axis, v) in p.iter().enumerate() {
+            if let (Some(low), Some(high)) = (min.get_mut(axis), max.get_mut(axis)) {
+                *low = low.min(f64::from(*v));
+                *high = high.max(f64::from(*v));
+            }
+        }
+    }
+    min[0].is_finite().then(|| ReferenceMesh {
+        mesh: std::sync::Arc::new(mesh),
+        bounds: BoundingBox {
+            min: Point3::new(min[0], min[1], min[2]),
+            max: Point3::new(max[0], max[1], max[2]),
+        },
+    })
+}
 
 /// Reads a reference mesh, or takes it from [`MESHES`].
 fn reference_mesh(data: &ImportData) -> Result<ReferenceMesh, String> {
@@ -2513,6 +2649,165 @@ fn open_chain(sketch: &Sketch, frame: &Frame) -> Result<Vec<(Curve, EntityId)>, 
     loop_curves(sketch, frame, &l)
 }
 
+/// The curves a surface takes from a sketch: its one closed outline, or
+/// else its one open chain.
+fn surface_curves(sketch: &Sketch, frame: &Frame) -> Result<Vec<Curve>, String> {
+    let profiles = sketch.profiles();
+    let mut found = profiles.profiles.iter();
+    let curves = match (found.next(), found.next()) {
+        (Some(profile), None) if profile.holes.is_empty() => {
+            loop_curves(sketch, frame, &profile.outer)?
+        }
+        (None, _) => open_chain(sketch, frame).map_err(|_| {
+            String::from("a surface needs one open chain or one closed outline in its sketch")
+        })?,
+        _ => {
+            return Err(String::from(
+                "a surface needs one open chain or one closed outline in its sketch",
+            ));
+        }
+    };
+    Ok(curves.into_iter().map(|(c, _)| c).collect())
+}
+
+/// Every closed loop of a sketch's one outline: the outline, then openings.
+fn surface_outline(sketch: &Sketch, frame: &Frame) -> Result<Vec<Vec<Curve>>, String> {
+    let profiles = sketch.profiles();
+    let mut found = profiles.profiles.iter();
+    let (Some(profile), None) = (found.next(), found.next()) else {
+        return Err(String::from("the sketch needs exactly one closed outline"));
+    };
+    std::iter::once(&profile.outer)
+        .chain(&profile.holes)
+        .map(|l| {
+            Ok(loop_curves(sketch, frame, l)?
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect())
+        })
+        .collect()
+}
+
+/// Makes a surface feature's shape, taking out of `surfaces` those it uses
+/// up. A solid comes back for the part; a surface goes into `surfaces`.
+fn surface_feature(
+    document: &Document,
+    kernel: &dyn Kernel,
+    id: FeatureId,
+    op: &SurfaceOp,
+    part: Option<&(Body, Names)>,
+    surfaces: &mut BTreeMap<FeatureId, Body>,
+) -> Result<Option<(Body, Names)>, String> {
+    let placed = |sketch: SketchId| -> Result<(&Sketch, Frame), String> {
+        let record = document
+            .sketch(sketch)
+            .ok_or_else(|| format!("its sketch ({sketch}) has been deleted"))?;
+        let frame = resolve(document, &record.plane, part, kernel)
+            .map_err(|reason| format!("{} cannot be placed: {reason}", record.name))?;
+        check_projections(record, &frame, part, kernel)?;
+        Ok((&record.sketch, frame))
+    };
+    let get = |surface: &FeatureId| {
+        surfaces
+            .get(surface)
+            .ok_or_else(|| format!("the surface it uses ({surface}) does not exist at this point"))
+    };
+    let mut used = Vec::new();
+    let shape = match op {
+        SurfaceOp::Extrude { sketch, distance } => {
+            let (drawn, frame) = placed(*sketch)?;
+            SurfaceShape::Extrude {
+                curves: surface_curves(drawn, &frame)?,
+                normal: frame.normal,
+                by: frame.normal.map(|v| v * distance),
+            }
+        }
+        SurfaceOp::Revolve {
+            sketch,
+            axis,
+            angle,
+        } => {
+            let (drawn, frame) = placed(*sketch)?;
+            let (at, along) = axis_in_sketch(document, drawn, &frame, *axis)?;
+            let origin = frame.at(at[0], at[1]);
+            let next = frame.at(at[0] + along[0], at[1] + along[1]);
+            SurfaceShape::Revolve {
+                curves: surface_curves(drawn, &frame)?,
+                normal: frame.normal,
+                origin,
+                axis: [next.x - origin.x, next.y - origin.y, next.z - origin.z],
+                angle: *angle,
+            }
+        }
+        SurfaceOp::Loft { sketches } => SurfaceShape::Loft(
+            sketches
+                .iter()
+                .map(|s| {
+                    let (drawn, frame) = placed(*s)?;
+                    Ok((surface_curves(drawn, &frame)?, frame.normal))
+                })
+                .collect::<Result<_, String>>()?,
+        ),
+        SurfaceOp::Patch { sketch } => {
+            let (drawn, frame) = placed(*sketch)?;
+            SurfaceShape::Patch {
+                loops: surface_outline(drawn, &frame)?,
+                normal: frame.normal,
+            }
+        }
+        SurfaceOp::Trim {
+            surface,
+            sketch,
+            keep_inside,
+        } => {
+            let (drawn, frame) = placed(*sketch)?;
+            used.push(*surface);
+            SurfaceShape::Trim {
+                body: get(surface)?,
+                loops: surface_outline(drawn, &frame)?,
+                normal: frame.normal,
+                keep_inside: *keep_inside,
+            }
+        }
+        SurfaceOp::Stitch { surfaces: ids } => {
+            used.extend(ids);
+            SurfaceShape::Stitch(ids.iter().map(get).collect::<Result<_, _>>()?)
+        }
+        SurfaceOp::Thicken { surface, thickness } => {
+            used.push(*surface);
+            SurfaceShape::Thicken {
+                body: get(surface)?,
+                thickness: *thickness,
+            }
+        }
+    };
+    let (body, solid) = kernel
+        .surface(shape)
+        .map_err(|e| format!("the surface could not be made: {e}"))?;
+    let made = if solid {
+        let faces = kernel.properties(&body).map_err(|e| e.to_string())?.faces;
+        let names: Names = (0..faces)
+            .map(|face| {
+                BTreeSet::from([FaceName {
+                    feature: id,
+                    origin: FaceOrigin::Imported { face },
+                }])
+            })
+            .collect();
+        Some(apply_tool(kernel, part, &body, &names, Operation::Join)?)
+    } else {
+        None
+    };
+    for gone in used {
+        surfaces.remove(&gone);
+    }
+    if made.is_none() {
+        surfaces.insert(id, body);
+        return Ok(part.cloned());
+    }
+    Ok(made)
+}
+
 /// The web a rib adds: the piece between its chain and the part.
 fn rib_tool(
     document: &Document,
@@ -3128,6 +3423,7 @@ pub fn rebuild_to_with(
     let mut frames = BTreeMap::new();
     let mut tools: BTreeMap<FeatureId, Tool> = BTreeMap::new();
     let mut references = BTreeMap::new();
+    let mut surfaces: BTreeMap<FeatureId, Body> = BTreeMap::new();
     let mut suppressed: BTreeSet<FeatureId> = BTreeSet::new();
     let features = document.features();
     let features = &features[..count.map_or(features.len(), |n| n.min(features.len()))];
@@ -3159,6 +3455,16 @@ pub fn rebuild_to_with(
                         .map_err(|reason| format!("the mesh cannot be read: {reason}"))?;
                     references.insert(entry.id, mesh);
                     return Ok(part.clone());
+                }
+                if let Feature::Surface { surface, .. } = &entry.feature {
+                    return surface_feature(
+                        document,
+                        kernel,
+                        entry.id,
+                        surface,
+                        part.as_ref(),
+                        &mut surfaces,
+                    );
                 }
                 if let Feature::Import {
                     data,
@@ -3319,6 +3625,7 @@ pub fn rebuild_to_with(
                 | Feature::DeleteFaces { .. }
                 | Feature::Draft { .. }
                 | Feature::Combine { .. }
+                | Feature::Surface { .. }
                 | Feature::Import { .. }
                 | Feature::Reference { .. } => {
                     return Err(String::from("this feature has no sketch"));
@@ -3377,6 +3684,22 @@ pub fn rebuild_to_with(
                 Err(reason) => FrameStatus::Failed { reason },
             }
         });
+    }
+    // Surfaces left standing are shown as reference meshes are.
+    for (id, body) in &surfaces {
+        match kernel.mesh(body, 0.05).map(shown) {
+            Ok(Some(mesh)) => {
+                references.insert(*id, mesh);
+            }
+            _ => {
+                status.insert(
+                    *id,
+                    FeatureStatus::Failed {
+                        reason: String::from("the surface cannot be drawn"),
+                    },
+                );
+            }
+        }
     }
     let properties = part
         .as_ref()

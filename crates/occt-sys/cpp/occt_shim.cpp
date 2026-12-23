@@ -861,6 +861,179 @@ int cndt_occt_loft(
     }
 }
 
+// Surface bodies (decision 0078). `kind`: 0 the curves, one wire, swept by
+// v[0..3]; 1 the wire turned about the axis v[0..6] by v[6] degrees; 2 a skin
+// through the sections' wires; 3 the flat face the loops bound; 4 the bodies
+// sewn together; 5 bodies[0] cut by the loops' outline swept v[0] both ways
+// along the first normal (v[1] not zero keeps what is inside); 6 bodies[0]
+// thickened by v[0]. `solid` is set when the result is a solid.
+int cndt_occt_surface(
+    int kind,
+    const cndt_curve* curves,
+    std::size_t curve_count,
+    const std::uint32_t* sizes,
+    std::size_t size_count,
+    const double* normals,
+    const double* v,
+    const cndt_shape* const* bodies,
+    std::size_t body_count,
+    cndt_shape** out,
+    int* solid,
+    char* err,
+    std::size_t err_len) {
+    if (v == nullptr || out == nullptr || solid == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *solid = 0;
+    try {
+        silence_console_output();
+        // One open or closed wire from curves in running order.
+        auto wire_of = [&](std::size_t from, std::size_t count, const gp_Dir& normal, TopoDS_Wire& wire) {
+            BRepBuilderAPI_MakeWire make;
+            for (std::size_t k = from; k < from + count && k < curve_count; ++k) {
+                make.Add(make_edge(curves[k], normal));
+                if (!make.IsDone()) {
+                    return false;
+                }
+            }
+            if (count == 0 || !make.IsDone()) {
+                return false;
+            }
+            wire = make.Wire();
+            return true;
+        };
+        auto direction = [&](std::size_t s) {
+            return gp_Dir(normals[3 * s], normals[3 * s + 1], normals[3 * s + 2]);
+        };
+        const bool drawn = kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 5;
+        if (drawn && (curves == nullptr || sizes == nullptr || normals == nullptr || size_count == 0)) {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        if (kind >= 4 && (bodies == nullptr || body_count == 0)) {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        TopoDS_Shape result;
+        if (kind == 0 || kind == 1) {
+            TopoDS_Wire wire;
+            if (!wire_of(0, curve_count, direction(0), wire)) {
+                set_error(err, err_len, "the outline is not connected");
+                return kModelFailed;
+            }
+            if (kind == 0) {
+                result = BRepPrimAPI_MakePrism(wire, gp_Vec(v[0], v[1], v[2])).Shape();
+            } else {
+                const gp_Ax1 axis(gp_Pnt(v[0], v[1], v[2]), gp_Dir(v[3], v[4], v[5]));
+                result = BRepPrimAPI_MakeRevol(wire, axis, v[6] * M_PI / 180.0).Shape();
+            }
+        } else if (kind == 2) {
+            BRepOffsetAPI_ThruSections loft(Standard_False, Standard_False);
+            std::size_t offset = 0;
+            for (std::size_t s = 0; s < size_count; ++s) {
+                TopoDS_Wire wire;
+                if (!wire_of(offset, sizes[s], direction(s), wire)) {
+                    set_error(err, err_len, "a section is not connected");
+                    return kModelFailed;
+                }
+                loft.AddWire(wire);
+                offset += sizes[s];
+            }
+            loft.CheckCompatibility(Standard_True);
+            loft.Build();
+            if (!loft.IsDone()) {
+                set_error(err, err_len, "no surface can be made through these sections");
+                return kModelFailed;
+            }
+            result = loft.Shape();
+        } else if (kind == 3 || kind == 5) {
+            std::vector<TopoDS_Edge> edges;
+            TopoDS_Face face;
+            const int made = make_profile_face(
+                curves, curve_count, sizes, size_count, direction(0), edges, face, err, err_len);
+            if (made != kOk) {
+                return made;
+            }
+            if (kind == 3) {
+                result = face;
+            } else {
+                const gp_Vec along = gp_Vec(direction(0)) * v[0];
+                gp_Trsf back;
+                back.SetTranslation(-along);
+                const TopoDS_Shape start = BRepBuilderAPI_Transform(face, back, Standard_True).Shape();
+                const TopoDS_Shape tool = BRepPrimAPI_MakePrism(start, along * 2.0).Shape();
+                if (v[1] != 0.0) {
+                    result = BRepAlgoAPI_Common(bodies[0]->shape, tool).Shape();
+                } else {
+                    result = BRepAlgoAPI_Cut(bodies[0]->shape, tool).Shape();
+                }
+            }
+        } else if (kind == 4) {
+            BRepBuilderAPI_Sewing sewing(1.0e-3);
+            for (std::size_t i = 0; i < body_count; ++i) {
+                sewing.Add(bodies[i]->shape);
+            }
+            sewing.Perform();
+            result = sewing.SewedShape();
+            if (sewing.NbFreeEdges() == 0 && !result.IsNull() && result.ShapeType() == TopAbs_SHELL) {
+                TopoDS_Solid closed = BRepBuilderAPI_MakeSolid(TopoDS::Shell(result)).Solid();
+                BRepLib::OrientClosedSolid(closed);
+                result = closed;
+                *solid = 1;
+            } else if (result.IsNull() || result.ShapeType() == TopAbs_COMPOUND) {
+                set_error(err, err_len, "these surfaces do not meet edge to edge");
+                return kModelFailed;
+            }
+        } else if (kind == 6) {
+            BRepOffsetAPI_MakeThickSolid thick;
+            thick.MakeThickSolidBySimple(bodies[0]->shape, v[0]);
+            if (!thick.IsDone()) {
+                set_error(err, err_len, "the surface cannot be thickened by that much");
+                return kModelFailed;
+            }
+            TopExp_Explorer found(thick.Shape(), TopAbs_SOLID);
+            if (!found.More()) {
+                set_error(err, err_len, "thickening made no solid");
+                return kModelFailed;
+            }
+            TopoDS_Solid body = TopoDS::Solid(found.Current());
+            BRepLib::OrientClosedSolid(body);
+            result = body;
+            *solid = 1;
+        } else {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        TopTools_IndexedMapOfShape faces;
+        if (!result.IsNull()) {
+            TopExp::MapShapes(result, TopAbs_FACE, faces);
+        }
+        if (faces.IsEmpty()) {
+            set_error(err, err_len, "nothing is left of the surface");
+            return kModelFailed;
+        }
+        if (!BRepCheck_Analyzer(result).IsValid()) {
+            set_error(err, err_len, "the operation produced an invalid surface");
+            return kModelFailed;
+        }
+        auto shape = std::make_unique<cndt_shape>();
+        shape->shape = result;
+        *out = shape.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 // Revolves a planar profile about an axis in its plane. The loops are as for
 // `cndt_occt_extrude`; the axis is a point and a direction, and `angle` is in
 // degrees, more than 0 up to 360 (a full turn leaves no caps).
