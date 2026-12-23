@@ -1318,6 +1318,24 @@ impl Registry {
                         description: "For contour and pocket: auto (default), plunge, ramp or helix.",
                     },
                     ArgSpec {
+                        name: "tabs",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For contour: how many holding tabs to leave.",
+                    },
+                    ArgSpec {
+                        name: "tab_width",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For tabs: each one's width in mm (default 5).",
+                    },
+                    ArgSpec {
+                        name: "tab_height",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For tabs: their height above the bottom of the cut in mm (default 1.5).",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -1443,6 +1461,7 @@ impl Registry {
                             entry: choice(args, "entry")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
+                            tabs: tabs(args)?,
                             face: text(args, "face")?,
                             tool: if args.contains_key("tool") {
                                 Some(id(args, "tool")?)
@@ -2783,6 +2802,29 @@ fn number_or_expression(
         }
         _ => number(args, key).map(|n| (n, None)),
     }
+}
+
+/// The holding tabs asked for, if any.
+fn tabs(args: &Map<String, Value>) -> Result<Option<cndt_model::cam::Tabs>, String> {
+    let width = optional_number(args, "tab_width")?;
+    let height = optional_number(args, "tab_height")?;
+    if !args.contains_key("tabs") {
+        return if width.is_none() && height.is_none() {
+            Ok(None)
+        } else {
+            Err(String::from("tab_width and tab_height need tabs"))
+        };
+    }
+    let mut value = serde_json::json!({"count": id(args, "tabs")?});
+    if let (Some(width), Some(map)) = (width, value.as_object_mut()) {
+        map.insert(String::from("width"), width.into());
+    }
+    if let (Some(height), Some(map)) = (height, value.as_object_mut()) {
+        map.insert(String::from("height"), height.into());
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|e| format!("tabs: {e}"))
 }
 
 /// An optional argument naming one of a type's choices; left out, the

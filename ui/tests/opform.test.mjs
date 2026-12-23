@@ -10,6 +10,9 @@ test("a contour offers its depth and compensation", () => {
   assert.deepEqual(opFields(contour), [
     { key: "depth", kind: "number", value: "", length: true },
     { key: "compensation", kind: "flag", value: false },
+    { key: "tabs.count", kind: "number", value: "", length: false },
+    { key: "tabs.width", kind: "number", value: "", length: true },
+    { key: "tabs.height", kind: "number", value: "", length: true },
     { key: "lead", kind: "choice", choices: ["line", "arc"], value: "line" },
     { key: "lead_size", kind: "number", value: "", length: true },
     { key: "entry", kind: "choice", choices: ["auto", "plunge", "ramp", "helix"], value: "auto" },
@@ -33,4 +36,15 @@ test("a typed value is sent as a number, and a bad one is named", () => {
 
 test("a pocket without a finishing lap offers nothing", () => {
   assert.deepEqual(opFields({ type: "pocket", floor: "f", adaptive: true }), []);
+});
+
+test("tabs are sent as one group, and not at all without a count", () => {
+  const fields = opFields(contour);
+  const set = (key, value) => (fields.find((f) => f.key === key).value = value);
+  set("tabs.width", "6");
+  assert.equal(opDefinition(contour, fields).definition.tabs, undefined);
+  set("tabs.count", "4");
+  assert.deepEqual(opDefinition(contour, fields).definition.tabs, { count: 4, width: 6 });
+  const kept = { ...contour, tabs: { count: 2, width: 5, height: 1.5 } };
+  assert.deepEqual(opDefinition(kept, opFields(kept)).definition, kept);
 });

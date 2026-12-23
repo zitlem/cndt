@@ -14,6 +14,7 @@
 mod adaptive;
 mod lead;
 mod surface;
+mod tabs;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use cndt_cam_core::{
     SpindleDirection, Step,
 };
 use cndt_geom::Point3;
-use cndt_model::cam::{EntryStyle, FlipAxis, LeadStyle, OperationDef, SetupDef, Side};
+use cndt_model::cam::{EntryStyle, FlipAxis, LeadStyle, OperationDef, SetupDef, Side, Tabs};
 use cndt_model::{Document, Feature, FeatureId, FrameStatus, HoleDepth, Rebuilt, threads};
 
 pub use cndt_model::cam::{Tool, ToolKind};
@@ -1083,6 +1084,7 @@ fn contour(
     depth: Option<f64>,
     compensation: bool,
     approach: Approach,
+    held: Option<Tabs>,
 ) -> Result<Operation, CamError> {
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
     let (number, cutter) = match tool {
@@ -1266,6 +1268,10 @@ fn contour(
             to: at(entry, round3(stock_top + setup.clearance)),
         }),
     ];
+    let held = match held {
+        Some(held) => tabs::place(held, &path, cutter.diameter, total)?,
+        None => tabs::Placed::default(),
+    };
     let plunge = cutter.feed / 3.0;
     let lap: f64 = path.iter().map(piece_length).sum();
     // Ramps and helices start from the level above, the first from the top
@@ -1323,17 +1329,16 @@ fn contour(
             let per_lap = lap * RAMP_DEGREES.to_radians().tan();
             let laps = ((above - z) / per_lap).ceil().max(1.0) as usize;
             let total = lap * laps as f64;
-            let mut travelled = 0.0;
-            for _ in 0..laps {
-                for piece in &path {
-                    travelled += piece_length(piece);
-                    let h = above - (above - z) * (travelled / total).min(1.0);
-                    steps.push(Step::Move(piece_move(piece, h, plunge)));
+            for turn in 0..laps {
+                let base =
+                    |s: f64| above - (above - z) * ((lap * turn as f64 + s) / total).min(1.0);
+                for (piece, h) in held.along(&path, base) {
+                    steps.push(Step::Move(piece_move(&piece, h, plunge)));
                 }
             }
         }
-        for piece in &path {
-            steps.push(Step::Move(piece_move(piece, z, cutter.feed)));
+        for (piece, h) in held.along(&path, |_| z) {
+            steps.push(Step::Move(piece_move(&piece, h, cutter.feed)));
         }
         for (k, piece) in lead_out.iter().enumerate() {
             // Compensation ends over the straight line out.
@@ -3915,8 +3920,10 @@ pub fn detect(
                 None,
                 false,
                 Approach::default(),
+                None,
             ) {
                 Ok(_) => operations.push(OperationDef::Contour {
+                    tabs: None,
                     lead: Default::default(),
                     lead_size: None,
                     entry: Default::default(),
@@ -4356,6 +4363,7 @@ fn plan_entry(
                 lead,
                 lead_size,
                 entry: down,
+                tabs: held,
             } => {
                 program.operations.push(contour(
                     document,
@@ -4372,6 +4380,7 @@ fn plan_entry(
                         size: lead_size,
                         entry: down,
                     },
+                    held,
                 )?);
             }
             OperationDef::Surface { tool, stepover } => {
@@ -5109,6 +5118,7 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup: top,
             operation: OperationDef::Contour {
+                tabs: None,
                 lead: Default::default(),
                 lead_size: None,
                 entry: Default::default(),
@@ -5438,6 +5448,7 @@ mod tests {
 
     fn contour_with(face: String, tool: Option<u32>, depth: Option<f64>) -> OperationDef {
         OperationDef::Contour {
+            tabs: None,
             lead: Default::default(),
             lead_size: None,
             entry: Default::default(),
@@ -5456,6 +5467,7 @@ mod tests {
     fn compensation_wraps_each_contour_level_and_leaves_the_path_alone() {
         let plan = |compensation: bool| {
             plan_one(|faces| OperationDef::Contour {
+                tabs: None,
                 lead: Default::default(),
                 lead_size: None,
                 entry: Default::default(),
@@ -5522,6 +5534,7 @@ mod tests {
             EntryStyle::Helix,
         ] {
             let planned = plan_one(|faces| OperationDef::Contour {
+                tabs: None,
                 face: bottom_face(faces),
                 tool: None,
                 depth: None,
@@ -5545,6 +5558,7 @@ mod tests {
     fn a_lead_that_starts_inside_the_stock_or_is_too_big_is_refused() {
         let contour = |lead, size| {
             plan_one(|faces| OperationDef::Contour {
+                tabs: None,
                 face: bottom_face(faces),
                 tool: None,
                 depth: None,
@@ -5580,6 +5594,58 @@ mod tests {
         }];
         assert!(lead::gouges(&into, &square, true));
         assert!(!lead::gouges(&into, &square, false));
+    }
+
+    #[test]
+    fn tabs_stop_the_cut_at_their_height_and_only_there() {
+        let planned = |entry| {
+            plan_one(|faces| OperationDef::Contour {
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: true,
+                lead: LeadStyle::Line,
+                lead_size: None,
+                entry,
+                tabs: Some(Tabs {
+                    count: 4,
+                    width: 6.0,
+                    height: 2.0,
+                }),
+            })
+            .unwrap()
+        };
+        for entry in [EntryStyle::Auto, EntryStyle::Ramp] {
+            let planned = planned(entry);
+            planned.program.validate().unwrap();
+            let steps = &planned.program.operations[0].steps;
+            // The 20 mm contour's last level: four crossings at -18, each
+            // entered and left, and the flat -20 everywhere else.
+            let tops = steps
+                .iter()
+                .filter(|s| {
+                    matches!(s, Step::Move(Move::Linear { to, .. }) if (to.z + 18.0).abs() < 1e-9)
+                })
+                .count();
+            assert!(tops >= 8, "{entry:?}: {tops}");
+        }
+        let error = plan_one(|faces| OperationDef::Contour {
+            face: bottom_face(faces),
+            tool: None,
+            depth: None,
+            compensation: false,
+            lead: LeadStyle::Line,
+            lead_size: None,
+            entry: EntryStyle::Auto,
+            tabs: Some(Tabs {
+                count: 60,
+                width: 30.0,
+                height: 2.0,
+            }),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no room"), "{error}");
     }
 
     #[test]

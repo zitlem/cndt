@@ -333,3 +333,10 @@ A contour or pocket operation may hold `"lead": "arc"`, `"lead_size"` and `"entr
 
 - **Why a version bump:** a version 49 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed; left out, operations are planned as before.
+
+## Version 51
+
+A contour operation may hold `"tabs": {"count", "width", "height"}` (decision 0060).
+
+- **Why a version bump:** a version 50 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

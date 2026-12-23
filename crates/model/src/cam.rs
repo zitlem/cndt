@@ -440,6 +440,30 @@ impl EntryStyle {
     }
 }
 
+/// Holding tabs left on a contour (decision 0060).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tabs {
+    /// How many, spread evenly round the outline.
+    pub count: u32,
+    /// Each tab's width at its top, in millimetres.
+    #[serde(default = "Tabs::usual_width")]
+    pub width: f64,
+    /// How high they stand above the bottom of the cut, in millimetres.
+    #[serde(default = "Tabs::usual_height")]
+    pub height: f64,
+}
+
+impl Tabs {
+    fn usual_width() -> f64 {
+        5.0
+    }
+
+    fn usual_height() -> f64 {
+        1.5
+    }
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -460,6 +484,9 @@ pub enum OperationDef {
         /// Cutter compensation with a wear value (decision 0058).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         compensation: bool,
+        /// Tabs that keep the part joined to the stock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tabs: Option<Tabs>,
         /// How the cut reaches and leaves the wall.
         #[serde(default, skip_serializing_if = "LeadStyle::is_line")]
         lead: LeadStyle,

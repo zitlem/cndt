@@ -31,6 +31,9 @@ function specs(op: OpDefinition): Spec[] {
       return [
         { key: "depth", kind: "number", length: true },
         { key: "compensation", kind: "flag" },
+        { key: "tabs.count", kind: "number", length: false },
+        { key: "tabs.width", kind: "number", length: true },
+        { key: "tabs.height", kind: "number", length: true },
         ...approach,
       ];
     case "pocket":
@@ -46,9 +49,16 @@ function specs(op: OpDefinition): Spec[] {
   }
 }
 
+/** A setting's value; `a.b` is the setting `b` inside `a`. */
+function read(op: OpDefinition, key: string): unknown {
+  const [outer = key, inner] = key.split(".");
+  const value = op[outer];
+  return inner === undefined ? value : (value as Record<string, unknown> | undefined)?.[inner];
+}
+
 export function opFields(op: OpDefinition): OpField[] {
   return specs(op).map((spec): OpField => {
-    const value = op[spec.key];
+    const value = read(op, spec.key);
     if (spec.kind === "flag") return { key: spec.key, kind: "flag", value: value === true };
     if (spec.kind === "choice")
       return { key: spec.key, kind: "choice", choices: spec.choices, value: typeof value === "string" ? value : (spec.choices[0] ?? "") };
@@ -62,9 +72,10 @@ export function opDefinition(
   fields: OpField[],
 ): { ok: true; definition: OpDefinition } | { ok: false; key: string } {
   const definition: OpDefinition = { ...op };
+  // Cleared first, so a group left empty is not sent at all.
+  for (const field of fields) delete definition[field.key.split(".")[0] ?? field.key];
   for (const field of fields) {
     // What is left at its default is left out, as the document stores it.
-    delete definition[field.key];
     if (field.kind === "flag") {
       if (field.value) definition[field.key] = true;
     } else if (field.kind === "choice") {
@@ -72,8 +83,13 @@ export function opDefinition(
     } else if (field.value.trim() !== "") {
       const number = Number(field.value.trim().replace(",", "."));
       if (!Number.isFinite(number)) return { ok: false, key: field.key };
-      definition[field.key] = number;
+      const [outer = field.key, inner] = field.key.split(".");
+      if (inner === undefined) definition[outer] = number;
+      else definition[outer] = { ...(definition[outer] as object | undefined), [inner]: number };
     }
   }
+  // Tabs are a count; a width or height alone asks for none.
+  const tabs = definition["tabs"] as { count?: number } | undefined;
+  if (tabs && !tabs.count) delete definition["tabs"];
   return { ok: true, definition };
 }
