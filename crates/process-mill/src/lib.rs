@@ -4682,6 +4682,11 @@ fn plan_entry(
                     &earlier,
                 )?);
             }
+            OperationDef::Wire { .. } => {
+                return Err(CamError::Contour(String::from(
+                    "a wire cut belongs in a wire EDM setup",
+                )));
+            }
             OperationDef::Turn { .. } => {
                 return Err(CamError::Contour(String::from(
                     "a turning operation belongs in a lathe setup",

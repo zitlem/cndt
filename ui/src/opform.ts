@@ -57,6 +57,12 @@ function specs(op: OpDefinition): Spec[] {
           { key: "allowance", kind: "number", length: true },
         ];
       return op["kind"] === "drill" ? [{ key: "cut_depth", kind: "number", length: true }] : [];
+    case "wire":
+      return [
+        { key: "hole", kind: "number", length: false },
+        { key: "lead", kind: "number", length: true },
+        { key: "taper", kind: "number", length: false },
+      ];
     case "probe":
       return [
         { key: "set_offset", kind: "flag" },

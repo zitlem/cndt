@@ -89,8 +89,8 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] F6 Mill-turn: live tooling on a lathe.
 
 ### G. Wire EDM
-- [ ] G1 Two-axis contour with lead-in and offset, checks, post.
-- [ ] G2 Taper and four-axis shapes.
+- [x] G1 Two-axis contour with lead-in and offset, checks, post.
+- [x] G2 Taper and four-axis shapes.
 
 ### H. Four and five axis
 - [ ] H1 Machine kinematics and indexed (3+2) setups at any angle.
@@ -129,3 +129,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - D3: done for Mach3 and Mach4 (no tapping, no compensation, on purpose); read back and checked. Okuma and Heidenhain split off as D3b and blocked.
 - E1 to E3: done together (decision 0072, schema 63): components placing the design's bodies, rigid, revolute and slider joints on a parent's face with limits, and interference by boolean common. Tried through `cndt api` and `crates/api/tests/assembly.rs`. The panel and assembly view were not clicked in the app. No linked part files, mates or closed linkages.
 - F1 to F6: done together (decision 0073, schema 64): lathe setups and machine, face, rough, finish, groove, part off, axis drilling, outside threads, radial simulation, Fanuc and Haas lathe posts with read-back and golden files, and C-axis face drilling on the Haas post. Tried through `cndt api` and `crates/api/tests/lathe.rs`. Limits: no internal turning or boring, no constant surface speed, no canned cycles; live tooling is axial drilling only and its holes are checked against the part, not simulated; the UI was not clicked. Nothing has run on a lathe.
+- G1, G2: done (decision 0074, schema 65): wire setups, outline and opening cuts with lead, offset, bridge stop and distance check; taper to 30° and four-axis between two face outlines; generic wire post with read-back and golden file. Tried through `cndt api`. One rough pass only; the post is a generic starting point, not any machine's. Found on the way, not caused by this work and not fixed: a slot drawn inside an outline fails to extrude (same on `main`).

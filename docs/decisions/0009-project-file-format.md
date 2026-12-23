@@ -431,3 +431,10 @@ A setup may hold `"lathe": {"axis", "stock_diameter", "face_stock", "behind"}`, 
 
 - **Why a version bump:** a version 63 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 65
+
+A setup may hold `"wire": {"diameter", "gap"}`, and an operation may be `{"type": "wire", "face", "hole", "lead", "taper", "top"}` (decision 0074).
+
+- **Why a version bump:** a version 64 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

@@ -20,8 +20,10 @@
 mod lathe;
 mod readback;
 mod script;
+mod wire;
 pub use lathe::{LatheCodes, LatheDefinition, LathePost, LathePrograms, LiveCodes};
 pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
+pub use wire::{WireCodes, WireDefinition, WirePost};
 
 use std::fmt;
 
@@ -1536,6 +1538,11 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::WireThread | Event::WireCut | Event::WireUpper { .. } => {
+                return Err(String::from(
+                    "it is a milling post; a wire EDM program needs a wire post",
+                ));
+            }
             Event::ThreadOn { .. }
             | Event::ThreadOff
             | Event::CAxis { .. }

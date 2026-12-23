@@ -25,6 +25,7 @@ cndt-occt-sys = { path = "crates/occt-sys" }
 cndt-post = { path = "crates/post" }
 cndt-process-mill = { path = "crates/process-mill" }
 cndt-process-turn = { path = "crates/process-turn" }
+cndt-process-wedm = { path = "crates/process-wedm" }
 cndt-sim = { path = "crates/sim" }
 cndt-sketch = { path = "crates/sketch" }
 

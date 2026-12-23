@@ -214,6 +214,30 @@ impl Api {
                     .any(|s| s.id == *id && s.setup.lathe.is_some())
             })
             .collect();
+        let wires: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && s.setup.wire.is_some())
+            })
+            .collect();
+        if let Some(&wire) = wires.first() {
+            if ids.len() == 1 {
+                return Ok(self.verify_wire(post, wire));
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a wire setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !wires.contains(id));
+            review.push(String::from(
+                "Wire setups are not in this report: verify each on its own.",
+            ));
+        }
         if let Some(&lathe) = lathes.first() {
             if ids.len() == 1 {
                 return self.verify_lathe(post, machine, lathe);

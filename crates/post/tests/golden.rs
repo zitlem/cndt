@@ -388,7 +388,13 @@ fn every_shipped_post_loads() {
             let lathe = path
                 .file_stem()
                 .is_some_and(|s| s.to_string_lossy().ends_with("-lathe"));
-            if lathe {
+            if path
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().ends_with("-wire"))
+            {
+                cndt_post::WirePost::from_toml(&text)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            } else if lathe {
                 cndt_post::LathePost::from_toml(&text)
                     .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             } else {
@@ -658,10 +664,10 @@ fn every_golden_program_goes_home_clear_of_the_part() {
         let gcode = std::fs::read_to_string(&path).unwrap();
         // A lathe's way home has its own rule, checked in tests/lathe.rs:
         // its U and W words are incremental of themselves.
-        if path
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().contains("-lathe"))
-        {
+        if path.file_name().is_some_and(|n| {
+            let n = n.to_string_lossy();
+            n.contains("-lathe") || n.contains("-wire")
+        }) {
             continue;
         }
         assert_eq!(check_clear(&gcode), None, "{}", path.display());

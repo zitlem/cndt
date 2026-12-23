@@ -1874,7 +1874,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe or turn",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe, turn or wire",
                     },
                     ArgSpec {
                         name: "width",
@@ -1983,6 +1983,24 @@ impl Registry {
                         kind: ArgKind::Number,
                         required: false,
                         description: "For turn thread: the pitch in mm.",
+                    },
+                    ArgSpec {
+                        name: "hole",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For wire: 0 the face's outside (default), 1 onwards its openings.",
+                    },
+                    ArgSpec {
+                        name: "taper",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For wire: degrees of taper, positive larger at the top.",
+                    },
+                    ArgSpec {
+                        name: "top",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For wire: the face whose outline the upper guide follows.",
                     },
                     ArgSpec {
                         name: "rest",
@@ -2158,6 +2176,21 @@ impl Registry {
                             pitch: optional_number(args, "pitch")?,
                             face: if args.contains_key("face") {
                                 Some(text(args, "face")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "wire" => cndt_model::cam::OperationDef::Wire {
+                            face: text(args, "face")?,
+                            hole: if args.contains_key("hole") {
+                                id(args, "hole")?
+                            } else {
+                                0
+                            },
+                            lead: optional_number(args, "lead_size")?,
+                            taper: optional_number(args, "taper")?,
+                            top: if args.contains_key("top") {
+                                Some(text(args, "top")?)
                             } else {
                                 None
                             },
@@ -2339,6 +2372,59 @@ impl Registry {
                                 stock_diameter: number(args, "stock_diameter")?,
                                 face_stock: optional_number(args, "face_stock")?.unwrap_or(1.0),
                                 behind: optional_number(args, "behind")?.unwrap_or(10.0),
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.add_wire_setup",
+                description: "Add a wire EDM setup: the wire runs along Z through the part.",
+                args: &[
+                    ArgSpec {
+                        name: "diameter",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The wire's diameter in mm, such as 0.25.",
+                    },
+                    ArgSpec {
+                        name: "gap",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The spark gap on one side in mm (default 0.02).",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (wire).",
+                    },
+                ],
+                build: |args| {
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_wire_setup",
+                        cndt_model::cam::CamEdit::AddWireSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            wire: cndt_model::cam::WireSetup {
+                                diameter: number(args, "diameter")?,
+                                gap: optional_number(args, "gap")?.unwrap_or(0.02),
                             },
                             work_offset,
                         },
@@ -4469,6 +4555,7 @@ mod tests {
             ),
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
             ("cam.add_lathe_setup", json!({"stock_diameter": 30})),
+            ("cam.add_wire_setup", json!({"diameter": 0.25})),
             ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
             (

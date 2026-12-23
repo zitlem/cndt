@@ -28,6 +28,7 @@ mod simulate;
 mod stale;
 mod thumbnail;
 mod verify;
+mod wire;
 
 /// Cancel and progress of the running simulation or verification (decision
 /// 0035); see [`Api::job_control`].
@@ -1002,6 +1003,15 @@ impl Api {
                 .into_iter()
                 .collect(),
         };
+        if let Some(wire) = self.wire_among(&asked)? {
+            if machine.is_some() {
+                return Err(ApiError::new(
+                    "bad_request",
+                    "there are no wire machine limits to check against yet",
+                ));
+            }
+            return self.post_wire(id, wire, output);
+        }
         if let Some(lathe) = self.lathe_among(&asked)? {
             return self.post_lathe(id, machine, lathe, output, override_problems);
         }
@@ -1391,6 +1401,10 @@ impl Api {
     ///
     /// `cam` when the setup cannot be planned.
     pub fn toolpath_preview(&self, setup: Option<u32>) -> Result<Vec<u8>, ApiError> {
+        if let Some(wire) = self.is_wire(setup) {
+            self.note_planned(setup);
+            return self.wire_preview(wire);
+        }
         if let Some(lathe) = self.is_lathe(setup) {
             self.note_planned(setup);
             return self.lathe_preview(lathe);
@@ -3402,7 +3416,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 89, "{names:?}");
+        assert_eq!(names.len(), 90, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

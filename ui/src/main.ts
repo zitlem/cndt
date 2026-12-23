@@ -1004,6 +1004,8 @@ function operationText(op: CamOperation): string {
       return text.opHoles;
     case "turn":
       return text.turns[op.kind] ?? op.kind;
+    case "wire":
+      return text.wireOutline;
     case "probe":
       return op.set_offset ? text.opProbeSet : text.opProbeCheck;
     case "engrave":
@@ -1033,6 +1035,17 @@ function openOperation(setup: number, operation: number, definition: OpDefinitio
     if (shownSetup === setup) await showToolpath(setup);
   });
 }
+
+// A wire EDM setup with a 0.25 mm wire.
+element("cam-add-wire").addEventListener(
+  "click",
+  guarded(async () => {
+    render(await execute("cam.add_wire_setup", { diameter: 0.25 }));
+    const post = TARGETS.find((t) => t.key === "generic-wire");
+    if (post) chosenTarget = post;
+    if (current) renderSetups(current);
+  }),
+);
 
 /** Adds a lathe operation, asking for what it cannot do without. */
 async function addTurn(setup: number, turn: string): Promise<void> {
@@ -1191,6 +1204,7 @@ const pickPrompts: Record<string, string> = {
   adaptive: text.pickAdaptive,
   chamfer: text.pickChamfer,
   probe: text.pickProbe,
+  wire: text.pickWire,
 };
 
 /** A CAM operation waiting for its face to be picked. */
@@ -1271,6 +1285,7 @@ const TARGETS: Target[] = [
   { key: "grbl", label: text.targetNames.grbl, post: "grbl" },
   { key: "fanuc-lathe", label: text.targetNames["fanuc-lathe"], post: "fanuc-lathe" },
   { key: "haas-lathe", label: text.targetNames["haas-lathe"], post: "haas-lathe" },
+  { key: "generic-wire", label: text.targetNames["generic-wire"], post: "generic-wire" },
 ];
 let chosenTarget = MAZAK_HCN_5000;
 
@@ -1493,6 +1508,7 @@ function renderSetups(state: DocumentState): void {
     row.className = "row";
     const kind = globalThis.document.createElement("select");
     const lathe = setup.lathe !== undefined;
+    const wire = setup.wire !== undefined;
     const milling: [string, string][] = [
       ["face", text.addFace],
       ["rough", text.addRough],
@@ -1510,7 +1526,8 @@ function renderSetups(state: DocumentState): void {
       ["probe", text.addProbe],
     ];
     const turning: [string, string][] = Object.entries(text.turns).map(([turn, label]) => [`turn:${turn}`, label]);
-    for (const [value, label] of lathe ? turning : milling) {
+    const cuts: [string, string][] = [["wire", text.wireOutline]];
+    for (const [value, label] of wire ? cuts : lathe ? turning : milling) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";
       option.textContent = label ?? "";

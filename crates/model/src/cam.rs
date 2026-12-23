@@ -621,6 +621,16 @@ pub struct LatheSetup {
     pub behind: f64,
 }
 
+/// The wire of a wire EDM setup (decision 0074).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSetup {
+    /// The wire's diameter.
+    pub diameter: f64,
+    /// The spark gap on one side, which the cutting condition gives.
+    pub gap: f64,
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -771,6 +781,24 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+    /// A wire EDM cut round one outline of a flat face (decision 0074).
+    /// Only in a wire setup.
+    Wire {
+        /// The face, square to the wire, by name.
+        face: String,
+        /// Which outline: 0 the outside, 1 onwards its openings.
+        #[serde(default)]
+        hole: u32,
+        /// The lead-in's length in millimetres; 5 by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead: Option<f64>,
+        /// Degrees the wire leans: positive makes the top larger.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taper: Option<f64>,
+        /// Four-axis: the face whose outline the upper guide follows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top: Option<String>,
+    },
     /// A lathe operation (decision 0073). Only in a lathe setup.
     Turn {
         /// What it does.
@@ -869,6 +897,9 @@ pub struct SetupDef {
     /// A lathe setup rather than a milling one (decision 0073).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lathe: Option<LatheSetup>,
+    /// A wire EDM setup (decision 0074).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire: Option<WireSetup>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -1092,6 +1123,15 @@ pub enum CamEdit {
         /// 1 (G54) to 6 (G59).
         work_offset: u8,
     },
+    /// Adds a wire EDM setup at the end (decision 0074).
+    AddWireSetup {
+        /// Its name; empty gives `Setup N (wire)`.
+        name: String,
+        /// The wire.
+        wire: WireSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
     /// Removes a setup and its operations.
     RemoveSetup(u32),
     /// Sets the further work offsets a setup repeats at (decision 0062).
@@ -1240,6 +1280,7 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        wire: None,
                         lathe: None,
                         repeat: Vec::new(),
                         repeat_by_tool: false,
@@ -1313,7 +1354,55 @@ impl Cam {
                         body: None,
                         vise: None,
                         fixtures: Vec::new(),
+                        wire: None,
                         lathe: Some(lathe),
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
+            }
+            CamEdit::AddWireSetup {
+                name,
+                wire,
+                work_offset,
+            } => {
+                if !(wire.diameter.is_finite()
+                    && (0.02..=0.5).contains(&wire.diameter)
+                    && wire.gap.is_finite()
+                    && (0.0..=0.2).contains(&wire.gap))
+                {
+                    return Err(String::from(
+                        "a wire is 0.02 to 0.5 mm across, with a spark gap of 0 to 0.2 mm",
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (wire)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        lathe: None,
+                        wire: Some(wire),
                         operations: Vec::new(),
                     },
                 });

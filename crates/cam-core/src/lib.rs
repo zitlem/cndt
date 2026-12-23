@@ -244,6 +244,17 @@ pub enum Event {
         /// Revolutions per minute.
         rpm: f64,
     },
+    /// Thread the wire and start cutting.
+    WireThread,
+    /// Cut the wire at the end of a cut.
+    WireCut,
+    /// Where the upper guide goes during the next move of a tapered cut.
+    WireUpper {
+        /// Its end.
+        to: Point3,
+        /// The centre of its arc, when it is one.
+        center: Option<Point3>,
+    },
     /// Switch the touch probe on. Until it is off, cutting moves are
     /// protected positioning moves that stop if the probe touches, and the
     /// spindle stays still.
@@ -497,6 +508,7 @@ impl Program {
 
         let mut compensation = Compensation::Off;
         let mut probing = false;
+        let mut wire = false;
         let mut live = false;
 
         for operation in &self.operations {
@@ -603,6 +615,15 @@ impl Program {
                         rpm_now = *rpm;
                     }
                     Step::Event(Event::SpindleOff) => spindle_on = false,
+                    // A wire cuts with no tool and no spindle.
+                    Step::Event(Event::WireThread) => wire = true,
+                    Step::Event(Event::WireCut) => wire = false,
+                    Step::Event(Event::WireUpper { to, center }) => {
+                        check_point(to, &at)?;
+                        if let Some(center) = center {
+                            check_point(center, &at)?;
+                        }
+                    }
                     Step::Event(Event::LiveSpindle { rpm }) => {
                         if !(rpm.is_finite() && *rpm >= 0.0) {
                             return Err(ToolpathError::BadSpindleSpeed(at()));
@@ -639,15 +660,26 @@ impl Program {
                         position = Some(check_cycle(cycle, start, rpm_now, &at)?);
                     }
                     Step::Move(Move::Linear { to, feed }) => {
-                        check_cut(*feed, position, tool_loaded, spindle_on || live, &at)?;
+                        check_cut(
+                            *feed,
+                            position,
+                            tool_loaded || wire,
+                            spindle_on || live || wire,
+                            &at,
+                        )?;
                         check_point(to, &at)?;
                         position = Some(*to);
                     }
                     Step::Move(Move::Arc {
                         to, center, feed, ..
                     }) => {
-                        let start =
-                            check_cut(*feed, position, tool_loaded, spindle_on || live, &at)?;
+                        let start = check_cut(
+                            *feed,
+                            position,
+                            tool_loaded || wire,
+                            spindle_on || live || wire,
+                            &at,
+                        )?;
                         check_point(to, &at)?;
                         check_point(center, &at)?;
                         let start_radius = (start.x - center.x).hypot(start.y - center.y);

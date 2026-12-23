@@ -114,16 +114,17 @@ impl Api {
             None => cam
                 .setups
                 .iter()
-                .filter(|s| s.setup.lathe.is_none())
+                .filter(|s| s.setup.lathe.is_none() && s.setup.wire.is_none())
                 .map(|s| s.id)
                 .collect(),
         };
-        if self.lathe_among(&ids)?.is_some()
-            || ids.iter().any(|id| self.is_lathe(Some(*id)).is_some())
+        if ids
+            .iter()
+            .any(|id| self.is_lathe(Some(*id)).is_some() || self.is_wire(Some(*id)).is_some())
         {
             return Err(ApiError::new(
                 "cam",
-                "there is no setup sheet for a lathe setup yet",
+                "there is no setup sheet for a lathe or wire setup yet",
             ));
         }
         if ids.is_empty() {

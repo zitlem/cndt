@@ -81,7 +81,7 @@ pub fn mesh_fingerprint(mesh: &TriangleMesh) -> u64 {
 
 fn tool_of(operation: &OperationDef) -> Option<u32> {
     match operation {
-        OperationDef::Holes => None,
+        OperationDef::Holes | OperationDef::Wire { .. } => None,
         OperationDef::Contour { tool, .. }
         | OperationDef::Pocket { tool, .. }
         | OperationDef::Chamfer { tool, .. }
