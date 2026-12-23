@@ -21,6 +21,9 @@ a display and post-output setting. Neither existed.
 - Inch programs say in their header that the control, work offsets and tool
   offsets must be in inches.
 
+- Any length may name its unit, whatever the project shows: `10mm`, `1in`,
+  `1"`, `1/4in`, `1 1/4"`. A fraction without a unit stays a division.
+
 ## Consequences
 
 - Metric output is unchanged.
