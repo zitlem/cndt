@@ -178,6 +178,7 @@ export type CamOperation =
   | { type: "chamfer"; face: string; width: number; tool?: number };
 
 export interface Cam {
+  material?: string;
   stock?: { side: number; top: number; bottom: number };
   tools?: Record<string, { kind: { type: string }; diameter: number; description: string }>;
   setups?: {

@@ -4,6 +4,7 @@
 // an API request, so undo, redo and unsaved-change tracking come from the
 // core, not from here.
 
+import { LOOKS, lookFor, type LookName } from "./looks";
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
 import { sheetChoices, type SheetSketches } from "./sheet";
 import { iconButton } from "./widgets/iconButton";
@@ -4169,6 +4170,18 @@ wire.addEventListener("click", () => {
   wire.setAttribute("aria-pressed", String(on));
   viewer.setWireframe(on);
 });
+
+// The rendered view (decision 0080): appearance only, kept in this window.
+const looks = element<HTMLSelectElement>("nav-look");
+looks.add(new Option(text.lookOff, ""));
+looks.add(new Option(text.lookStock, "stock"));
+for (const [value, label] of Object.entries(text.looks)) looks.add(new Option(label, value));
+const applyLook = () => {
+  const chosen = looks.value;
+  const name = chosen === "stock" ? lookFor(current?.document.cam?.material) : (chosen as LookName);
+  viewer.setRendered(chosen === "" ? null : LOOKS[name]);
+};
+looks.addEventListener("change", applyLook);
 
 // Layers: the eyes in the browser and the grid button.
 for (const eye of globalThis.document.querySelectorAll<HTMLButtonElement>("[data-layer]")) {

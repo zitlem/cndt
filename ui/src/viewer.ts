@@ -2,6 +2,8 @@
 //
 // The 3D viewport. Z is up, as on a machine tool. Units are millimetres.
 
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import type { Look } from "./looks";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Frame, Mesh, SketchRecord, XY } from "./api";
@@ -223,6 +225,9 @@ export class Viewer {
   private readonly cube: ViewCube;
   private readonly hidden = new Set<Layer>();
   private wireframe = false;
+  /** The rendered view (decision 0080): what the part is made of, or null. */
+  private rendered: Look | null = null;
+  private studio: { environment: THREE.Texture; floor: THREE.Mesh; light: THREE.DirectionalLight } | null = null;
   /** The X, Y and Z axes at program zero. */
   private readonly axes = new THREE.AxesHelper(20);
   private readonly raycaster = new THREE.Raycaster();
@@ -309,8 +314,79 @@ export class Viewer {
     surface.visible = !this.wireframe;
     this.model.visible = !this.hidden.has("bodies");
     this.scene.add(this.model);
+    this.dress();
     if (keepView) this.render();
     else this.fit();
+  }
+
+  /** Lit and finished as a material, without edges or grid; null goes back to
+   * the working view. */
+  setRendered(look: Look | null): void {
+    this.rendered = look;
+    this.dress();
+    this.render();
+  }
+
+  private dress(): void {
+    const look = this.rendered;
+    if (look && !this.studio) {
+      const generator = new THREE.PMREMGenerator(this.renderer);
+      const environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
+      generator.dispose();
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.25 }));
+      floor.receiveShadow = true;
+      const light = new THREE.DirectionalLight(0xffffff, 1.5);
+      light.castShadow = true;
+      light.shadow.mapSize.set(2048, 2048);
+      this.scene.add(floor, light, light.target);
+      this.studio = { environment, floor, light };
+    }
+    this.renderer.shadowMap.enabled = look !== null;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = look ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.scene.environment = look && this.studio ? this.studio.environment : null;
+    this.grid.visible = !look && !this.hidden.has("grid");
+    this.axes.visible = !look && !this.hidden.has("origin");
+    this.model?.traverse((object) => {
+      if (object instanceof THREE.LineSegments) object.visible = !look;
+      if (!(object instanceof THREE.Mesh)) return;
+      const material = object.material as THREE.MeshStandardMaterial;
+      // Remember the working look the first time it is changed.
+      const plain = (material.userData.plain ??= {
+        color: material.color.getHex(),
+        metalness: material.metalness,
+        roughness: material.roughness,
+      }) as Look;
+      const wanted = look ?? plain;
+      material.color.setHex(wanted.color);
+      material.metalness = wanted.metalness;
+      material.roughness = wanted.roughness;
+      material.needsUpdate = true;
+      object.castShadow = look !== null;
+      object.receiveShadow = look !== null;
+      if (look) object.visible = true;
+      else object.visible = !this.wireframe;
+    });
+    if (!this.studio) return;
+    const box = new THREE.Box3();
+    if (this.model) box.expandByObject(this.model);
+    const shown = look !== null && !box.isEmpty();
+    this.studio.floor.visible = shown;
+    this.studio.light.visible = shown;
+    if (!shown) return;
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const size = Math.max(sphere.radius, 1);
+    this.studio.floor.position.set(sphere.center.x, sphere.center.y, box.min.z - size * 0.001);
+    this.studio.floor.scale.setScalar(size * 12);
+    const light = this.studio.light;
+    light.position.copy(sphere.center).add(new THREE.Vector3(1, -1.5, 3).normalize().multiplyScalar(size * 4));
+    light.target.position.copy(sphere.center);
+    const shadow = light.shadow.camera;
+    shadow.left = shadow.bottom = -size * 2;
+    shadow.right = shadow.top = size * 2;
+    shadow.near = size;
+    shadow.far = size * 8;
+    shadow.updateProjectionMatrix();
   }
 
   /** A cube at the origin whose faces stand for the origin planes, for

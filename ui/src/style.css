@@ -2044,3 +2044,9 @@ span.ribbon-label {
 .view-menu[hidden] {
   display: none;
 }
+
+.nav-bar select {
+  font: inherit;
+  font-size: 12px;
+  max-width: 9rem;
+}
