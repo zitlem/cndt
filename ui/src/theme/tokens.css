@@ -5,6 +5,9 @@
    design`. */
 
 :root {
+  /* A drawing sheet is paper in either theme. */
+  --paper: #ffffff;
+  --ink: #000000;
   --bg: #15181c;
   --panel: #1f2329;
   --panel-raised: #2a2f36;

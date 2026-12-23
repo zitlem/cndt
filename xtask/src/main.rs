@@ -31,6 +31,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("cndt-post", 3),
     ("cndt-gcode", 3),
     ("cndt-format", 3),
+    ("cndt-drawing", 3),
     ("cndt-engine", 4),
     ("cndt-api", 5),
     ("cndt-mcp", 5),

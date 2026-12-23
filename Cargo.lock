@@ -372,6 +372,7 @@ name = "cndt-api"
 version = "0.0.0"
 dependencies = [
  "cndt-cam-core",
+ "cndt-drawing",
  "cndt-engine",
  "cndt-format",
  "cndt-gcode",
@@ -410,6 +411,17 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "cndt-drawing"
+version = "0.0.0"
+dependencies = [
+ "cndt-geom",
+ "cndt-kernel",
+ "cndt-model",
+ "cndt-sketch",
+ "serde",
 ]
 
 [[package]]

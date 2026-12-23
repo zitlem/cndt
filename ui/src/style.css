@@ -1573,6 +1573,49 @@ span.ribbon-label {
   max-height: calc(100% - 190px);
 }
 
+.drawing-dialog {
+  width: min(900px, calc(100% - 24px));
+  max-height: calc(100% - 60px);
+  overflow: auto;
+}
+
+.drawing-sheet {
+  width: 100%;
+  flex: none;
+  background: var(--paper);
+}
+
+.drawing-sheet path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-width: 0.3;
+}
+
+.drawing-sheet path.hidden {
+  stroke-width: 0.18;
+  stroke-dasharray: 2 1;
+}
+
+.drawing-sheet path.thin {
+  stroke-width: 0.18;
+}
+
+.drawing-sheet path.center {
+  stroke-width: 0.18;
+  stroke-dasharray: 6 1 1 1;
+}
+
+.drawing-sheet path.border {
+  stroke-width: 0.5;
+}
+
+.drawing-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
 .report-head {
   display: flex;
   align-items: center;

@@ -39,6 +39,10 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepLib.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <gp_Pln.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -2024,6 +2028,82 @@ void cndt_occt_polylines_view(
 // Every edge of `shape` as a polyline within `deflection` of the true curve,
 // in edge-map order (the order `cndt_occt_edges` uses). A degenerate edge
 // has no points.
+// Samples every edge of `compound` (a hidden line result, flat in XY) into
+// `lines`.
+void append_flat_edges(const TopoDS_Shape& compound, double deflection, cndt_polylines& lines) {
+    if (compound.IsNull()) {
+        return;
+    }
+    BRepLib::BuildCurves3d(compound);
+    for (TopExp_Explorer it(compound, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        GCPnts_QuasiUniformDeflection sample(curve, deflection);
+        if (!sample.IsDone() || sample.NbPoints() < 2) {
+            continue;
+        }
+        for (int k = 1; k <= sample.NbPoints(); ++k) {
+            const gp_Pnt p = sample.Value(k);
+            lines.points.push_back(static_cast<float>(p.X()));
+            lines.points.push_back(static_cast<float>(p.Y()));
+            lines.points.push_back(static_cast<float>(p.Z()));
+        }
+        lines.counts.push_back(static_cast<std::uint32_t>(sample.NbPoints()));
+    }
+}
+
+// The edges of `shape` seen from the direction `toward` (from the part to the
+// viewer), with `right` to the right: those in view and those behind.
+int cndt_occt_hidden_lines(
+    const cndt_shape* shape,
+    const double* toward,
+    const double* right,
+    double deflection,
+    cndt_polylines** visible,
+    cndt_polylines** hidden,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || toward == nullptr || right == nullptr || visible == nullptr ||
+        hidden == nullptr || !(deflection > 0.0)) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *visible = nullptr;
+    *hidden = nullptr;
+    try {
+        silence_console_output();
+        const gp_Ax2 view(
+            gp_Pnt(0.0, 0.0, 0.0),
+            gp_Dir(toward[0], toward[1], toward[2]),
+            gp_Dir(right[0], right[1], right[2]));
+        Handle(HLRBRep_Algo) algo = new HLRBRep_Algo();
+        algo->Add(shape->shape);
+        algo->Projector(HLRAlgo_Projector(view));
+        algo->Update();
+        algo->Hide();
+        HLRBRep_HLRToShape result(algo);
+        auto seen = std::make_unique<cndt_polylines>();
+        auto behind = std::make_unique<cndt_polylines>();
+        append_flat_edges(result.VCompound(), deflection, *seen);
+        append_flat_edges(result.Rg1LineVCompound(), deflection, *seen);
+        append_flat_edges(result.OutLineVCompound(), deflection, *seen);
+        append_flat_edges(result.HCompound(), deflection, *behind);
+        append_flat_edges(result.OutLineHCompound(), deflection, *behind);
+        *visible = seen.release();
+        *hidden = behind.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 int cndt_occt_edge_polylines(
     const cndt_shape* shape,
     double deflection,

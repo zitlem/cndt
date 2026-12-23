@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 58;
+pub const SCHEMA_VERSION: u32 = 59;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,13 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 58 knew nothing of drawings.
+    if manifest.schema_version < 59 && !document.drawing().is_default() {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain drawing settings",
             manifest.schema_version
         )));
     }

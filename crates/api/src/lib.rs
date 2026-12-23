@@ -17,6 +17,7 @@
 //! {"ok": true, "result": {"document": {...}, "dirty": true, ...}}
 //! ```
 
+mod drawing;
 mod dxf;
 mod dxf_import;
 mod export;
@@ -256,6 +257,15 @@ pub enum Request {
     /// (`.step`, `.stp`) or binary STL (`.stl`) by the extension. Replies
     /// `{format}`, and for STL `triangles`.
     Export {
+        /// The file to write.
+        path: PathBuf,
+    },
+    /// The drawing sheet's lines (decision 0068). Replies `{width, height,
+    /// scale, items, notes}`.
+    Drawing,
+    /// Writes the drawing as PDF, SVG or DXF, by the file's ending. Replies
+    /// `{format, notes}`.
+    ExportDrawing {
         /// The file to write.
         path: PathBuf,
     },
@@ -2016,6 +2026,21 @@ impl Api {
                     Err(error) => failure(error),
                 };
             }
+            Request::Drawing => {
+                return match self.drawing_sheet().and_then(|sheet| {
+                    serde_json::to_value(sheet)
+                        .map_err(|e| ApiError::new("internal", e.to_string()))
+                }) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::ExportDrawing { path } => {
+                return match self.export_drawing(&path) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
             Request::ExportDxf {
                 path,
                 sketch,
@@ -2390,6 +2415,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_dxf", &["path", "plane", "name"]),
     ("import_step", &["path", "operation", "name"]),
     ("import_mesh", &["path", "name"]),
+    ("drawing", &[]),
+    ("export_drawing", &["path"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
     ("backplot_line", &["segment"]),
@@ -3289,7 +3316,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 79, "{names:?}");
+        assert_eq!(names.len(), 80, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

@@ -203,6 +203,17 @@ export interface DocumentState {
     length_units?: "millimetre" | "inch";
     parameters: Record<string, Parameter>;
     sketches?: Record<string, SketchRecord>;
+    drawing?: {
+      sheet?: string;
+      scale?: number;
+      no_hidden?: boolean;
+      title?: string;
+      number?: string;
+      revision?: string;
+      drawn_by?: string;
+      date?: string;
+      material?: string;
+    };
     features?: { id: number; feature: Feature; suppressed?: boolean }[];
     cam?: Cam;
     /** Work planes, axes and points, by id (decision 0029). */

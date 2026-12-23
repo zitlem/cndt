@@ -101,3 +101,4 @@ Never: decompiled or disassembled code, leaked source, or proprietary file-forma
 | CAM | Engraving along sketch curves and single-line text on a face (decision 0065) | Common engraving practice; own implementation | — | 2026-12-23 |
 | Solids | Draft of faces about a neutral plane (decision 0066) | OpenCascade 7.9.3 documentation, `BRepOffsetAPI_DraftAngle` | LGPL-2.1 with exception (OpenCascade) | 2026-12-23 |
 | Solids | Rib: prism from an open chain less the part, keeping the piece beside the chain (`BRepClass3d_SolidClassifier`) (decision 0067) | Own method; OpenCascade 7.9.3 documentation | LGPL-2.1 with exception (OpenCascade) | 2026-12-23 |
+| Drawings | Third-angle views with OpenCascade hidden line removal; layout, title block, and SVG, PDF and DXF writers (decision 0068) | OpenCascade 7.9.3 documentation, `HLRBRep_Algo` and `HLRBRep_HLRToShape`; ISO 32000 (PDF 1.4 subset); AutoCAD R12 DXF reference | LGPL-2.1 with exception (OpenCascade) | 2026-12-23 |

@@ -11,6 +11,7 @@ use cndt_model::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::SetDrawing;
 use crate::{
     AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddLoft, AddRevolve, AddShell, AddSweep,
     BlendKind, Command, CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend,
@@ -1107,6 +1108,95 @@ impl Registry {
                         FeatureId(id(args, "feature")?),
                         mirror_plane(args)?,
                     )))
+                },
+            },
+            CommandSpec {
+                name: "drawing.set",
+                description: "Set the drawing sheet: paper, scale and title block. What is left out stays as it was.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "a4, a3, letter or tabloid.",
+                    },
+                    ArgSpec {
+                        name: "scale",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Sheet mm per part mm, such as 0.5 for 1:2; 0 chooses one that fits.",
+                    },
+                    ArgSpec {
+                        name: "no_hidden",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Leave out hidden lines.",
+                    },
+                    ArgSpec {
+                        name: "title",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the document's name.",
+                    },
+                    ArgSpec {
+                        name: "number",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Drawing or part number.",
+                    },
+                    ArgSpec {
+                        name: "revision",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Revision.",
+                    },
+                    ArgSpec {
+                        name: "drawn_by",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Who drew it.",
+                    },
+                    ArgSpec {
+                        name: "date",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "As it should be shown.",
+                    },
+                    ArgSpec {
+                        name: "material",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Material.",
+                    },
+                ],
+                build: |args| {
+                    let mut change = Map::new();
+                    for key in [
+                        "sheet", "title", "number", "revision", "drawn_by", "date", "material",
+                    ] {
+                        if args.contains_key(key) {
+                            change.insert(key.to_owned(), Value::String(text(args, key)?));
+                        }
+                    }
+                    if args.contains_key("no_hidden") {
+                        change.insert(
+                            String::from("no_hidden"),
+                            boolean(args, "no_hidden")?.into(),
+                        );
+                    }
+                    if let Some(scale) = optional_number(args, "scale")? {
+                        change.insert(String::from("scale"), scale.into());
+                    }
+                    if let Some(sheet) = change.get("sheet") {
+                        serde_json::from_value::<cndt_model::drawing::SheetSize>(sheet.clone())
+                            .map_err(|_| String::from("\"sheet\" is a4, a3, letter or tabloid"))?;
+                    }
+                    if change.is_empty() {
+                        return Err(String::from(
+                            "give something to change, such as \"title\" or \"sheet\"",
+                        ));
+                    }
+                    Ok(Box::new(SetDrawing::new(change)))
                 },
             },
             CommandSpec {
@@ -3966,6 +4056,7 @@ mod tests {
                 json!({"faces": ["f0/side/e1"], "neutral": "f0/start/1", "angle": 2}),
             ),
             ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
+            ("drawing.set", json!({"sheet": "a3", "title": "Bracket"})),
             ("feature.rib", json!({"sketch": 0, "thickness": 3})),
             ("feature.edit_rib", json!({"feature": 0, "thickness": 4})),
             ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),

@@ -244,6 +244,16 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_hidden_lines(
+        shape: *const ShapeHandle,
+        toward: *const f64,
+        right: *const f64,
+        deflection: f64,
+        visible: *mut *mut PolylinesHandle,
+        hidden: *mut *mut PolylinesHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_edge_polylines(
         shape: *const ShapeHandle,
         deflection: f64,
@@ -1142,6 +1152,17 @@ pub fn edge_polylines(shape: &Shape, deflection: f64) -> Result<Vec<Vec<f32>>, O
     if code != status::OK || out.is_null() {
         return Err(status_error(code, &err));
     }
+    // SAFETY: the call succeeded, so `out` is ours; the lock is held.
+    Ok(unsafe { take_polylines(out) })
+}
+
+/// Copies the polylines out of a handle and frees it.
+///
+/// # Safety
+///
+/// `out` must be a live polylines handle that nothing else frees, and the
+/// OpenCascade lock must be held.
+unsafe fn take_polylines(out: *mut PolylinesHandle) -> Vec<Vec<f32>> {
     let (mut counts, mut counts_len, mut points, mut points_len) =
         (std::ptr::null(), 0_usize, std::ptr::null(), 0_usize);
     // SAFETY: `out` is a live handle; the out-pointers are valid locals.
@@ -1171,7 +1192,49 @@ pub fn edge_polylines(shape: &Shape, deflection: f64) -> Result<Vec<Vec<f32>>, O
         lines.push(points.get(at..end).map(<[f32]>::to_vec).unwrap_or_default());
         at = end;
     }
-    Ok(lines)
+    lines
+}
+
+/// Each line as the points it runs through, three numbers each.
+pub type FlatLines = Vec<Vec<f32>>;
+
+/// The edges of `shape` as seen from `toward` (the direction from the part to
+/// the viewer) with `right` to the right: `(visible, hidden)`, each point
+/// `(right, up, towards)`.
+///
+/// # Errors
+///
+/// The kernel's reason when the view cannot be computed.
+pub fn hidden_lines(
+    shape: &Shape,
+    toward: [f64; 3],
+    right: [f64; 3],
+    deflection: f64,
+) -> Result<(FlatLines, FlatLines), OcctError> {
+    let mut visible: *mut PolylinesHandle = std::ptr::null_mut();
+    let mut hidden: *mut PolylinesHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `toward` and `right` hold three numbers each;
+    // the out-pointers are valid locals; `err` is writable for `err.len()`
+    // bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_hidden_lines(
+            shape.ptr.as_ptr(),
+            toward.as_ptr(),
+            right.as_ptr(),
+            deflection,
+            &mut visible,
+            &mut hidden,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK || visible.is_null() || hidden.is_null() {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    Ok(unsafe { (take_polylines(visible), take_polylines(hidden)) })
 }
 
 /// One piece of an outline, in running order.

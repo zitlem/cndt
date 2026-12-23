@@ -39,6 +39,7 @@ import { progressFraction, progressPercent } from "./job";
 import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
+import { type Sheet, sheetPaths } from "./drawing";
 import { type OpDefinition, type OpField, opDefinition, opFields, repeatArgs, repeatFields } from "./opform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
@@ -4305,6 +4306,71 @@ element("export").addEventListener(
   }),
 );
 
+// The drawing sheet (decision 0068).
+const drawingFields = ["title", "number", "revision", "drawn_by", "date", "material"] as const;
+
+async function showDrawing(): Promise<void> {
+  const sheet = await request<Sheet>({ method: "drawing" });
+  const view = element<HTMLElement>("drawing-sheet") as unknown as SVGSVGElement;
+  view.setAttribute("viewBox", `0 0 ${sheet.width} ${sheet.height}`);
+  view.replaceChildren(
+    ...sheetPaths(sheet).map(({ style, d }) => {
+      const path = globalThis.document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("class", style);
+      path.setAttribute("d", d);
+      return path;
+    }),
+  );
+  element("drawing-notes").textContent = sheet.notes.join(" ");
+}
+
+function fillDrawingForm(): void {
+  const settings = current?.document.drawing ?? {};
+  for (const key of drawingFields) toolField(`drawing-${key}`).value = settings[key] ?? "";
+  element<HTMLSelectElement>("drawing-sheet-size").value = settings.sheet ?? "a4";
+  toolField("drawing-scale").value = settings.scale === undefined ? "" : String(settings.scale);
+  toolField("drawing-hidden").checked = !settings.no_hidden;
+}
+
+element("drawing").addEventListener(
+  "click",
+  guarded(async () => {
+    fillDrawingForm();
+    await showDrawing();
+    element("drawing-dialog").hidden = false;
+  }),
+);
+element("drawing-close").addEventListener("click", () => (element("drawing-dialog").hidden = true));
+element<HTMLFormElement>("drawing-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const typed = toolField("drawing-scale").value.trim();
+    const scale = typed === "" ? 0 : Number(typed);
+    if (!Number.isFinite(scale)) throw new Error(text.badScale);
+    const args: Record<string, unknown> = {
+      sheet: element<HTMLSelectElement>("drawing-sheet-size").value,
+      scale,
+      no_hidden: !toolField("drawing-hidden").checked,
+    };
+    for (const key of drawingFields) args[key] = toolField(`drawing-${key}`).value;
+    render(await execute("drawing.set", args));
+    await showDrawing();
+  })();
+});
+element("drawing-export").addEventListener(
+  "click",
+  guarded(async () => {
+    const path = await save({
+      title: text.exportDrawing,
+      defaultPath: `${current?.document.name ?? text.untitled}.pdf`,
+      filters: [{ name: text.drawingFiles, extensions: ["pdf", "dxf", "svg"] }],
+    });
+    if (!path) return;
+    await request({ method: "export_drawing", path });
+    showError(new Error(text.wroteDrawing(path)));
+  }),
+);
+
 // DXF of a sketch, or of the part's top or bottom face, for 2D cutting.
 element("export-dxf").addEventListener("click", () => {
   const exportDxf = async (choice: { sketch?: number; section?: number }, name: string) => {
@@ -4589,6 +4655,7 @@ const PANELS: [HTMLElement, () => void][] = [
   [editorPanel, () => (editorPanel.hidden = true)],
   [element("report-dialog"), () => (element("report-dialog").hidden = true)],
   [element("backplot-panel"), closeBackplot],
+  [element("drawing-dialog"), () => (element("drawing-dialog").hidden = true)],
 ];
 
 /** Closes every open panel but `keep`, and any face a CAM command waits for. */

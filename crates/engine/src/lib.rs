@@ -8,6 +8,8 @@
 //! them.
 
 mod commands;
+mod drawing_commands;
+pub use drawing_commands::SetDrawing;
 mod feature_commands;
 mod registry;
 mod session;

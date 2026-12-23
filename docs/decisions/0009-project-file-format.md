@@ -389,3 +389,10 @@ A feature may be `{"type": "rib", "name", "sketch", "thickness", "flip"}` (decis
 
 - **Why a version bump:** a version 57 build refuses it as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 59
+
+The document may hold `"drawing"`: the sheet size, scale, whether hidden lines are left out, and the title block's entries (decision 0068).
+
+- **Why a version bump:** a version 58 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
