@@ -3,22 +3,30 @@
 //! drawn by a software rasteriser so a headless save makes the same one, and
 //! written as an uncompressed PNG so no dependency is needed.
 //!
-//! The view is fixed: from the front, right and above, Z up, flat shaded,
-//! the part scaled to fill the frame. The same mesh gives the same bytes.
+//! The view is fixed: from the front, right and above, Z up, flat shaded
+//! with the faces' borders drawn, the part scaled to fill the frame. The same
+//! mesh gives the same bytes.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use cndt_geom::TriangleMesh;
 
 /// Width and height of the picture, in pixels.
-pub const SIZE: usize = 128;
+pub const SIZE: usize = 384;
 /// Empty border around the part, in pixels.
-const MARGIN: f32 = 8.0;
+const MARGIN: f32 = 20.0;
 /// The entry name under `extensions/` that holds the picture.
 pub const ENTRY: &str = "preview/thumbnail.png";
 
 const BACKGROUND: [u8; 3] = [236, 239, 243];
-const PART: [f32; 3] = [112.0, 146.0, 190.0];
+const PART: [f32; 3] = [130.0, 170.0, 220.0];
+/// Where faces meet.
+const EDGE: [u8; 3] = [38, 52, 72];
+/// The unit vector towards the light: not the eye's, so that the top, front
+/// and right of a part each get their own shade.
+const LIGHT: [f32; 3] = [0.303_045_8, -0.505_076_3, 0.808_122_1];
+/// No face has been drawn at a pixel.
+const NONE: u32 = u32::MAX;
 
 /// The unit vector from the part towards the eye.
 const EYE: [f32; 3] = [0.577_350_3, -0.577_350_3, 0.577_350_3];
@@ -60,17 +68,20 @@ fn vertex(mesh: &TriangleMesh, index: u32) -> Option<[f32; 3]> {
 
 /// RGB pixels, row by row from the top, or `None` when nothing is drawable.
 fn rasterise(mesh: &TriangleMesh) -> Option<Vec<u8>> {
-    let triangles: Vec<[[f32; 3]; 3]> = mesh
+    let triangles: Vec<(u32, [[f32; 3]; 3])> = mesh
         .indices
         .as_chunks::<3>()
         .0
         .iter()
-        .filter_map(|t| {
-            Some([
+        .enumerate()
+        .filter_map(|(at, t)| {
+            let face = mesh.triangle_faces.get(at).copied().unwrap_or(0);
+            let corners = [
                 vertex(mesh, t[0])?,
                 vertex(mesh, t[1])?,
                 vertex(mesh, t[2])?,
-            ])
+            ];
+            Some((face, corners))
         })
         .collect();
     if triangles.is_empty() {
@@ -79,7 +90,7 @@ fn rasterise(mesh: &TriangleMesh) -> Option<Vec<u8>> {
     // Screen position and depth of every corner, to find the extent.
     let screen = |p: [f32; 3]| [dot(p, RIGHT), dot(p, UP), dot(p, EYE)];
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for p in triangles.iter().flatten() {
+    for p in triangles.iter().flat_map(|(_, corners)| corners) {
         let s = screen(*p);
         for axis in 0..2 {
             lo[axis] = lo[axis].min(s[axis]);
@@ -109,7 +120,8 @@ fn rasterise(mesh: &TriangleMesh) -> Option<Vec<u8>> {
 
     let mut depth = vec![f32::MIN; SIZE * SIZE];
     let mut pixels: Vec<u8> = BACKGROUND.repeat(SIZE * SIZE);
-    for triangle in &triangles {
+    let mut faces = vec![NONE; SIZE * SIZE];
+    for (face, triangle) in &triangles {
         let normal = cross(sub(triangle[1], triangle[0]), sub(triangle[2], triangle[0]));
         let length = dot(normal, normal).sqrt();
         if length <= f32::EPSILON {
@@ -119,11 +131,41 @@ fn rasterise(mesh: &TriangleMesh) -> Option<Vec<u8>> {
         if facing <= 0.0 {
             continue; // seen from behind
         }
-        let shade = 0.45 + 0.55 * facing;
+        let shade = 0.35 + 0.75 * (dot(normal, LIGHT) / length).max(0.0);
         let colour = PART.map(|c| (c * shade).clamp(0.0, 255.0));
-        fill(&mut pixels, &mut depth, triangle.map(to_pixel), colour);
+        let target = Target {
+            pixels: &mut pixels,
+            depth: &mut depth,
+            faces: &mut faces,
+        };
+        fill(target, triangle.map(to_pixel), colour, *face);
     }
+    outline(&mut pixels, &faces);
     Some(pixels)
+}
+
+/// Darkens the pixels where one face meets another or the background, two
+/// pixels wide so the line survives being shown small.
+fn outline(pixels: &mut [u8], faces: &[u32]) {
+    for (at, face) in faces.iter().enumerate() {
+        let right = faces.get(at + 1).filter(|_| (at + 1) % SIZE != 0);
+        let below = faces.get(at + SIZE);
+        if [right, below].into_iter().flatten().all(|n| n == face) {
+            continue;
+        }
+        for near in [at, at + 1, at + SIZE] {
+            if let Some(p) = pixels.get_mut(near * 3..near * 3 + 3) {
+                p.copy_from_slice(&EDGE);
+            }
+        }
+    }
+}
+
+/// What a triangle is drawn into.
+struct Target<'a> {
+    pixels: &'a mut [u8],
+    depth: &'a mut [f32],
+    faces: &'a mut [u32],
 }
 
 /// The pixel range a screen coordinate set covers, clamped to the picture.
@@ -143,7 +185,7 @@ fn pixel_bound(values: [f32; 3], high: bool) -> usize {
 }
 
 /// Fills one triangle, sampling at pixel centres, nearest depth wins.
-fn fill(pixels: &mut [u8], depth: &mut [f32], [a, b, c]: [[f32; 3]; 3], colour: [f32; 3]) {
+fn fill(to: Target<'_>, [a, b, c]: [[f32; 3]; 3], colour: [f32; 3], face: u32) {
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     if area.abs() <= f32::EPSILON {
         return;
@@ -162,12 +204,17 @@ fn fill(pixels: &mut [u8], depth: &mut [f32], [a, b, c]: [[f32; 3]; 3], colour: 
             }
             let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
             let at = y * SIZE + x;
-            let Some(d) = depth.get_mut(at) else { continue };
+            let Some(d) = to.depth.get_mut(at) else {
+                continue;
+            };
             if z <= *d {
                 continue;
             }
             *d = z;
-            if let Some(p) = pixels.get_mut(at * 3..at * 3 + 3) {
+            if let Some(f) = to.faces.get_mut(at) {
+                *f = face;
+            }
+            if let Some(p) = to.pixels.get_mut(at * 3..at * 3 + 3) {
                 for (slot, value) in p.iter_mut().zip(colour) {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     {
@@ -319,8 +366,8 @@ mod tests {
         let png = render(&cube()).unwrap();
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 13, 10, 26, 10]);
         assert_eq!(render(&cube()).unwrap(), png, "same part, same bytes");
-        assert_eq!(&png[16..20], &128_u32.to_be_bytes());
-        assert_eq!(&png[20..24], &128_u32.to_be_bytes());
+        assert_eq!(&png[16..20], &384_u32.to_be_bytes());
+        assert_eq!(&png[20..24], &384_u32.to_be_bytes());
         assert!(png.ends_with(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]));
     }
 

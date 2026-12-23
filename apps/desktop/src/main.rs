@@ -36,11 +36,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use cndt_api::Api;
 use tauri::State;
 use tauri::ipc::Response;
+#[cfg(target_os = "macos")]
+use tauri::{Emitter, Manager};
 
 /// The one open document. The API is not thread-safe, so every command
 /// takes the lock.
 struct AppState {
     api: Mutex<Api>,
+    /// A project the system asked the app to open, until the UI takes it.
+    opened: Mutex<Option<String>>,
     /// Cancel and progress of the running simulation or verification, kept
     /// outside the lock the running request holds (decision 0035).
     jobs: cndt_api::JobControl,
@@ -165,6 +169,32 @@ fn reference_mesh(feature: u32, state: State<'_, AppState>) -> Result<Response, 
         .map_err(|error| error.message)
 }
 
+/// The project double-clicked or dropped on the app, once. The UI asks at
+/// start and when told `open-file`, and guards unsaved work before opening.
+#[tauri::command]
+fn take_opened_file(state: State<'_, AppState>) -> Option<String> {
+    state
+        .opened
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
+/// Keeps the first project the system asks for and tells the UI.
+#[cfg(target_os = "macos")]
+fn opened(app: &tauri::AppHandle, urls: &[tauri::Url]) {
+    let path = urls.iter().find_map(|url| url.to_file_path().ok());
+    let Some(path) = path.as_deref().and_then(Path::to_str) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    *state.opened.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.to_owned());
+    // Before the window has loaded nothing hears this; it asks at start.
+    if let Err(error) = app.emit("open-file", ()) {
+        eprintln!("CNDT could not pass on a file to open: {error}");
+    }
+}
+
 /// Tauri's generated startup context uses `HashMap` internally. It is
 /// configuration loading, not anything that reaches a toolpath or a file, so
 /// the determinism rule (architecture rule 11) does not apply to it.
@@ -178,6 +208,7 @@ fn new_state() -> AppState {
     let jobs = api.job_control();
     AppState {
         api: Mutex::new(api),
+        opened: Mutex::new(None),
         jobs,
     }
 }
@@ -231,11 +262,22 @@ fn main() {
             simulation_mesh,
             reference_mesh,
             posted_preview,
-            backplot_toolpath
+            backplot_toolpath,
+            take_opened_file
         ])
-        .run(context());
-    if let Err(error) = result {
-        eprintln!("CNDT could not start: {error}");
-        std::process::exit(1);
+        .build(context());
+    match result {
+        Ok(app) => app.run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                opened(app, urls);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        }),
+        Err(error) => {
+            eprintln!("CNDT could not start: {error}");
+            std::process::exit(1);
+        }
     }
 }
