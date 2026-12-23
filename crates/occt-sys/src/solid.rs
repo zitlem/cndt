@@ -338,6 +338,15 @@ pub enum Curve {
         /// Radius.
         radius: f64,
     },
+    /// A full ellipse in the plane of the profile.
+    Ellipse {
+        /// Centre.
+        center: [f64; 3],
+        /// The end of one semi-axis.
+        major: [f64; 3],
+        /// The length of the other, square to it.
+        minor: f64,
+    },
     /// A smooth curve through three or more points. If `closed` it runs from
     /// the last point back to the first, which is not repeated.
     Spline {
@@ -367,6 +376,11 @@ impl Curve {
             Self::Line { start, end } => plain(0, *start, *end, zero, 0.0),
             Self::Arc { center, start, end } => plain(1, *center, *start, *end, 0.0),
             Self::Circle { center, radius } => plain(2, *center, zero, zero, *radius),
+            Self::Ellipse {
+                center,
+                major,
+                minor,
+            } => plain(4, *center, *major, zero, *minor),
             Self::Spline { points, closed } => RawCurve {
                 points: points.as_ptr().cast::<f64>(),
                 point_count: points.len(),

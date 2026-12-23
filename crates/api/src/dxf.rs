@@ -174,6 +174,24 @@ impl Api {
                     }
                     None
                 }
+                // As short lines along it, like a spline.
+                Geometry::Ellipse {
+                    center,
+                    major,
+                    minor,
+                } => {
+                    if let (Some(c), Some(m)) = (sketch.point(center), sketch.point(major)) {
+                        let mut run = cndt_model::sketch::ellipse_samples(c, m, minor, 256);
+                        run.extend(run.first().copied());
+                        for pair in run.windows(2) {
+                            curves.push((
+                                Curve::Line([pair[0].x, pair[0].y], [pair[1].x, pair[1].y]),
+                                layer,
+                            ));
+                        }
+                    }
+                    None
+                }
                 Geometry::Line { start, end } => {
                     at(start).zip(at(end)).map(|(a, b)| Curve::Line(a, b))
                 }

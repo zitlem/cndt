@@ -73,3 +73,25 @@ export function pathDistance(p: Pt, path: readonly Pt[], closed: boolean): numbe
   }
   return best;
 }
+
+/** Points round an ellipse whose first semi-axis ends at `major`. */
+export function ellipseSamples(center: Pt, major: Pt, minor: number, count = 96): Pt[] {
+  const ux = major.x - center.x;
+  const uy = major.y - center.y;
+  const a = Math.hypot(ux, uy);
+  if (a < 1e-9) return [];
+  const vx = (-uy / a) * minor;
+  const vy = (ux / a) * minor;
+  return Array.from({ length: count }, (_, k) => {
+    const t = (k / count) * Math.PI * 2;
+    return { x: center.x + ux * Math.cos(t) + vx * Math.sin(t), y: center.y + uy * Math.cos(t) + vy * Math.sin(t) };
+  });
+}
+
+/** How far `p` is from the line through `from` and `to`: the second semi-axis clicked. */
+export function offAxis(p: Pt, from: Pt, to: Pt): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  return length < 1e-9 ? 0 : Math.abs((p.x - from.x) * dy - (p.y - from.y) * dx) / length;
+}

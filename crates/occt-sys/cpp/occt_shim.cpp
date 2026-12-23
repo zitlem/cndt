@@ -42,6 +42,8 @@
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <GeomAPI_Interpolate.hxx>
+#include <gp_Elips.hxx>
+#include <utility>
 #include <TColgp_HArray1OfPnt.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_JoinType.hxx>
@@ -438,6 +440,19 @@ TopoDS_Edge make_edge(const cndt_curve& curve, const gp_Dir& normal) {
         }
         case 2:
             return BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(point(curve.p0), normal), curve.radius)).Edge();
+        case 4: {
+            const gp_Pnt center = point(curve.p0);
+            const gp_Vec first(center, point(curve.p1));
+            double major = first.Magnitude();
+            double minor = curve.radius;
+            gp_Dir x(first);
+            // The kernel wants the longer semi-axis first.
+            if (minor > major) {
+                x = gp_Dir(gp_Vec(normal).Crossed(first));
+                std::swap(major, minor);
+            }
+            return BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(center, normal, x), major, minor)).Edge();
+        }
         case 3: {
             if (curve.points == nullptr || curve.point_count < 3) {
                 throw Standard_Failure("a spline needs at least three points");

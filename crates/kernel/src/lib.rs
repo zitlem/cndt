@@ -394,6 +394,15 @@ pub enum Curve {
         /// Radius.
         radius: f64,
     },
+    /// A full ellipse in the plane normal to the extrusion.
+    Ellipse {
+        /// Centre.
+        center: Point3,
+        /// The end of one semi-axis.
+        major: Point3,
+        /// The length of the other, square to it.
+        minor: f64,
+    },
     /// A smooth curve through three or more points (a cubic B-spline fitted
     /// through them). If `closed` it runs from the last point back to the
     /// first, which is not repeated.
@@ -547,6 +556,15 @@ fn occt_loops(loops: &[Vec<Curve>]) -> Vec<Vec<cndt_occt_sys::Curve>> {
                     Curve::Circle { center, radius } => C::Circle {
                         center: xyz(center),
                         radius,
+                    },
+                    Curve::Ellipse {
+                        center,
+                        major,
+                        minor,
+                    } => C::Ellipse {
+                        center: xyz(center),
+                        major: xyz(major),
+                        minor,
                     },
                 })
                 .collect()

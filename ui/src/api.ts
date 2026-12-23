@@ -27,7 +27,8 @@ export type Geometry =
   | { type: "line"; start: number; end: number }
   | { type: "circle"; center: number; radius: number }
   | { type: "arc"; center: number; start: number; end: number }
-  | { type: "spline"; through: number[]; closed?: boolean };
+  | { type: "spline"; through: number[]; closed?: boolean }
+  | { type: "ellipse"; center: number; major: number; minor: number };
 
 export interface Entity {
   geometry: Geometry;

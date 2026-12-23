@@ -97,6 +97,13 @@ fn copy(
             }
             Geometry::Line { start, end } => sketch.add_line(at(start)?, at(end)?)?,
             Geometry::Circle { center, radius } => sketch.add_circle(at(center)?, radius)?,
+            // Symmetric about both its axes, so a mirrored copy needs
+            // nothing more than its two points mirrored.
+            Geometry::Ellipse {
+                center,
+                major,
+                minor,
+            } => sketch.add_ellipse(at(center)?, at(major)?, minor)?,
             Geometry::Arc { center, start, end } => {
                 let (center, start, end) = (at(center)?, at(start)?, at(end)?);
                 if flip {

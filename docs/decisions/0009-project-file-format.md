@@ -354,3 +354,10 @@ A setup may hold `"repeat": [2, 3]` and `"repeat_by_tool"` (decision 0062).
 
 - **Why a version bump:** a version 52 build refuses the unknown fields as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 54
+
+A sketch entity may be `{"type": "ellipse", "center", "major", "minor"}` (decision 0063).
+
+- **Why a version bump:** a version 53 build refuses the unknown entity as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

@@ -35,8 +35,9 @@ enum Curve {
 
 fn curve(sketch: &Sketch, id: EntityId) -> Option<Curve> {
     match sketch.entity(id)?.geometry {
-        // A spline is neither trimmed nor cut by another curve (decision 0034).
-        Geometry::Point { .. } | Geometry::Spline { .. } => None,
+        // A spline is neither trimmed nor cut by another curve (decision
+        // 0034), and nor is an ellipse (0063).
+        Geometry::Point { .. } | Geometry::Spline { .. } | Geometry::Ellipse { .. } => None,
         Geometry::Line { start, end } => Some(Curve::Line {
             a: sketch.point(start)?,
             b: sketch.point(end)?,

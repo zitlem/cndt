@@ -1296,6 +1296,15 @@ fn loop_curves(sketch: &Sketch, frame: &Frame, l: &Loop) -> Result<Vec<(Curve, E
                 center: point(*center)?,
                 radius: *radius,
             },
+            Some(Geometry::Ellipse {
+                center,
+                major,
+                minor,
+            }) => Curve::Ellipse {
+                center: point(*center)?,
+                major: point(*major)?,
+                minor: *minor,
+            },
             Some(Geometry::Spline { through, closed }) => {
                 let mut points = through
                     .iter()
@@ -1534,7 +1543,7 @@ fn check_bends(path: &[Curve], outline: &[Curve]) -> Result<(), String> {
     let distance = |a: Point3, b: Point3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z);
     let Some(from) = path.first().map(|c| match c {
         Curve::Line { start, .. } | Curve::Arc { start, .. } => *start,
-        Curve::Circle { center, .. } => *center,
+        Curve::Circle { center, .. } | Curve::Ellipse { center, .. } => *center,
         Curve::Spline { points, .. } => points
             .first()
             .copied()
@@ -1548,6 +1557,11 @@ fn check_bends(path: &[Curve], outline: &[Curve]) -> Result<(), String> {
             Curve::Line { start, end } => distance(from, *start).max(distance(from, *end)),
             Curve::Arc { center, start, .. } => distance(from, *center) + distance(*center, *start),
             Curve::Circle { center, radius } => distance(from, *center) + radius,
+            Curve::Ellipse {
+                center,
+                major,
+                minor,
+            } => distance(from, *center) + distance(*center, *major).max(*minor),
             Curve::Spline { points, .. } => points
                 .iter()
                 .map(|p| distance(from, *p))
@@ -1800,6 +1814,17 @@ fn curve_points(sketch: &Sketch, entity: EntityId) -> Vec<[f64; 2]> {
                     .collect()
             })
             .unwrap_or_default(),
+        Some(Geometry::Ellipse {
+            center,
+            major,
+            minor,
+        }) => match (sketch.point(*center), sketch.point(*major)) {
+            (Some(c), Some(m)) => cndt_sketch::ellipse_samples(c, m, *minor, 64)
+                .into_iter()
+                .map(|p| [p.x, p.y])
+                .collect(),
+            _ => Vec::new(),
+        },
         Some(Geometry::Spline { through, closed }) => {
             let points: Vec<_> = through.iter().filter_map(|p| sketch.point(*p)).collect();
             cndt_sketch::spline_samples(&points, *closed, 16)

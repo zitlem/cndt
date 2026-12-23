@@ -2325,6 +2325,76 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "sketch.add_polygon",
+                description: "Add a regular polygon from its centre and first corner. Its corners stay on a construction circle and its sides stay equal.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "center",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "corner",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Where the first corner is, in millimetres.",
+                    },
+                    ArgSpec {
+                        name: "sides",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "3 to 64.",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddPolygon {
+                            center: point_ref(args, "center")?,
+                            corner: position(args, "corner")?,
+                            sides: id(args, "sides")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "sketch.add_ellipse",
+                description: "Add an ellipse: a centre, the end of one semi-axis, and the length of the other.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "center",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "major",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "The end of the first semi-axis: position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "minor",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The other semi-axis in millimetres.",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddEllipse {
+                            center: point_ref(args, "center")?,
+                            major: point_ref(args, "major")?,
+                            minor: number(args, "minor")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "sketch.add_spline",
                 description: "Add a spline: a smooth curve through three or more points, each a new position or an existing point's id. Closed, it also returns from the last point to the first. Move a point and the curve follows; constrain the points as usual. It can be a profile, but cannot be trimmed or offset.",
                 args: &[
@@ -3746,6 +3816,14 @@ mod tests {
             (
                 "sketch.add_rectangle",
                 json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 96, "y": 56}}),
+            ),
+            (
+                "sketch.add_polygon",
+                json!({"sketch": 0, "center": {"x": 0, "y": 0}, "corner": {"x": 9, "y": 0}, "sides": 6}),
+            ),
+            (
+                "sketch.add_ellipse",
+                json!({"sketch": 0, "center": {"x": 0, "y": 0}, "major": {"x": 9, "y": 0}, "minor": 4}),
             ),
             (
                 "sketch.add_slot",

@@ -167,6 +167,15 @@
               <button id="tool-slot" type="button" class="tool" data-tool="slot" title="[[tool.slot.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M7 6h6a4 4 0 0 1 0 8H7a4 4 0 0 1 0-8z" /></svg>[[tool.slot]]
               </button>
+              <button type="button" class="tool" data-tool="polygon" title="[[tool.polygon.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3l6 3.5v7L10 17l-6-3.5v-7z" /></svg>[[tool.polygon]]
+              </button>
+              <button type="button" class="tool" data-tool="ellipse" title="[[tool.ellipse.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5" /></svg>[[tool.ellipse]]
+              </button>
+              <label class="ribbon-field">[[polygon-sides]]
+                <input id="sketch-polygon-sides" type="number" min="3" max="64" step="1" value="6">
+              </label>
               <label class="ribbon-field">[[slot-width]]
                 <input id="sketch-slot-width" type="text" inputmode="decimal" size="4" value="10">
               </label>

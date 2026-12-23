@@ -111,7 +111,7 @@ impl ProjectedShape {
                 center: sketch.point(center)?,
                 radius,
             }),
-            Geometry::Point { .. } | Geometry::Spline { .. } => None,
+            Geometry::Point { .. } | Geometry::Spline { .. } | Geometry::Ellipse { .. } => None,
         }
     }
 

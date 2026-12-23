@@ -1582,6 +1582,7 @@ function freePoints(id: string, state: DocumentState): number[] {
     if (g.type === "circle") used.add(g.center);
     if (g.type === "arc") [g.center, g.start, g.end].forEach((p) => used.add(p));
     if (g.type === "spline") g.through.forEach((p) => used.add(p));
+    if (g.type === "ellipse") [g.center, g.major].forEach((p) => used.add(p));
   }
   return Object.entries(entities)
     .filter(([key, e]) => e.geometry.type === "point" && !e.construction && !used.has(Number(key)))
