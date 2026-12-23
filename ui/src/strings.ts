@@ -9,6 +9,8 @@
 // `fillPage` replaces them at startup. `ui` holds what the code writes at
 // run time; entries that need a value are functions of it.
 
+import { unit } from "./units";
+
 /** Text and attributes of index.html, by id. */
 export const page = {
   "page.title": "CNDT",
@@ -405,6 +407,7 @@ export const page = {
   "job-cancel.label": "Cancel",
   "job-cancel.title": "Stop the running simulation or verification; nothing is changed",
   "status.units": "Millimetres",
+  "status-units.title": "Switch between millimetres and inches",
 } as const;
 
 export type PageId = keyof typeof page;
@@ -468,7 +471,7 @@ export const ui = {
     "bad-direction": "The direction must be three numbers.",
     "no-direction": "The direction must not be all zero.",
   },
-  workPlaneDetail: (base: string, offset: string) => `${base} ${offset} mm`,
+  workPlaneDetail: (base: string, offset: string) => `${base} ${offset} ${unit()}`,
   workAt: (values: string) => `at ${values}`,
   workAlong: (through: string, direction: string) => `through ${through}, along ${direction}`,
   sketchHere: (name: string) => `Sketch on ${name}`,
@@ -526,25 +529,28 @@ export const ui = {
   degreesOfFreedom: (n: number) => `${n} degree${n === 1 ? "" : "s"} of freedom`,
   clickToEdit: "Click to edit",
   mesh: "Mesh",
-  meshSize: (name: string, x: string | undefined, y: string | undefined, z: string | undefined) => `${name}: ${x} × ${y} × ${z} mm`,
+  meshSize: (name: string, x: string | undefined, y: string | undefined, z: string | undefined) => `${name}: ${x} × ${y} × ${z} ${unit()}`,
   meshDetail: (
     source: string | undefined,
     triangles: number,
     min: { x: number; y: number; z: number },
     max: { x: number; y: number; z: number },
   ) =>
-    `${source}, ${triangles} triangles, from (${min.x}, ${min.y}, ${min.z}) to (${max.x}, ${max.y}, ${max.z}) mm`,
+    `${source}, ${triangles} triangles, from (${min.x}, ${min.y}, ${min.z}) to (${max.x}, ${max.y}, ${max.z}) ${unit()}`,
   size: "Size",
   volume: "Volume",
   faces: "Faces",
-  mmSize: (size: string[]) => `${size.join(" × ")} mm`,
-  cm3: (value: string) => `${value} cm³`,
+  mmSize: (size: string[]) => `${size.join(" × ")} ${unit()}`,
+  cm3: (value: string) => `${value} ${unit() === "in" ? "in³" : "cm³"}`,
   needsRepair: (name: string, reason: string) => `${name}: needs repair. ${reason}`,
   sketchTimelineTitle: (name: string) => `${name}: a sketch. Click to edit.`,
   featureTitle: (name: string, detail: string, fixed: boolean) => `${name}: ${detail}.${fixed ? "" : " Click to edit."}`,
   historyMarkerTitle: "Drag to see the part at an earlier point of its history",
   historyMarker: "History marker",
-  mm: (value: string) => `${value} mm`,
+  mm: (value: string) => `${value} ${unit()}`,
+  millimetres: "Millimetres",
+  inches: "Inches",
+  unitsSetting: (name: string) => `Units: ${name.toLowerCase()}`,
   findingDepth: (operation: string, depth: string) => `${operation} (${depth})`,
   noRapidTouches: "No rapid touches the stock.",
   rapidsIntoStock: (list: string) => `RAPIDS INTO THE STOCK: ${list}.`,
@@ -570,7 +576,7 @@ export const ui = {
   opTrochoidal: "Trochoidal slot",
   opAdaptive: "Adaptive pocket",
   opHoles: "Holes: spot, drill, tap, ream",
-  opChamfer: (width: string) => `Chamfer ${width} mm`,
+  opChamfer: (width: string) => `Chamfer ${width} ${unit()}`,
   pickContour: "Click the face whose outline the contour follows (usually the bottom). Esc cancels.",
   pickPocket: "Click the pocket's floor. Esc cancels.",
   pickRestPocket: "Click the floor of a pocket already in this setup. Esc cancels.",
@@ -629,7 +635,7 @@ export const ui = {
   hideStock: "Hide stock",
   simulate: "Simulate",
   simulateTitle: "Cut the stock in simulation: rapids into material, cuts below the part, material left",
-  extrudeDetail: (expression: string, cut: boolean, distance: string) => `${expression}${cut ? "cut " : ""}${distance} mm`,
+  extrudeDetail: (expression: string, cut: boolean, distance: string) => `${expression}${cut ? "cut " : ""}${distance} ${unit()}`,
   revolveDetail: (expression: string, cut: boolean, angle: string) => `${expression}${cut ? "cut " : ""}${angle}°`,
   revolve: "Revolve",
   axisY: "Sketch Y axis",
@@ -647,7 +653,7 @@ export const ui = {
   circularPattern: "Circular pattern",
   filletDetail: (radius: string) => `R${radius}`,
   shellDetail: (thickness: string, open: number) =>
-    `${thickness} mm wall, ${open} open face${open === 1 ? "" : "s"}`,
+    `${thickness} ${unit()} wall, ${open} open face${open === 1 ? "" : "s"}`,
   shell: "Shell",
   pickPressFace: "Click the flat face to move.",
   pickDeleteFaces: "Click the faces to delete.",
@@ -655,7 +661,7 @@ export const ui = {
   pressPull: "Press/Pull",
   deleteFaces: "Delete face",
   pressDistanceMm: "Distance (mm, negative goes in)",
-  pressDetail: (distance: string): string => `${distance} mm`,
+  pressDetail: (distance: string): string => `${distance} ${unit()}`,
   deleteFacesDetail: (faces: number): string => `${faces} face${faces === 1 ? "" : "s"}`,
   pickShellFaces: "Click the faces to leave open (usually the top). Click again to unpick.",
   wallThicknessMm: "Wall thickness (mm)",
@@ -749,14 +755,18 @@ export const ui = {
   firstBody: "First body",
   newBody: "New body",
   bodyName: (name: string) => `Body of ${name}`,
-  bodyRow: (name: string, volume: string) => `${name}: ${volume} cm³`,
+  bodyRow: (name: string, volume: string) => `${name}: ${volume} ${unit() === "in" ? "in³" : "cm³"}`,
   setupBody: "Machines",
   chooseBody: "choose a body",
   combineNeedsTools: "Pick at least one tool body besides the target.",
   viseLabel: "Vise",
   viseTitle: "How much of the stock the vise jaws hold, from its bottom up. The simulation checks every tool against the jaws. Empty: no vise.",
-  noVise: "mm",
-  noViseBody: "floor mm",
+  get noVise() {
+    return unit();
+  },
+  get noViseBody() {
+    return `floor ${unit()}`;
+  },
   viseBodyTitle: "How far below the stock's bottom the vise's fixed body (its floor) stands. The simulation reports a tool going down onto it. Empty: none.",
   viseBodyRefused: {
     "not-a-number": "The vise floor depth must be a number of millimetres, or empty for none.",
@@ -767,12 +777,12 @@ export const ui = {
   jawsLeftRight: "jaws left/right",
   toolDialogTitle: (number: number | null) => (number === null ? "New tool" : `Tool T${number}`),
   typicalSizes: (flutes: string, stickout: string, shank: string, holder: string, holderLength: string) =>
-    `Typical for this kind and size: flutes ${flutes}, stickout ${stickout}, shank Ø${shank}, holder Ø${holder} × ${holderLength} mm. Measure the real tool before the first cut.`,
+    `Typical for this kind and size: flutes ${flutes}, stickout ${stickout}, shank Ø${shank}, holder Ø${holder} × ${holderLength} ${unit()}. Measure the real tool before the first cut.`,
   replaceTool: (number: number) => `T${number} is already in the library. Replace it?`,
   stickoutDetail: (stickout: string) => `${stickout} out`,
   toolTitle: (flutes: string, stickout: string, shank: string, holder: string, holderLength: string, measured: boolean) =>
-    `Flutes ${flutes} mm, sticks out ${stickout} mm, ` +
-    `shank Ø${shank}, holder Ø${holder} × ${holderLength} mm` +
+    `Flutes ${flutes} ${unit()}, sticks out ${stickout} ${unit()}, ` +
+    `shank Ø${shank}, holder Ø${holder} × ${holderLength} ${unit()}` +
     (measured ? " (measured)" : " (typical sizes, not measured: measure the tool and enter it)"),
   addSetupForProgram: "Add a setup to see its program here.",
   sameAsShipped: (base: string) => `Same output as the shipped ${base}.`,
@@ -809,7 +819,13 @@ export const ui = {
   importDxfTitle: "Import a DXF drawing",
   importedDrawing: (notes: string[]) =>
     `Imported the drawing as a sketch on the XY plane.${notes.length > 0 ? ` ${notes.join(" ")}` : ""}`,
-  unitSuffix: { millimetre: " mm", degree: " deg", unitless: "" },
+  unitSuffix: {
+    get millimetre() {
+      return ` ${unit()}`;
+    },
+    degree: " deg",
+    unitless: "",
+  },
   targetNames: {
     "mazak-hcn-5000": "Mazak HCN-5000",
     "fanuc-mill": "Fanuc",

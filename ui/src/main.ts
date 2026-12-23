@@ -38,6 +38,7 @@ import { mirrorPlanes } from "./mirrorplanes";
 import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
 import { MAX_BODY, parseBody } from "./vise";
+import { convertField, inInches, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
 import { firstSentence, matchEntries, type PaletteEntry } from "./palette";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
 import { edgePairName } from "./edgepick";
@@ -200,7 +201,12 @@ const editor = new SketchEditor(element("viewport"), {
     return error instanceof ApiFailure ? (error.details?.constraints ?? []) : [];
   },
   changed: () => updateSketchUi(),
-  field: (name) => element<HTMLInputElement>(`sketch-${name}`).value,
+  field: (name) => {
+    const value = element<HTMLInputElement>(`sketch-${name}`).value;
+    return ["slot-width", "offset-distance", "pattern-dx", "pattern-dy", "pattern-x", "pattern-y"].includes(name)
+      ? textToMm(value)
+      : value;
+  },
 });
 const appWindow = getCurrentWindow();
 let current: DocumentState | null = null;
@@ -283,13 +289,101 @@ function guarded(action: () => Promise<void>): () => void {
 
 const unitSymbol: Record<Parameter["unit"], string> = text.unitSuffix;
 
+/** A length from the model, as shown. */
+function len(mm: number): string {
+  return formatNumber(shown(mm));
+}
+
+/** A volume in mm³ as cm³, or in³ in an inch project. */
+function volumeText(mm3: number): string {
+  return formatNumber(Number((mm3 / (inInches() ? 25.4 ** 3 : 1000)).toFixed(3)));
+}
+
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
 }
 
+/** Fields holding a length or feed, converted when the units change. */
+const LENGTH_FIELDS = [
+  "sketch-slot-width",
+  "sketch-offset-distance",
+  "sketch-pattern-dx",
+  "sketch-pattern-dy",
+  "sketch-pattern-x",
+  "sketch-pattern-y",
+  "work-offset",
+  "work-x",
+  "work-y",
+  "work-z",
+  "extrude-distance",
+  "blend-size",
+  "pattern-spacing-x",
+  "pattern-spacing-y",
+  "hole-diameter",
+  "hole-cb-diameter",
+  "hole-cb-depth",
+  "hole-depth",
+  "hole-thread-depth",
+];
+
+/** Field labels as written, so switching back to millimetres restores them. */
+const writtenLabels = new Map<Text, string>();
+
+function relabelFields(root: Node): void {
+  const walker = globalThis.document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node: Node | null = root instanceof Text ? root : walker.nextNode();
+  for (; node; node = walker.nextNode()) {
+    const label = node as Text;
+    if (!label.parentElement?.closest("label") || !label.data.includes("(mm")) continue;
+    writtenLabels.set(label, label.data);
+    const next = relabel(label.data);
+    if (next !== label.data) label.data = next;
+  }
+}
+
+// Labels a dialog writes later are relabelled as they appear.
+new MutationObserver((changes) => {
+  if (!inInches()) return;
+  for (const change of changes) {
+    if (change.type === "characterData") relabelFields(change.target);
+    else change.addedNodes.forEach(relabelFields);
+  }
+}).observe(globalThis.document.body, { subtree: true, childList: true, characterData: true });
+
+/** Shows everything in millimetres or inches. */
+function applyUnits(inches: boolean): void {
+  if (inches === inInches()) return;
+  useInches(inches);
+  for (const id of LENGTH_FIELDS) {
+    const field = element<HTMLInputElement>(id);
+    field.value = convertField(field.value, inches);
+    field.defaultValue = convertField(field.defaultValue, inches);
+  }
+  if (inches) relabelFields(globalThis.document.body);
+  else {
+    for (const [label, written] of writtenLabels) if (label.data !== written) label.data = written;
+    writtenLabels.clear();
+  }
+  const millimetres = ui.paramUnit.querySelector<HTMLOptionElement>('option[value="mm"]');
+  if (millimetres) millimetres.textContent = unit();
+  element("status-units").textContent = inches ? text.inches : text.millimetres;
+  element("settings-units").textContent = text.unitsSetting(inches ? text.inches : text.millimetres);
+  // A tool or extrude being edited holds values in the old units.
+  closeTool();
+  editor.draw();
+}
+
+element("status-units").addEventListener(
+  "click",
+  guarded(async () => {
+    render(await execute("document.set_units", { units: inInches() ? "mm" : "inch" }));
+  }),
+);
+
 function render(next: DocumentState): void {
   stopPicking();
   current = next;
+  applyUnits(next.document.length_units === "inch");
   const { document: doc, path, dirty, undo, redo } = next;
 
   if (globalThis.document.activeElement !== ui.docName) {
@@ -316,11 +410,11 @@ function render(next: DocumentState): void {
     label.title = parameter.comment ?? name;
     const value = globalThis.document.createElement("span");
     value.className = "value";
-    value.textContent = `${formatNumber(parameter.value)}${unitSymbol[parameter.unit]}`;
+    value.textContent = `${parameter.unit === "millimetre" ? len(parameter.value) : formatNumber(parameter.value)}${unitSymbol[parameter.unit]}`;
     const remove = iconButton({ icon: "close", label: text.remove(name), onClick: guarded(async () => render(await execute("parameter.remove", { name }))) });
     item.addEventListener("dblclick", () => {
       ui.paramName.value = name;
-      ui.paramValue.value = String(parameter.value);
+      ui.paramValue.value = String(parameter.unit === "millimetre" ? shown(parameter.value) : parameter.value);
       ui.paramUnit.value = text.unitOption[parameter.unit];
       ui.paramValue.focus();
     });
@@ -418,7 +512,7 @@ function renderWork(state: DocumentState): void {
   const list = element<HTMLUListElement>("work-list");
   list.replaceChildren();
   element("no-work").hidden = items.length > 0;
-  const triple = (values: number[]): string => `(${values.map(formatNumber).join(", ")})`;
+  const triple = (values: number[]): string => `(${values.map(len).join(", ")})`;
   for (const [id, work] of items) {
     const item = globalThis.document.createElement("li");
     const name = globalThis.document.createElement("span");
@@ -428,9 +522,9 @@ function renderWork(state: DocumentState): void {
     badge.className = "badge";
     badge.textContent =
       work.type === "work_plane"
-        ? text.workPlaneDetail(work.base.toUpperCase(), `${work.offset < 0 ? "" : "+"}${formatNumber(work.offset)}`)
+        ? text.workPlaneDetail(work.base.toUpperCase(), `${work.offset < 0 ? "" : "+"}${len(work.offset)}`)
         : work.type === "work_axis"
-          ? text.workAlong(triple(work.through), triple(work.direction))
+          ? text.workAlong(triple(work.through), `(${work.direction.map(formatNumber).join(", ")})`)
           : text.workAt(triple(work.position));
     item.append(name, badge);
     if (work.type === "work_plane") {
@@ -492,6 +586,10 @@ function editSketch(id: number, state: DocumentState): void {
   editor.fit();
 }
 
+function inUnits<T extends { x: number; y: number; z: number }>(p: T): T {
+  return { ...p, x: shown(p.x), y: shown(p.y), z: shown(p.z) };
+}
+
 /** The reference meshes being fetched, so a caller can fit the view after. */
 let referencesShown: Promise<void> = Promise.resolve();
 
@@ -506,9 +604,9 @@ async function showReferences(state: DocumentState): Promise<void> {
     const reference = references[String(id)]!;
     const feature = state.document.features?.find((f) => f.id === id)?.feature;
     const item = globalThis.document.createElement("li");
-    const [x, y, z] = reference.size.map((v) => formatNumber(v));
+    const [x, y, z] = reference.size.map(len);
     item.textContent = text.meshSize(feature?.name ?? text.mesh, x, y, z);
-    item.title = text.meshDetail(feature && "source" in feature ? feature.source : "", reference.triangles, reference.bounds.min, reference.bounds.max);
+    item.title = text.meshDetail(feature && "source" in feature ? feature.source : "", reference.triangles, inUnits(reference.bounds.min), inUnits(reference.bounds.max));
     list.append(item);
   }
   try {
@@ -554,7 +652,7 @@ function renderBodyList(state: DocumentState): void {
   ui.bodyList.replaceChildren(
     ...bodies.map((b) => {
       const item = globalThis.document.createElement("li");
-      item.textContent = text.bodyRow(text.bodyName(b.name), formatNumber(Number((b.volume / 1000).toFixed(3))));
+      item.textContent = text.bodyRow(text.bodyName(b.name), volumeText(b.volume));
       return item;
     }),
   );
@@ -570,10 +668,10 @@ function renderBodyInfo(state: DocumentState): void {
     return;
   }
   const { min, max } = body.bounds;
-  const size = [max.x - min.x, max.y - min.y, max.z - min.z].map((v) => formatNumber(Number(v.toFixed(3))));
+  const size = [max.x - min.x, max.y - min.y, max.z - min.z].map((v) => formatNumber(Number(shown(v).toFixed(3))));
   const rows: [string, string][] = [
     [text.size, text.mmSize(size)],
-    [text.volume, text.cm3(formatNumber(Number((body.volume / 1000).toFixed(3))))],
+    [text.volume, text.cm3(volumeText(body.volume))],
     [text.faces, String(body.faces.length)],
   ];
   ui.modelInfo.replaceChildren(
@@ -786,7 +884,7 @@ interface SimReport {
 
 /** What a stock simulation found, in a sentence or two. */
 function simulationText(report: SimReport): string {
-  const mm = (v: number) => text.mm(formatNumber(Math.round(v * 100) / 100));
+  const mm = (v: number) => text.mm(formatNumber(Number(shown(v).toFixed(inInches() ? 4 : 2))));
   const list = (items: Finding[]) => items.map((f) => text.findingDepth(f.operation, mm(f.depth))).join(", ");
   const parts = [
     report.collisions.length === 0 ? text.noRapidTouches : text.rapidsIntoStock(list(report.collisions)),
@@ -836,7 +934,7 @@ function operationText(op: CamOperation): string {
     case "pencil":
       return text.opPencil;
     case "chamfer":
-      return text.opChamfer(formatNumber(op.width));
+      return text.opChamfer(len(op.width));
   }
 }
 
@@ -1209,7 +1307,7 @@ function renderSetups(state: DocumentState): void {
     vise.min = "0";
     vise.step = "any";
     vise.placeholder = text.noVise;
-    vise.value = setup.vise ? String(setup.vise.grip) : "";
+    vise.value = setup.vise ? String(shown(setup.vise.grip)) : "";
     const along = globalThis.document.createElement("select");
     for (const [value, label] of [
       ["x", text.jawsFrontBack],
@@ -1226,17 +1324,17 @@ function renderSetups(state: DocumentState): void {
     const body = globalThis.document.createElement("input");
     body.type = "number";
     body.min = "0";
-    body.max = String(MAX_BODY);
+    body.max = String(shown(MAX_BODY));
     body.step = "any";
     body.placeholder = text.noViseBody;
     body.title = text.viseBodyTitle;
-    body.value = setup.vise?.body === undefined ? "" : String(setup.vise.body);
+    body.value = setup.vise?.body === undefined ? "" : String(shown(setup.vise.body));
     body.disabled = !setup.vise;
     const applyVise = guarded(async () => {
-      const grip = vise.value.trim() === "" ? null : Number(vise.value);
-      const floor = parseBody(body.value);
+      const grip = vise.value.trim() === "" ? null : toMm(Number(vise.value));
+      const floor = parseBody(textToMm(body.value));
       if (floor.kind === "refused") {
-        body.value = setup.vise?.body === undefined ? "" : String(setup.vise.body);
+        body.value = setup.vise?.body === undefined ? "" : String(shown(setup.vise.body));
         throw new Error(text.viseBodyRefused[floor.reason]);
       }
       render(
@@ -1283,7 +1381,7 @@ function renderSetups(state: DocumentState): void {
 function featureDetail(feature: import("./api").Feature, id?: number): string {
   if (feature.type === "extrude") {
     const fx = feature.distance_expression ? "ƒ " : "";
-    return text.extrudeDetail(fx, feature.operation === "cut", formatNumber(feature.distance));
+    return text.extrudeDetail(fx, feature.operation === "cut", len(feature.distance));
   }
   if (feature.type === "revolve") {
     const fx = feature.angle_expression ? "ƒ " : "";
@@ -1292,7 +1390,7 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
   if (feature.type === "sweep") return text.sweepDetail(feature.operation === "cut");
   if (feature.type === "loft") return text.loftDetail(feature.operation === "cut", feature.sketches.length);
   if (feature.type === "combine") return text.combineDetail(feature.operation, feature.tools.length);
-  if (feature.type === "chamfer") return text.chamferDetail(formatNumber(feature.distance));
+  if (feature.type === "chamfer") return text.chamferDetail(len(feature.distance));
   if (feature.type === "pattern") {
     const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";
     return text.patternDetail(feature.count_x, feature.count_y, source);
@@ -1305,10 +1403,10 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     const source = current?.document.features?.find((f) => f.id === feature.feature)?.feature.name ?? "?";
     return text.circularDetail(feature.count, formatNumber(feature.angle), source);
   }
-  if (feature.type === "fillet") return text.filletDetail(formatNumber(feature.radius));
-  if (feature.type === "press_pull") return text.pressDetail(formatNumber(feature.distance));
+  if (feature.type === "fillet") return text.filletDetail(len(feature.radius));
+  if (feature.type === "press_pull") return text.pressDetail(len(feature.distance));
   if (feature.type === "delete_faces") return text.deleteFacesDetail(feature.faces.length);
-  if (feature.type === "shell") return text.shellDetail(formatNumber(feature.thickness), feature.faces.length);
+  if (feature.type === "shell") return text.shellDetail(len(feature.thickness), feature.faces.length);
   if (feature.type === "reference") {
     const triangles = id === undefined ? undefined : current?.references?.[String(id)]?.triangles;
     return text.referenceDetail(feature.source, triangles);
@@ -1321,8 +1419,8 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     return text.importDetail(feature.operation === "cut", feature.source, size);
   }
   const { spec, points } = feature;
-  const size = spec.thread ? spec.thread.size.replace(/x.*/, "") : `Ø${formatNumber(spec.diameter)}`;
-  const depth = spec.depth === "through" ? text.thru : text.deep(formatNumber(spec.depth.blind));
+  const size = spec.thread ? spec.thread.size.replace(/x.*/, "") : `Ø${len(spec.diameter)}`;
+  const depth = spec.depth === "through" ? text.thru : text.deep(len(spec.depth.blind));
   return text.holeDetail(points.length, size, Boolean(spec.counterbore), depth);
 }
 
@@ -1370,9 +1468,9 @@ function openPattern(feature: number | null): void {
     ui.patternSource.value = String(existing.feature);
     ui.patternSource.disabled = true;
     ui.patternCountX.value = String(existing.count_x);
-    ui.patternSpacingX.value = String(existing.spacing_x);
+    ui.patternSpacingX.value = String(shown(existing.spacing_x));
     ui.patternCountY.value = String(existing.count_y);
-    ui.patternSpacingY.value = String(existing.spacing_y);
+    ui.patternSpacingY.value = String(shown(existing.spacing_y));
   } else {
     ui.patternTitle.textContent = text.pattern;
     ui.patternSource.disabled = false;
@@ -1446,7 +1544,7 @@ function fillCircularCenters(source: number, chosen: number | undefined): void {
       option.value = key;
       const g = e.geometry;
       option.textContent =
-        g.type === "point" ? text.pointLabel(Number(key), formatNumber(g.at.x), formatNumber(g.at.y)) : key;
+        g.type === "point" ? text.pointLabel(Number(key), len(g.at.x), len(g.at.y)) : key;
       return option;
     });
   ui.circularCenter.replaceChildren(origin, ...options);
@@ -1555,10 +1653,10 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   ui.blendSizeLabel.hidden = kind === "delete";
   ui.blendSize.hidden = kind === "delete";
   ui.blendSize.required = kind !== "delete";
-  if (existing?.type === "chamfer") ui.blendSize.value = String(existing.distance);
-  else if (existing?.type === "fillet") ui.blendSize.value = String(existing.radius);
-  else if (existing?.type === "shell") ui.blendSize.value = String(existing.thickness);
-  else if (existing?.type === "press_pull") ui.blendSize.value = String(existing.distance);
+  if (existing?.type === "chamfer") ui.blendSize.value = String(shown(existing.distance));
+  else if (existing?.type === "fillet") ui.blendSize.value = String(shown(existing.radius));
+  else if (existing?.type === "shell") ui.blendSize.value = String(shown(existing.thickness));
+  else if (existing?.type === "press_pull") ui.blendSize.value = String(shown(existing.distance));
   else ui.blendSize.value = kind === "chamfer" ? "0.5" : "2";
   viewer.canvas.style.cursor = feature === null ? "pointer" : "";
   ui.blendDialog.hidden = false;
@@ -1616,17 +1714,17 @@ function openHole(feature: number | null): void {
     ui.holeSketch.value = String(existing.sketch);
     ui.holeSketch.disabled = true;
     ui.holeType.value = spec.thread ? "tapped" : spec.counterbore ? "counterbore" : "simple";
-    ui.holeDiameter.value = String(spec.diameter);
+    ui.holeDiameter.value = String(shown(spec.diameter));
     if (spec.thread) {
       ui.holeThread.value = spec.thread.size;
-      ui.holeThreadDepth.value = String(spec.thread.depth);
+      ui.holeThreadDepth.value = String(shown(spec.thread.depth));
     }
     if (spec.counterbore) {
-      ui.holeCbDiameter.value = String(spec.counterbore.diameter);
-      ui.holeCbDepth.value = String(spec.counterbore.depth);
+      ui.holeCbDiameter.value = String(shown(spec.counterbore.diameter));
+      ui.holeCbDepth.value = String(shown(spec.counterbore.depth));
     }
     ui.holeThrough.checked = spec.depth === "through";
-    if (spec.depth !== "through") ui.holeDepth.value = String(spec.depth.blind);
+    if (spec.depth !== "through") ui.holeDepth.value = String(shown(spec.depth.blind));
     ui.holeTip.value = String(spec.tip_angle);
     ui.holeFit.value = spec.fit ?? "";
   } else {
@@ -1649,18 +1747,18 @@ function closeHole(): void {
 function holeArgs(): Record<string, unknown> {
   const type = ui.holeType.value;
   const args: Record<string, unknown> = {
-    depth: ui.holeThrough.checked ? "through" : Number(ui.holeDepth.value),
+    depth: ui.holeThrough.checked ? "through" : toMm(Number(ui.holeDepth.value)),
     tip_angle: Number(ui.holeTip.value),
   };
   if (type === "tapped") {
     args["thread"] = ui.holeThread.value;
-    args["thread_depth"] = Number(ui.holeThreadDepth.value);
+    args["thread_depth"] = toMm(Number(ui.holeThreadDepth.value));
   } else {
-    args["diameter"] = Number(ui.holeDiameter.value);
+    args["diameter"] = toMm(Number(ui.holeDiameter.value));
   }
   if (type === "counterbore") {
-    args["counterbore_diameter"] = Number(ui.holeCbDiameter.value);
-    args["counterbore_depth"] = Number(ui.holeCbDepth.value);
+    args["counterbore_diameter"] = toMm(Number(ui.holeCbDiameter.value));
+    args["counterbore_depth"] = toMm(Number(ui.holeCbDepth.value));
   }
   const fit = ui.holeFit.value.trim();
   if (fit) args["fit"] = fit;
@@ -1704,7 +1802,9 @@ function openExtrude(feature: number | null): void {
     ui.extrudeTitle.textContent = text.edit(existing.name);
     ui.extrudeSketch.value = String(existing.sketch);
     ui.extrudeSketch.disabled = true;
-    ui.extrudeDistance.value = existing.distance_expression ?? String(existing.distance);
+    ui.extrudeDistance.value = existing.distance_expression
+      ? typedExpression(existing.distance_expression)
+      : String(shown(existing.distance));
     ui.extrudeOperation.value = existing.operation;
   } else {
     ui.extrudeTitle.textContent = text.extrude;
@@ -1733,7 +1833,7 @@ let extrudeLive: { steps: number; busy: boolean; again: boolean } | null = null;
 function extrudeValues(): { distance: number | string; operation: string } | null {
   const typed = ui.extrudeDistance.value.trim();
   if (typed === "") return null;
-  return { distance: Number.isFinite(Number(typed)) ? Number(typed) : typed, operation: ui.extrudeOperation.value };
+  return { distance: typedLength(typed), operation: ui.extrudeOperation.value };
 }
 
 async function startLiveExtrude(): Promise<void> {
@@ -1782,7 +1882,7 @@ function showExtrudeHandle(): void {
   const id = ui.extrudeSketch.value;
   const record = current?.document.sketches?.[id];
   const status = current?.sketch_frames[id];
-  const distance = Number(ui.extrudeDistance.value);
+  const distance = toMm(Number(ui.extrudeDistance.value));
   if (!record || status?.state !== "ok") return viewer.setHandle(null);
   const centre = viewer.sketchCentre(record, status.frame);
   if (!centre) return viewer.setHandle(null);
@@ -1971,7 +2071,7 @@ function showModel(info: StepInfo, path: string): void {
   ];
   if (info.bounds) {
     const { min, max } = info.bounds;
-    const size = [max.x - min.x, max.y - min.y, max.z - min.z].map((v) => v.toFixed(2));
+    const size = [max.x - min.x, max.y - min.y, max.z - min.z].map((v) => shown(v).toFixed(inInches() ? 4 : 2));
     rows.push([text.size, text.mmSize(size)]);
   }
   ui.modelInfo.replaceChildren(
@@ -2252,7 +2352,7 @@ ui.extrudeDialog.addEventListener("keydown", (event) => {
 // Every change to the fields is shown on the part at once.
 ui.extrudeDistance.addEventListener("input", () => {
   const distance = Number(ui.extrudeDistance.value);
-  if (Number.isFinite(distance)) viewer.moveHandle(distance);
+  if (Number.isFinite(distance)) viewer.moveHandle(toMm(distance));
   guarded(pushLiveExtrude)();
 });
 ui.extrudeOperation.addEventListener("change", () => guarded(pushLiveExtrude)());
@@ -2340,10 +2440,11 @@ viewer.canvas.addEventListener("pointermove", (event) => {
   if (draggingExtrude) {
     const t = viewer.handleDistance(event.clientX, event.clientY);
     if (t === null) return;
-    // Steps of 0.5; hold Shift for fine control.
-    const distance = event.shiftKey ? Math.round(t * 100) / 100 : Math.round(t * 2) / 2;
+    // Steps of 0.5 mm or 0.025 in; hold Shift for fine control.
+    const per = inInches() ? (event.shiftKey ? 1000 : 40) : event.shiftKey ? 100 : 2;
+    const distance = Math.round(shown(t) * per) / per;
     ui.extrudeDistance.value = String(distance);
-    viewer.moveHandle(distance);
+    viewer.moveHandle(toMm(distance));
     guarded(pushLiveExtrude)();
   } else if (!ui.extrudeDialog.hidden) {
     viewer.canvas.style.cursor = viewer.handleAt(event.clientX, event.clientY) ? "grab" : "";
@@ -2818,9 +2919,9 @@ ui.patternDialog.addEventListener("submit", (event) => {
   guarded(async () => {
     const grid = {
       count_x: Number(ui.patternCountX.value),
-      spacing_x: Number(ui.patternSpacingX.value),
+      spacing_x: toMm(Number(ui.patternSpacingX.value)),
       count_y: Number(ui.patternCountY.value),
-      spacing_y: Number(ui.patternSpacingY.value),
+      spacing_y: toMm(Number(ui.patternSpacingY.value)),
     };
     const next =
       editingPattern === null
@@ -2859,10 +2960,10 @@ element("work-form").addEventListener("submit", (event) => {
       kind: value("kind") as WorkKind,
       name: value("name"),
       base: value("base"),
-      offset: value("offset"),
-      x: value("x"),
-      y: value("y"),
-      z: value("z"),
+      offset: textToMm(value("offset")),
+      x: textToMm(value("x")),
+      y: textToMm(value("y")),
+      z: textToMm(value("z")),
       dx: value("dx"),
       dy: value("dy"),
       dz: value("dz"),
@@ -2906,7 +3007,7 @@ ui.blendDialog.addEventListener("submit", (event) => {
   event.preventDefault();
   guarded(async () => {
     if (!blending) return;
-    const size = Number(ui.blendSize.value);
+    const size = toMm(Number(ui.blendSize.value));
     let next: DocumentState;
     if (blending.kind === "press" || blending.kind === "delete") {
       if (blending.editing !== null) {
@@ -3063,7 +3164,7 @@ ui.parameterForm.addEventListener("submit", (event) => {
     render(
       await execute("parameter.set", {
         name: ui.paramName.value.trim(),
-        value: Number(ui.paramValue.value),
+        value: ui.paramUnit.value === "mm" ? toMm(Number(ui.paramValue.value)) : Number(ui.paramValue.value),
         unit: ui.paramUnit.value,
       }),
     );
@@ -3342,13 +3443,13 @@ function renderTools(state: DocumentState): void {
     const detail = globalThis.document.createElement("span");
     detail.className = "detail";
     if (a) {
-      detail.textContent = text.stickoutDetail(formatNumber(a.stickout));
+      detail.textContent = text.stickoutDetail(len(a.stickout));
       item.title = text.toolTitle(
-        formatNumber(a.flute_length),
-        formatNumber(a.stickout),
-        formatNumber(a.shank_diameter),
-        formatNumber(a.holder_diameter),
-        formatNumber(a.holder_length),
+        len(a.flute_length),
+        len(a.stickout),
+        len(a.shank_diameter),
+        len(a.holder_diameter),
+        len(a.holder_length),
         a.measured,
       );
       item.classList.toggle("typical", !a.measured);
@@ -3398,22 +3499,22 @@ function openTool(number: number | null): void {
   const kind = (tool?.["kind"] as { type: string; thread?: string } | undefined) ?? { type: "end_mill" };
   element<HTMLSelectElement>("tool-kind").value = kind.type;
   if (kind.thread) element<HTMLSelectElement>("tool-thread").value = kind.thread;
-  toolField("tool-diameter").value = String(tool?.["diameter"] ?? 10);
+  toolField("tool-diameter").value = String(shown(Number(tool?.["diameter"] ?? 10)));
   toolField("tool-rpm").value = String(tool?.["rpm"] ?? 8000);
-  toolField("tool-feed").value = String(tool?.["feed"] ?? 1000);
+  toolField("tool-feed").value = String(shown(Number(tool?.["feed"] ?? 1000)));
   toolField("tool-description").value = String(tool?.["description"] ?? "");
   // The assembly the checks use now: measured, or typical for the kind.
   const assembly = number === null ? undefined : current.tool_assemblies?.[String(number)];
   toolField("tool-measured").checked = assembly?.measured ?? false;
-  for (const [id, key] of ASSEMBLY_FIELDS) toolField(id).value = assembly ? String(assembly[key]) : "";
+  for (const [id, key] of ASSEMBLY_FIELDS) toolField(id).value = assembly ? String(shown(assembly[key])) : "";
   element("tool-typical").textContent =
     assembly && !assembly.measured
       ? text.typicalSizes(
-          formatNumber(assembly.flute_length),
-          formatNumber(assembly.stickout),
-          formatNumber(assembly.shank_diameter),
-          formatNumber(assembly.holder_diameter),
-          formatNumber(assembly.holder_length),
+          len(assembly.flute_length),
+          len(assembly.stickout),
+          len(assembly.shank_diameter),
+          len(assembly.holder_diameter),
+          len(assembly.holder_length),
         )
       : "";
   element<HTMLButtonElement>("tool-delete").hidden = number === null;
@@ -3450,14 +3551,14 @@ toolDialog.addEventListener("submit", (event) => {
     const args: Record<string, unknown> = {
       number,
       kind,
-      diameter: Number(toolField("tool-diameter").value),
+      diameter: toMm(Number(toolField("tool-diameter").value)),
       rpm: Number(toolField("tool-rpm").value),
-      feed: Number(toolField("tool-feed").value),
+      feed: toMm(Number(toolField("tool-feed").value)),
       description: toolField("tool-description").value,
     };
     if (kind === "tap") args["thread"] = element<HTMLSelectElement>("tool-thread").value;
     if (toolField("tool-measured").checked) {
-      for (const [id, key] of ASSEMBLY_FIELDS) args[key] = Number(toolField(id).value);
+      for (const [id, key] of ASSEMBLY_FIELDS) args[key] = toMm(Number(toolField(id).value));
     }
     // A new number that another tool already has replaces it, once asked.
     const taken = number !== editingTool && current?.document.cam?.tools?.[String(number)] !== undefined;
@@ -3712,6 +3813,7 @@ const commandButtons: Record<string, string> = {
   "sketch.pattern_linear": "sketch-pattern-linear",
   "sketch.pattern_circular": "sketch-pattern-circular",
   "cam.add_setup": "cam-add-top",
+  "document.set_units": "status-units",
 };
 
 interface CommandSpec {
