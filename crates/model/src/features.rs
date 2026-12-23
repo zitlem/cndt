@@ -254,6 +254,18 @@ pub enum Feature {
         /// Millimetres along the face's outward normal; negative is inward.
         distance: f64,
     },
+    /// Slopes faces so a moulded or cast part comes free (decision 0066).
+    Draft {
+        /// Shown in the timeline, such as `Draft1`.
+        name: String,
+        /// The faces sloped, by name.
+        faces: Vec<String>,
+        /// The flat face whose plane stays as it is, by name.
+        neutral: String,
+        /// Degrees: positive narrows the part going away from the neutral
+        /// face.
+        angle: f64,
+    },
     /// Removes faces and lets their neighbours close the gap (decision 0051).
     DeleteFaces {
         /// Shown in the timeline, such as `DeleteFaces1`.
@@ -522,6 +534,7 @@ impl Feature {
             | Self::Shell { name, .. }
             | Self::PressPull { name, .. }
             | Self::DeleteFaces { name, .. }
+            | Self::Draft { name, .. }
             | Self::Fillet { name, .. }
             | Self::Import { name, .. }
             | Self::Reference { name, .. } => name,
@@ -569,6 +582,7 @@ impl Feature {
             | Self::Shell { .. }
             | Self::PressPull { .. }
             | Self::DeleteFaces { .. }
+            | Self::Draft { .. }
             | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
@@ -779,6 +793,29 @@ impl Feature {
                 }
                 if face.is_empty() || face.len() > 200 || face.chars().any(char::is_control) {
                     return Err(String::from("a face is named by a damaged face name"));
+                }
+                Ok(())
+            }
+            Self::Draft {
+                faces,
+                neutral,
+                angle,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(String::from("pick at least one face to draft"));
+                }
+                if faces
+                    .iter()
+                    .chain([neutral])
+                    .any(|t| t.is_empty() || t.len() > 200 || t.chars().any(char::is_control))
+                {
+                    return Err(String::from("a face is named by a damaged face name"));
+                }
+                if !(angle.is_finite() && angle.abs() >= 0.01 && angle.abs() <= 45.0) {
+                    return Err(format!(
+                        "a draft angle is from 0.01 to 45 degrees either way, not {angle}"
+                    ));
                 }
                 Ok(())
             }
@@ -2447,6 +2484,32 @@ fn direct_edit(
             }
             Ok(made)
         }
+        Feature::Draft {
+            faces,
+            neutral,
+            angle,
+            ..
+        } => {
+            let base = unique_face(names, neutral)?;
+            let (point, normal) = kernel
+                .face_plane(body, base)
+                .map_err(|_| String::from("the neutral face must be flat"))?;
+            let mut picked: BTreeSet<u32> = BTreeSet::new();
+            for token in faces {
+                picked.insert(unique_face(names, token)?);
+            }
+            if picked.contains(&base) {
+                return Err(String::from("the neutral face cannot also be drafted"));
+            }
+            let picked: Vec<u32> = picked.into_iter().collect();
+            // Pulled into the part, away from the neutral face.
+            let pull = [-normal[0], -normal[1], -normal[2]];
+            let made = kernel
+                .draft(body, &picked, point, pull, angle.to_radians())
+                .map_err(|e| e.to_string())?;
+            let carried = carry(&made, &|source| names.get(source as usize).cloned());
+            Ok((made.body, carried))
+        }
         Feature::DeleteFaces { faces, .. } => {
             let mut picked: BTreeSet<u32> = BTreeSet::new();
             for token in faces {
@@ -2905,7 +2968,7 @@ pub fn rebuild_to_with(
                 }
                 if matches!(
                     entry.feature,
-                    Feature::PressPull { .. } | Feature::DeleteFaces { .. }
+                    Feature::PressPull { .. } | Feature::DeleteFaces { .. } | Feature::Draft { .. }
                 ) {
                     let (body, names) = part.as_ref().ok_or_else(|| {
                         String::from("there is no body to edit yet; add an extrude first")
@@ -2998,6 +3061,7 @@ pub fn rebuild_to_with(
                 | Feature::Shell { .. }
                 | Feature::PressPull { .. }
                 | Feature::DeleteFaces { .. }
+                | Feature::Draft { .. }
                 | Feature::Combine { .. }
                 | Feature::Import { .. }
                 | Feature::Reference { .. } => {

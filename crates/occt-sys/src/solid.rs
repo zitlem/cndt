@@ -191,6 +191,18 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_draft(
+        shape: *const ShapeHandle,
+        list: *const u32,
+        count: usize,
+        point_in: *const f64,
+        pull: *const f64,
+        angle: f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_defeature(
         shape: *const ShapeHandle,
         list: *const u32,
@@ -886,6 +898,47 @@ pub fn face_prism(shape: &Shape, face: u32, distance: f64) -> Result<Made, OcctE
             shape.ptr.as_ptr(),
             face,
             distance,
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
+/// Slopes `faces` by `angle` radians about the neutral plane through `point`
+/// with unit normal `pull`. History source `i` is input face `i`.
+///
+/// # Errors
+///
+/// The kernel's reason when the faces cannot be drafted.
+pub fn draft(
+    shape: &Shape,
+    faces: &[u32],
+    point: [f64; 3],
+    pull: [f64; 3],
+    angle: f64,
+) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `faces` holds `faces.len()` numbers and
+    // `point` and `pull` three each; the out-pointers are valid locals; `err`
+    // is writable for `err.len()` bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_draft(
+            shape.ptr.as_ptr(),
+            faces.as_ptr(),
+            faces.len(),
+            point.as_ptr(),
+            pull.as_ptr(),
+            angle,
             &mut out,
             &mut history,
             err.as_mut_ptr().cast::<c_char>(),

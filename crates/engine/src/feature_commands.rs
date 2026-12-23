@@ -1224,6 +1224,125 @@ impl Command for AddDeleteFaces {
     }
 }
 
+/// Adds a draft at the end of the timeline (decision 0066).
+#[derive(Debug, Clone)]
+pub struct AddDraft {
+    faces: Vec<String>,
+    neutral: String,
+    angle: f64,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddDraft {
+    /// Slopes `faces` by `angle` degrees about the `neutral` face's plane.
+    #[must_use]
+    pub const fn new(
+        faces: Vec<String>,
+        neutral: String,
+        angle: f64,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            faces,
+            neutral,
+            angle,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddDraft {
+    fn name(&self) -> &'static str {
+        "feature.draft"
+    }
+
+    fn label(&self) -> String {
+        String::from("Draft")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("Draft"));
+        self.created = Some(document.add_feature(Feature::Draft {
+            name,
+            faces: self.faces.clone(),
+            neutral: self.neutral.clone(),
+            angle: self.angle,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Changes a draft's angle.
+#[derive(Debug, Clone)]
+pub struct EditDraft {
+    id: FeatureId,
+    angle: f64,
+    previous: Option<Feature>,
+}
+
+impl EditDraft {
+    /// Gives draft feature `id` a new angle.
+    #[must_use]
+    pub const fn new(id: FeatureId, angle: f64) -> Self {
+        Self {
+            id,
+            angle,
+            previous: None,
+        }
+    }
+}
+
+impl Command for EditDraft {
+    fn name(&self) -> &'static str {
+        "feature.edit_draft"
+    }
+
+    fn label(&self) -> String {
+        String::from("Edit draft")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let mut feature = document
+            .feature(self.id)
+            .cloned()
+            .ok_or(ModelError::UnknownFeature(self.id))?;
+        match &mut feature {
+            Feature::Draft { angle, .. } => *angle = self.angle,
+            _ => {
+                return Err(ModelError::InvalidFeature(String::from(
+                    "that feature is not a draft",
+                ))
+                .into());
+            }
+        }
+        self.previous = Some(document.replace_feature(self.id, feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.replace_feature(self.id, previous)?;
+        Ok(())
+    }
+}
+
 /// Changes a press/pull's distance.
 #[derive(Debug, Clone)]
 pub struct EditPressPull {

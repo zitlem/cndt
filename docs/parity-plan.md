@@ -56,7 +56,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] B1 Sketch polygon and ellipse.
 - [x] B2 Sketch text with a single-line font that is public domain or permissively licensed.
 - [x] B3 Engraving operation (lines and text).
-- [ ] B4 Draft.
+- [x] B4 Draft.
 - [ ] B5 Rib.
 
 ### C. Drawings
@@ -114,3 +114,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - B1: done (decision 0063, schema 54): `sketch.add_polygon` (lines held regular by constraints) and a true ellipse entity through sketch, kernel, DXF and UI. Volume of a hexagon prism with an elliptical pocket matched the formula through `cndt api`. The two drawing tools were built but not clicked in the app. Ellipses cannot be trimmed or offset.
 - B2: done (decision 0064, schema 55): text entity with the Hershey Roman Simplex font (ASCII; acknowledgement in NOTICE), `sketch.add_text`, a Text tool, DXF export. Unit tests and the build only; the tool was not clicked in the app.
 - B3: done (decision 0065, schema 56): engrave operation following a sketch's curves and text. Tried through `cndt api` on a top face and a pocket floor; simulation flagged a V-bit too close to a wall, as it should. Letters are engraved on the centre line only (no V-carving).
+- B4: done (decision 0066, schema 57): draft about a flat neutral face; volumes match the frustum formula through `cndt api` in both directions. Draft button reuses the face-picking dialog; not clicked in the app.

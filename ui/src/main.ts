@@ -773,6 +773,7 @@ function renderFeatures(state: DocumentState): void {
   ui.shellButton.disabled = !state.body;
   ui.pressButton.disabled = !state.body;
   ui.deleteFacesButton.disabled = !state.body;
+  element<HTMLButtonElement>("draft").disabled = !state.body;
   ui.combineButton.disabled = (state.bodies?.length ?? 0) < 2;
   const built = state.rollback ?? features.length;
   const order = timelineOrder(
@@ -1584,6 +1585,7 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
   }
   if (feature.type === "fillet") return text.filletDetail(len(feature.radius));
   if (feature.type === "press_pull") return text.pressDetail(len(feature.distance));
+  if (feature.type === "draft") return text.draftDetail(feature.angle, feature.faces.length);
   if (feature.type === "delete_faces") return text.deleteFacesDetail(feature.faces.length);
   if (feature.type === "shell") return text.shellDetail(len(feature.thickness), feature.faces.length);
   if (feature.type === "reference") {
@@ -1772,7 +1774,7 @@ function openCircular(feature: number | null): void {
 
 /** The chamfer or fillet being set up: which kind, the picked faces, and
  * the feature being edited (then no picking). */
-type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete";
+type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete" | "draft";
 let blending: { kind: BlendKindUi; faces: number[]; edges: number[]; editing: number | null } | null =
   null;
 
@@ -1873,13 +1875,14 @@ function syncBlend(): void {
     .filter(Boolean)
     .join(text.and);
   // Shells, press/pull and deletion pick faces only.
-  const facesOnly = blending.kind === "shell" || blending.kind === "press" || blending.kind === "delete";
+  const facesOnly = ["shell", "press", "delete", "draft"].includes(blending.kind);
   const ask: Record<BlendKindUi, string> = {
     chamfer: text.pickEdges,
     fillet: text.pickEdges,
     shell: text.pickShellFaces,
     press: text.pickPressFace,
     delete: text.pickDeleteFaces,
+    draft: text.pickDraftFaces,
   };
   ui.blendPicked.textContent =
     blending.editing !== null
@@ -1906,6 +1909,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
     shell: text.shell,
     press: text.pressPull,
     delete: text.deleteFaces,
+    draft: text.draft,
   };
   const sizes: Record<BlendKindUi, string> = {
     chamfer: text.distanceMm,
@@ -1913,6 +1917,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
     shell: text.wallThicknessMm,
     press: text.pressDistanceMm,
     delete: "",
+    draft: text.draftAngle,
   };
   ui.blendTitle.textContent = existing ? text.edit(existing.name) : labels[kind];
   ui.blendSizeLabel.textContent = sizes[kind];
@@ -1924,6 +1929,9 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   else if (existing?.type === "fillet") ui.blendSize.value = String(shown(existing.radius));
   else if (existing?.type === "shell") ui.blendSize.value = String(shown(existing.thickness));
   else if (existing?.type === "press_pull") ui.blendSize.value = String(shown(existing.distance));
+  else if (existing?.type === "draft") ui.blendSize.value = String(existing.angle);
+  // An angle is the same in any units.
+  else if (kind === "draft") ui.blendSize.value = "3";
   else {
     const [metric, inch] = kind === "chamfer" ? ["0.5", "0.02"] : kind === "press" ? ["5", "0.25"] : ["2", "0.0625"];
     ui.blendSize.value = inInches() ? inch! : metric!;
@@ -3037,6 +3045,7 @@ ui.chamferButton.addEventListener("click", () => openBlend("chamfer", null));
 ui.shellButton.addEventListener("click", () => openBlend("shell", null));
 ui.pressButton.addEventListener("click", () => openBlend("press", null));
 ui.deleteFacesButton.addEventListener("click", () => openBlend("delete", null));
+element("draft").addEventListener("click", () => openBlend("draft", null));
 element("cam-add-top").addEventListener(
   "click",
   guarded(async () => {
@@ -3465,7 +3474,16 @@ ui.blendDialog.addEventListener("submit", (event) => {
     }
     const size = fieldMm(ui.blendSize.value);
     let next: DocumentState;
-    if (blending.kind === "press" || blending.kind === "delete") {
+    if (blending.kind === "draft") {
+      const angle = Number(ui.blendSize.value);
+      if (blending.editing !== null) {
+        next = await execute("feature.edit_draft", { feature: blending.editing, angle });
+      } else {
+        const [neutral, ...faces] = pickedFaces();
+        if (!neutral || faces.length === 0) throw new Error(text.pickDraftFaces);
+        next = await execute("feature.draft", { neutral, faces, angle });
+      }
+    } else if (blending.kind === "press" || blending.kind === "delete") {
       if (blending.editing !== null) {
         next = await execute("feature.edit_press_pull", { feature: blending.editing, distance: size });
       } else {
@@ -4346,6 +4364,8 @@ const commandButtons: Record<string, string> = {
   "feature.press_pull": "press-pull",
   "feature.edit_press_pull": "press-pull",
   "feature.delete_faces": "delete-faces",
+  "feature.draft": "draft",
+  "feature.edit_draft": "draft",
   "feature.import": "insert-step",
   "sketch.create": "new-sketch",
   "sketch.add_slot": "tool-slot",

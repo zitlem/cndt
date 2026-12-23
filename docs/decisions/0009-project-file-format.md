@@ -375,3 +375,10 @@ An operation may be `{"type": "engrave", "sketch", "depth", "tool"}` (decision 0
 
 - **Why a version bump:** a version 55 build refuses it as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 57
+
+A feature may be `{"type": "draft", "name", "faces", "neutral", "angle"}` (decision 0066).
+
+- **Why a version bump:** a version 56 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

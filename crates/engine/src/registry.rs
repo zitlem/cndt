@@ -18,7 +18,7 @@ use crate::{
     PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
     SetPattern, SetUnits, SketchEdit, SuppressFeature,
 };
-use crate::{AddDeleteFaces, AddPressPull, EditPressPull};
+use crate::{AddDeleteFaces, AddDraft, AddPressPull, EditDraft, EditPressPull};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
@@ -627,6 +627,71 @@ impl Registry {
                     Ok(Box::new(EditPressPull::new(
                         FeatureId(id(args, "feature")?),
                         number(args, "distance")?,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.draft",
+                description: "Slope faces about a flat neutral face, so a moulded or cast part comes free. A positive angle narrows the part going away from the neutral face.",
+                args: &[
+                    ArgSpec {
+                        name: "faces",
+                        kind: ArgKind::Faces,
+                        required: true,
+                        description: "The faces sloped, by name.",
+                    },
+                    ArgSpec {
+                        name: "neutral",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "The flat face whose plane stays as it is.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees, 0.01 to 45 either way.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next DraftN.",
+                    },
+                ],
+                build: |args| {
+                    let faces: Vec<String> =
+                        serde_json::from_value(args.get("faces").cloned().unwrap_or_default())
+                            .map_err(|_| String::from("\"faces\" must be a list of face names"))?;
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddDraft::new(
+                        faces,
+                        text(args, "neutral")?,
+                        number(args, "angle")?,
+                        name,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.edit_draft",
+                description: "Change a draft's angle.",
+                args: &[
+                    FEATURE,
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditDraft::new(
+                        FeatureId(id(args, "feature")?),
+                        number(args, "angle")?,
                     )))
                 },
             },
@@ -3827,6 +3892,11 @@ mod tests {
                 "feature.edit_press_pull",
                 json!({"feature": 4, "distance": 3}),
             ),
+            (
+                "feature.draft",
+                json!({"faces": ["f0/side/e1"], "neutral": "f0/start/1", "angle": 2}),
+            ),
+            ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
             ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),
             (
                 "cam.set_vise",

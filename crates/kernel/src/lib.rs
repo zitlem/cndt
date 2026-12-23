@@ -303,6 +303,23 @@ pub trait Kernel: fmt::Debug + Send + Sync {
     /// [`KernelError::Modelling`] if the face is not flat.
     fn face_prism(&self, body: &Body, face: u32, distance: f64) -> Result<Made, KernelError>;
 
+    /// Slopes faces by `angle` radians about where they meet the neutral
+    /// plane through `point` with unit normal `pull`; a positive angle takes
+    /// material away on the side `pull` points to. History source `i` is
+    /// input face `i`.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] if the faces cannot be drafted.
+    fn draft(
+        &self,
+        body: &Body,
+        faces: &[u32],
+        point: Point3,
+        pull: [f64; 3],
+        angle: f64,
+    ) -> Result<Made, KernelError>;
+
     /// Removes faces and extends their neighbours to close the gap. History
     /// source `i` is input face `i`.
     ///
@@ -825,6 +842,19 @@ impl Kernel for OpenCascade {
 
     fn face_prism(&self, body: &Body, face: u32, distance: f64) -> Result<Made, KernelError> {
         cndt_occt_sys::face_prism(&body.0, face, distance)
+            .map(made)
+            .map_err(modelling)
+    }
+
+    fn draft(
+        &self,
+        body: &Body,
+        faces: &[u32],
+        point: Point3,
+        pull: [f64; 3],
+        angle: f64,
+    ) -> Result<Made, KernelError> {
+        cndt_occt_sys::draft(&body.0, faces, xyz(point), pull, angle)
             .map(made)
             .map_err(modelling)
     }

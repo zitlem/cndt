@@ -37,7 +37,9 @@
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <gp_Pln.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
@@ -1640,6 +1642,95 @@ int cndt_occt_face_prism(
         return kKernelError;
     } catch (const std::exception& exception) {
         set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// Slopes the listed faces by `angle` radians about where each meets the
+// neutral plane through `point` with unit normal `pull`. A positive angle
+// takes material away on the side of the plane `pull` points to.
+//
+// History sources: input face `i` is `i`.
+int cndt_occt_draft(
+    const cndt_shape* shape,
+    const std::uint32_t* list,
+    std::size_t count,
+    const double* point_in,
+    const double* pull,
+    double angle,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || list == nullptr || count == 0 || point_in == nullptr ||
+        pull == nullptr || out == nullptr || history == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        const gp_Dir direction(pull[0], pull[1], pull[2]);
+        const gp_Pln neutral(point(point_in), direction);
+        const char* refusal =
+            "those faces could not be drafted: each must be flat or round about the pull "
+            "direction, and the slope must not fold the part";
+        BRepOffsetAPI_DraftAngle algo(shape->shape);
+        for (std::size_t k = 0; k < count; ++k) {
+            const int f = static_cast<int>(list[k]) + 1;
+            if (f < 1 || f > inputs.Extent()) {
+                set_error(err, err_len, "no such face");
+                return kBadArgument;
+            }
+            algo.Add(TopoDS::Face(inputs(f)), direction, angle, neutral);
+            if (!algo.AddDone()) {
+                set_error(err, err_len, refusal);
+                return kModelFailed;
+            }
+        }
+        algo.Build();
+        if (!algo.IsDone()) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        const TopoDS_Shape result = algo.Shape();
+        if (!is_valid_solid(result, err, err_len)) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(result, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        for (int i = 1; i <= inputs.Extent(); ++i) {
+            const TopoDS_Shape& face = inputs(i);
+            const int same = map.FindIndex(face);
+            std::vector<std::uint32_t> targets;
+            if (same > 0) {
+                targets.push_back(static_cast<std::uint32_t>(same - 1));
+            } else {
+                const int moved = map.FindIndex(algo.ModifiedShape(face));
+                if (moved > 0) {
+                    targets.push_back(static_cast<std::uint32_t>(moved - 1));
+                }
+            }
+            for (const std::uint32_t t : targets) {
+                record->pairs.push_back(static_cast<std::uint32_t>(i - 1));
+                record->pairs.push_back(t);
+            }
+        }
+        auto made = std::make_unique<cndt_shape>();
+        made->shape = result;
+        *out = made.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
         return kKernelError;
     } catch (...) {
         set_error(err, err_len, "unknown C++ exception");
