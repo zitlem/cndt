@@ -62,7 +62,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 ### C. Drawings
 - [x] C1 Drawing sheet with front, top, side and isometric views, hidden lines, title block.
 - [x] C2 Dimensions, notes, hole callouts, section view.
-- [ ] C3 Export to PDF and DXF.
+- [x] C3 Export to PDF and DXF.
 
 ### D. More machining
 - [ ] D1 3D finishing patterns: scallop, spiral, radial, morph between curves.
@@ -118,3 +118,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - B5: done (decision 0067, schema 58): rib as a web in the sketch plane from an open chain, with a new `solid_at` kernel call. Volume exact through `cndt api`; `draft_rib.rs` tests. Rib button not clicked in the app.
 - C1: done (decision 0068, schema 59): new `drawing` crate, `TKHLR` hidden lines, third-angle front/top/right plus isometric, title block, a Drawing panel and `cndt drawing`. Rendered the PDF of a test part and looked at it. The panel was not clicked in the app.
 - C2: done (decision 0069, schema 60): overall, distance and diameter dimensions, hole callouts, notes, hatched section on X, Y or Z. Checked by rendering the PDF and by `crates/api/tests/drawing.rs`. In the panel only overall sizes, callouts and notes can be added; distance and diameter need the command. No tolerances or datums.
+- C3: done with C1: `cndt drawing` and the panel write PDF, DXF R12 and SVG; the DXF was read back by CNDT's importer and the PDF rendered by macOS. PDF text is strokes, so it cannot be searched.
