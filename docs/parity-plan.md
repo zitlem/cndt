@@ -1,0 +1,107 @@
+# Run prompt: close the gaps with commercial CAD/CAM
+
+You are building CNDT in the worktree `/Users/ai/Documents/GitHub/CNDT-parity`, on the branch
+`local/parity`. Work through every task below, in order, without stopping to ask anything.
+
+## Standing permissions and limits (from the owner)
+
+- **Local only.** Commit to `local/parity` with `git commit -s`, no attribution lines. Do not push,
+  open pull requests, merge into `main`, tag, release, or publish or edit anything outside this
+  machine (including the specification document online).
+- **Do not ask questions.** Where there is a choice, take the simplest one consistent with
+  `docs/architecture.md`, and write the choice and why in the decision record.
+- **Decision records** may be marked "Accepted (by agent: <reason>)", including ones this plan needs
+  that would otherwise wait for the owner.
+- **Dependencies** are pre-approved only if their license is MIT, Apache-2.0, BSD or Boost, they
+  build on Windows, macOS and Linux, and `cargo xtask licenses` passes. Record each one and why.
+  Anything else: do without it, or skip the task.
+- **Never** weaken a check, golden file or safety gate; never mark a post, machine or operation
+  verified; never add `unwrap`, `panic!` or `HashMap`; never commit `CLAUDE.md` or `.claude/`.
+- Independent implementation only. Use public textbooks, papers, standards and public controller
+  programming manuals, each recorded in `docs/provenance.md`. Never copy from a commercial CAD/CAM
+  product. No proprietary file formats. Do not touch Mazatrol work (decision 0043).
+- Delete nothing outside this worktree. Stop only programs you started.
+- The rules in `CLAUDE.md` still apply wherever this file does not say otherwise.
+
+## Every task
+
+1. Re-check the code first; part of the task may exist.
+2. Decision record first if it adds a feature type, a layer or a file format change. A format change
+   bumps the schema version and gets a section in decision 0009.
+3. Build one thin path end to end (command, model, UI), then widen it.
+4. Tests with the change. Anything that writes G-code needs a golden file, and the posted program
+   must be read back and verified. If a toolpath cannot be simulated or checked yet, posting it is
+   refused with a readable reason.
+5. Done means `cargo xtask ci` exits 0, `npm --prefix ui run build` and `npm --prefix ui test` pass,
+   and the change was tried in the app or through the CLI. Say in the log which.
+6. Commit, then tick the task here and add two or three lines to the log at the bottom.
+
+## When something blocks
+
+After three real attempts, or if it needs the machine, a person, or something not permitted above:
+revert the unfinished code, mark the task `[!]` with the reason, and go to the next. A blocked task
+never stops the run. Never mark a task done that is partly done; split it and say what is left.
+
+## Tasks
+
+### A. Getting the part right on the machine
+- [ ] A1 Cutter compensation (G41/G42 with a wear offset) in contour and pocket finish passes, in
+      every post, understood by the read-back and the simulation.
+- [ ] A2 Lead-in and lead-out (line, arc) and entry style (plunge, ramp, helix) per operation.
+- [ ] A3 Tabs on contour operations.
+- [ ] A4 Material list with cutting speeds and chip loads, filling feeds and speeds per tool.
+- [ ] A5 Multiple work offsets (G54 and up) and repeating a setup across them.
+
+### B. Sketch and solid tools
+- [ ] B1 Sketch polygon and ellipse.
+- [ ] B2 Sketch text with a single-line font that is public domain or permissively licensed.
+- [ ] B3 Engraving operation (lines and text).
+- [ ] B4 Draft.
+- [ ] B5 Rib.
+
+### C. Drawings
+- [ ] C1 Drawing sheet with front, top, side and isometric views, hidden lines, title block.
+- [ ] C2 Dimensions, notes, hole callouts, section view.
+- [ ] C3 Export to PDF and DXF.
+
+### D. More machining
+- [ ] D1 3D finishing patterns: scallop, spiral, radial, morph between curves.
+- [ ] D2 Probing cycles for work offset and feature checks, for posts that define them.
+- [ ] D3 More mill posts from public manuals (for example Okuma, Heidenhain, Mach3, Mach4), each
+      with golden files and marked unverified.
+
+### E. Assemblies
+- [ ] E1 Components that hold bodies, placed in one project.
+- [ ] E2 Joints (rigid, revolute, slider).
+- [ ] E3 Interference check.
+
+### F. Turning
+- [ ] F1 Lathe machine definition, setup and tools (decision 0041).
+- [ ] F2 Facing, roughing and finishing of profiles.
+- [ ] F3 Grooving, parting, threading, drilling.
+- [ ] F4 Lathe simulation and checks.
+- [ ] F5 Lathe posts.
+- [ ] F6 Mill-turn: live tooling on a lathe.
+
+### G. Wire EDM
+- [ ] G1 Two-axis contour with lead-in and offset, checks, post.
+- [ ] G2 Taper and four-axis shapes.
+
+### H. Four and five axis
+- [ ] H1 Machine kinematics and indexed (3+2) setups at any angle.
+- [ ] H2 Continuous fourth-axis wrapping.
+- [ ] H3 Simulation that handles tilted tools. Nothing from H4 posts without it.
+- [ ] H4 Basic five-axis surfacing (swarf and constant tilt).
+
+### I. Surfaces, sheet metal, analysis
+- [ ] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
+- [ ] I2 Sheet metal: flange, bend, flat pattern to DXF.
+- [ ] I3 Rendered view with materials and lighting.
+- [ ] I4 Linear static stress analysis, checked against textbook cases.
+
+### J. Finish
+- [ ] J1 Bring `README.md`, `TODO.md` and `docs/safety.md` up to date with what is really there.
+- [ ] J2 Write `docs/parity-report.md`: done, blocked and why, what was only tested by code, and
+      what a person must check before trusting it. Then end the loop.
+
+## Log
