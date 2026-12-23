@@ -10,7 +10,7 @@ them apart without opening each. The specification lists a project thumbnail for
 
 ## Decision
 
-On every save, if the part has a solid, the engine renders a small picture of it (384 by 384 pixels, a
+On every save, if the part has a solid, the engine renders a small picture of it (768 by 768 pixels, a
 fixed isometric view, flat shading, a software rasteriser in `cndt-api`) and stores it as the extension
 entry `extensions/preview/thumbnail.png`. A project without a solid stores none, and a stale entry is
 removed on save. The API gains `project_thumbnail { path }`, which reads that entry from a project file
