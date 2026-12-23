@@ -368,3 +368,10 @@ A sketch entity may be `{"type": "text", "at", "text", "height", "angle"}` (deci
 
 - **Why a version bump:** a version 54 build refuses the unknown entity as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 56
+
+An operation may be `{"type": "engrave", "sketch", "depth", "tool"}` (decision 0065).
+
+- **Why a version bump:** a version 55 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

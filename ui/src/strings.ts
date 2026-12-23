@@ -644,6 +644,9 @@ export const ui = {
   editOperation: "Settings",
   operationSettings: "Operation settings",
   repeatMark: "Repeat",
+  addEngrave: "Engrave",
+  opEngrave: (sketch: string) => `Engrave ${sketch}`,
+  noSketchToEngrave: "Draw a sketch with lines or text on a face first.",
   repeatSettings: "Run again at other work offsets",
   opBadNumber: (field: string) => `${field} is not a number.`,
   opField: {
@@ -654,6 +657,7 @@ export const ui = {
     G58: "Also at G58",
     G59: "Also at G59",
     by_tool: "Each tool does every part before the next",
+    sketch: "Sketch to engrave",
     depth: "Depth below Z0 (empty: the face's)",
     finish: "Finishing allowance on the walls",
     compensation: "Cutter compensation (G41, wear offset)",

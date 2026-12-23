@@ -12,6 +12,7 @@
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
 mod adaptive;
+mod engrave;
 mod lead;
 mod repeat;
 mod surface;
@@ -4040,6 +4041,9 @@ pub fn detect(
         | (OperationDef::Rough { .. }, OperationDef::Rough { .. })
         | (OperationDef::Waterline { .. }, OperationDef::Waterline { .. })
         | (OperationDef::Pencil { .. }, OperationDef::Pencil { .. }) => true,
+        (OperationDef::Engrave { sketch: x, .. }, OperationDef::Engrave { sketch: y, .. }) => {
+            x == y
+        }
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,
@@ -4442,6 +4446,30 @@ fn plan_entry(
                     None,
                     raw_top(document, &setup, faced),
                     cleared,
+                )?);
+            }
+            OperationDef::Engrave {
+                sketch,
+                depth,
+                tool,
+            } => {
+                let earlier: Vec<&OperationDef> = entry
+                    .setup
+                    .operations
+                    .iter()
+                    .take_while(|o| o.id != op.id)
+                    .map(|o| &o.operation)
+                    .collect();
+                program.operations.push(engrave::engrave(
+                    document,
+                    rebuilt,
+                    &setup,
+                    &library,
+                    sketch,
+                    depth,
+                    tool,
+                    raw_top(document, &setup, faced),
+                    &earlier,
                 )?);
             }
             OperationDef::Face { tool } => {
@@ -5649,6 +5677,23 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("no room"), "{error}");
+    }
+
+    #[test]
+    fn engraving_needs_a_machined_surface_and_something_to_follow() {
+        let engrave = |sketch, depth| {
+            plan_one(|_| OperationDef::Engrave {
+                sketch,
+                depth,
+                tool: None,
+            })
+            .unwrap_err()
+            .to_string()
+        };
+        assert!(engrave(9, None).contains("no longer exists"));
+        // The block's own sketch is on its bottom, 20 mm below the top.
+        assert!(engrave(0, None).contains("machine down to it first"));
+        assert!(engrave(0, Some(50.0)).contains("half the tool's diameter"));
     }
 
     #[test]

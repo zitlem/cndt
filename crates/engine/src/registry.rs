@@ -1301,7 +1301,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.add_operation",
-                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill), waterline (level lines with a ball end mill, for steep walls) and pencil (a ball end mill along inside corners); the last two follow rough or surface.",
+                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill), waterline (level lines with a ball end mill, for steep walls), pencil (a ball end mill along inside corners; these two follow rough or surface) and engrave (a sketch's lines, curves and text).",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1313,7 +1313,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline or pencil",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil or engrave",
                     },
                     ArgSpec {
                         name: "width",
@@ -1376,6 +1376,12 @@ impl Registry {
                         description: "For tabs: their height above the bottom of the cut in mm (default 1.5).",
                     },
                     ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For engrave: the sketch whose lines, curves and text are followed.",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -1433,7 +1439,7 @@ impl Registry {
                         name: "depth",
                         kind: ArgKind::Number,
                         required: false,
-                        description: "For contour: millimetres below Z0; by default the face's depth.",
+                        description: "For contour: millimetres below Z0 (default the face's depth); for engrave: below the sketch (default 0.2).",
                     },
                 ],
                 build: |args| {
@@ -1514,6 +1520,15 @@ impl Registry {
                             lead: choice(args, "lead")?,
                             lead_size: optional_number(args, "lead_size")?,
                             entry: choice(args, "entry")?,
+                        },
+                        "engrave" => cndt_model::cam::OperationDef::Engrave {
+                            sketch: id(args, "sketch")?,
+                            depth: optional_number(args, "depth")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
                         },
                         "face" => cndt_model::cam::OperationDef::Face {
                             tool: if args.contains_key("tool") {
@@ -3602,7 +3617,7 @@ mod tests {
             ("cam.add_setup", json!({"side": "upside"}), "unknown side"),
             (
                 "cam.add_operation",
-                json!({"setup": 0, "type": "engrave"}),
+                json!({"setup": 0, "type": "polish"}),
                 "unknown operation",
             ),
             (

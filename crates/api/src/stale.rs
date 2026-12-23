@@ -89,6 +89,7 @@ fn tool_of(operation: &OperationDef) -> Option<u32> {
         | OperationDef::Rough { tool, .. }
         | OperationDef::Waterline { tool, .. }
         | OperationDef::Pencil { tool }
+        | OperationDef::Engrave { tool, .. }
         | OperationDef::Face { tool } => *tool,
     }
 }
@@ -114,6 +115,14 @@ pub fn operation_fingerprint(
     placement.operations.clear();
     hash.value(&placement);
     hash.value(&entry.operation);
+    // An engraving follows its sketch.
+    if let OperationDef::Engrave { sketch, .. } = entry.operation {
+        hash.value(
+            &document
+                .sketch(cndt_model::SketchId(sketch))
+                .map(|r| (&r.sketch, &r.plane)),
+        );
+    }
     // A rest pocket also hangs on the pockets before it and their tools.
     if let OperationDef::Pocket { rest: true, .. } = entry.operation {
         let earlier: Vec<_> = setup

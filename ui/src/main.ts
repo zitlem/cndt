@@ -990,6 +990,8 @@ function operationText(op: CamOperation): string {
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
+    case "engrave":
+      return text.opEngrave(current?.document.sketches?.[String(op.sketch)]?.name ?? String(op.sketch));
     case "surface":
       return text.opSurface;
     case "rough":
@@ -1016,6 +1018,27 @@ function openOperation(setup: number, operation: number, definition: OpDefinitio
   });
 }
 
+/** Asks which sketch to engrave. */
+function openEngrave(setup: number): void {
+  const sketches = Object.entries(current?.document.sketches ?? {});
+  const last = sketches[sketches.length - 1];
+  if (!last) {
+    showError(new Error(text.noSketchToEngrave));
+    return;
+  }
+  const field: OpField = {
+    key: "sketch",
+    kind: "choice",
+    choices: sketches.map(([key]) => key),
+    labels: sketches.map(([, record]) => record.name),
+    value: last[0],
+  };
+  openForm(text.addEngrave, [field], async () => {
+    render(await execute("cam.add_operation", { setup, type: "engrave", sketch: Number(field.value) }));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
 function openRepeat(setup: number, own: number, repeat: number[], byTool: boolean): void {
   const fields = repeatFields(own, repeat, byTool);
   openForm(text.repeatSettings, fields, async () => {
@@ -1038,7 +1061,8 @@ function openForm(title: string, fields: OpField[], apply: () => Promise<void>):
       label.append(box, " ", name);
     } else if (field.kind === "choice") {
       const select = globalThis.document.createElement("select");
-      for (const choice of field.choices) select.add(new Option(text.opChoice[choice] ?? choice, choice));
+      for (const [i, choice] of field.choices.entries())
+        select.add(new Option(field.labels?.[i] ?? text.opChoice[choice] ?? choice, choice));
       select.value = field.value;
       select.addEventListener("change", () => (field.value = select.value));
       label.append(name, select);
@@ -1385,6 +1409,7 @@ function renderSetups(state: DocumentState): void {
       ["adaptive", text.addAdaptive],
       ["holes", text.addHoles],
       ["chamfer", text.addChamfer],
+      ["engrave", text.addEngrave],
     ]) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";
@@ -1399,6 +1424,10 @@ function renderSetups(state: DocumentState): void {
       "click",
       guarded(async () => {
         const type = kind.value;
+        if (type === "engrave") {
+          openEngrave(id);
+          return;
+        }
         const prompt = pickPrompts[type];
         if (prompt) {
           closePanels();

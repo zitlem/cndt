@@ -10,7 +10,7 @@ export type OpDefinition = { type: string; [key: string]: unknown };
 export type OpField =
   | { key: string; kind: "number"; value: string; length: boolean }
   | { key: string; kind: "flag"; value: boolean }
-  | { key: string; kind: "choice"; value: string; choices: string[] };
+  | { key: string; kind: "choice"; value: string; choices: string[]; labels?: string[] };
 
 type Spec =
   | { key: string; kind: "number"; length: boolean }
@@ -44,6 +44,8 @@ function specs(op: OpDefinition): Spec[] {
         { key: "compensation", kind: "flag" },
         ...approach,
       ];
+    case "engrave":
+      return [{ key: "depth", kind: "number", length: true }];
     default:
       return [];
   }

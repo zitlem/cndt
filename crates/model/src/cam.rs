@@ -617,6 +617,18 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+    /// Engraves the lines, curves and text of a sketch along their centres
+    /// (decision 0065).
+    Engrave {
+        /// The sketch, by its id. It must lie flat to the spindle.
+        sketch: u32,
+        /// Millimetres below the sketch's plane; by default 0.2.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth: Option<f64>,
+        /// The tool; by default the library's first chamfer mill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
     /// Faces the stock down to the part's face on the side machined.
     Face {
         /// The tool; by default the library's first face mill.
