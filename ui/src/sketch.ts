@@ -40,6 +40,7 @@ export type Tool =
   | "slot"
   | "polygon"
   | "ellipse"
+  | "text"
   | "trim"
   | "offset"
   | "dimension";
@@ -47,6 +48,8 @@ export type Tool =
 /** The number fields beside the sketch tools. */
 export type SketchField =
   | "polygon-sides"
+  | "text-content"
+  | "text-height"
   | "slot-width"
   | "offset-distance"
   | "pattern-count"
@@ -166,6 +169,7 @@ export class SketchEditor {
   private id: number | null = null;
   private record: SketchRecord | null = null;
   private freedom: Freedom | null = null;
+  private strokes: Record<string, [number, number][][]> = {};
   private scale = 4; // pixels per millimetre
   private origin = { x: 0, y: 0 }; // screen position of sketch (0, 0)
   tool: Tool = "select";
@@ -245,6 +249,7 @@ export class SketchEditor {
     }
     this.record = record;
     this.freedom = state.freedom[String(this.id)] ?? null;
+    this.strokes = state.text_strokes?.[String(this.id)] ?? {};
     this.selection = this.selection.filter((key) => this.exists(key));
     this.draw();
   }
@@ -576,6 +581,9 @@ export class SketchEditor {
       }
       const sp = this.spline(id);
       if (sp) d = pathDistance(at, sp.path, sp.closed);
+      for (const stroke of this.strokes[String(id)] ?? []) {
+        d = Math.min(d, pathDistance(at, stroke.map(([x, y]) => ({ x, y })), false));
+      }
       if (d < bestDistance) {
         best = id;
         bestDistance = d;
@@ -802,6 +810,14 @@ export class SketchEditor {
         if (!b) return;
         this.clicks = [];
         await this.apply("sketch.add_slot", slotArgs(a.at, b.at, this.app.field("slot-width")));
+        break;
+      case "text":
+        this.clicks = [];
+        await this.run("sketch.add_text", {
+          at: SketchEditor.arg(a),
+          text: this.app.field("text-content"),
+          height: Number(this.app.field("text-height")),
+        });
         break;
       case "polygon":
         if (!b) return;
@@ -1241,6 +1257,11 @@ export class SketchEditor {
           const d = `M${s.x} ${s.y}A${r} ${r} 0 ${sweep > Math.PI ? 1 : 0} 0 ${e.x} ${e.y}`;
           this.shapes.append(svg("path", { d, class: this.classes(id, "curve"), "data-key": `e${id}` }));
         }
+      } else if (g.type === "text") {
+        const d = (this.strokes[String(id)] ?? [])
+          .map((stroke) => this.pathData(stroke.map(([x, y]) => ({ x, y })), false))
+          .join("");
+        this.shapes.append(svg("path", { d, class: this.classes(id, "curve"), fill: "none", "data-key": `e${id}` }));
       } else if (g.type === "spline" || g.type === "ellipse") {
         const sp = this.spline(id);
         if (!sp || sp.path.length < 2) continue;

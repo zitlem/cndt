@@ -463,6 +463,9 @@ impl From<FormatError> for ApiError {
 /// The state a front end displays after every change.
 #[derive(Debug, Serialize)]
 struct StateView<'a> {
+    /// The pen strokes of each sketch's text entities, for drawing them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    text_strokes: BTreeMap<SketchId, TextStrokes>,
     document: &'a Document,
     path: Option<String>,
     dirty: bool,
@@ -1449,6 +1452,32 @@ impl Api {
     }
 }
 
+/// The pen strokes of each text entity of a sketch, by entity id.
+type TextStrokes = BTreeMap<u32, Vec<Vec<[f64; 2]>>>;
+
+/// The strokes of each text entity of a sketch, by entity id.
+fn strokes_of(sketch: &cndt_model::Sketch) -> TextStrokes {
+    sketch
+        .entities()
+        .filter_map(|(id, entity)| match &entity.geometry {
+            cndt_model::sketch::Geometry::Text {
+                at,
+                text,
+                height,
+                angle,
+            } => {
+                let from = sketch.point(*at)?;
+                let strokes = cndt_model::sketch::text_strokes(text, from, *height, *angle)
+                    .into_iter()
+                    .map(|s| s.into_iter().map(|p| [p.x, p.y]).collect())
+                    .collect();
+                Some((id.0, strokes))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The largest program file a backplot reads.
 const BACKPLOT_LIMIT: u64 = 20 * 1024 * 1024;
 
@@ -2124,6 +2153,16 @@ impl Api {
             dirty: self.session.is_dirty(),
             undo: self.session.undo_label(),
             redo: self.session.redo_label(),
+            text_strokes: self
+                .session
+                .document()
+                .sketches()
+                .iter()
+                .filter_map(|(id, record)| {
+                    let strokes = strokes_of(&record.sketch);
+                    (!strokes.is_empty()).then_some((*id, strokes))
+                })
+                .collect(),
             freedom: self
                 .session
                 .document()
@@ -3250,7 +3289,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 74, "{names:?}");
+        assert_eq!(names.len(), 75, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

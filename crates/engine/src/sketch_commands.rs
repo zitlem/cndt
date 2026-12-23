@@ -250,6 +250,17 @@ pub enum SketchEdit {
         /// How many sides, 3 to 64.
         sides: u32,
     },
+    /// Adds text in the single-line font (decision 0064).
+    AddText {
+        /// Where its baseline starts.
+        at: PointRef,
+        /// What it says.
+        text: String,
+        /// The height of a capital in millimetres.
+        height: f64,
+        /// Degrees anticlockwise.
+        angle: f64,
+    },
     /// Adds an ellipse.
     AddEllipse {
         /// Its centre.
@@ -404,6 +415,7 @@ impl SketchEdit {
             Self::AddSpline { .. } => "sketch.add_spline",
             Self::AddPolygon { .. } => "sketch.add_polygon",
             Self::AddEllipse { .. } => "sketch.add_ellipse",
+            Self::AddText { .. } => "sketch.add_text",
             Self::Trim { .. } => "sketch.trim",
             Self::Offset { .. } => "sketch.offset",
             Self::Mirror { .. } => "sketch.mirror",
@@ -431,6 +443,7 @@ impl SketchEdit {
             Self::AddSpline { .. } => "Add spline",
             Self::AddPolygon { .. } => "Add polygon",
             Self::AddEllipse { .. } => "Add ellipse",
+            Self::AddText { .. } => "Add text",
             Self::Trim { .. } => "Trim",
             Self::Offset { .. } => "Offset",
             Self::Mirror { .. } => "Mirror",
@@ -463,6 +476,23 @@ impl SketchEdit {
             } => {
                 let center = point(sketch, center)?;
                 add_polygon(sketch, center, corner, sides, &SolveOptions::default())?;
+            }
+            Self::AddText {
+                at,
+                ref text,
+                height,
+                angle,
+            } => {
+                let at = point(sketch, at)?;
+                sketch.add(
+                    Geometry::Text {
+                        at,
+                        text: text.clone(),
+                        height,
+                        angle,
+                    },
+                    false,
+                )?;
             }
             Self::AddEllipse {
                 center,
@@ -624,14 +654,15 @@ fn add_polygon(
     }
     let circle = sketch.add_circle(center, radius)?;
     sketch.set_construction(circle, true)?;
-    let from = (corner.y - middle.y).atan2(corner.x - middle.x);
+    // The first corner turned round the centre, with the same sine and
+    // cosine on every platform.
+    let (x, y) = (corner.x - middle.x, corner.y - middle.y);
     let mut points = Vec::new();
     for k in 0..sides {
-        let angle = from + std::f64::consts::TAU * f64::from(k) / f64::from(sides);
-        let (sin, cos) = angle.sin_cos();
+        let (sin, cos) = cndt_geom::trig::sin_cos_degrees(360.0 * f64::from(k) / f64::from(sides));
         points.push(sketch.add_point(Point2::new(
-            middle.x + radius * cos,
-            middle.y + radius * sin,
+            middle.x + x * cos - y * sin,
+            middle.y + x * sin + y * cos,
         ))?);
     }
     let mut lines = Vec::new();

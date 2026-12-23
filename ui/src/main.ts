@@ -207,7 +207,7 @@ const editor = new SketchEditor(element("viewport"), {
   changed: () => updateSketchUi(),
   field: (name) => {
     const value = element<HTMLInputElement>(`sketch-${name}`).value;
-    return ["slot-width", "offset-distance", "pattern-dx", "pattern-dy", "pattern-x", "pattern-y"].includes(name)
+    return ["text-height", "slot-width", "offset-distance", "pattern-dx", "pattern-dy", "pattern-x", "pattern-y"].includes(name)
       ? textToMm(value)
       : value;
   },
@@ -311,6 +311,7 @@ function formatNumber(value: number): string {
 const ASSEMBLY_IDS = ["tool-flute", "tool-stickout", "tool-shank", "tool-holder-diameter", "tool-holder-length"];
 const LENGTH_FIELDS = [
   "sketch-slot-width",
+  "sketch-text-height",
   "sketch-offset-distance",
   "sketch-pattern-dx",
   "sketch-pattern-dy",
@@ -356,6 +357,7 @@ function usualStock(): { side: number; top: number; bottom: number } {
  * millimetre ones converted to odd figures. */
 const INCH_DEFAULTS: Record<string, string> = {
   "sketch-slot-width": "0.375",
+  "sketch-text-height": "0.25",
   "sketch-offset-distance": "0.1",
   "sketch-pattern-dx": "0.5",
   "work-offset": "0.5",
@@ -1583,6 +1585,7 @@ function freePoints(id: string, state: DocumentState): number[] {
     if (g.type === "arc") [g.center, g.start, g.end].forEach((p) => used.add(p));
     if (g.type === "spline") g.through.forEach((p) => used.add(p));
     if (g.type === "ellipse") [g.center, g.major].forEach((p) => used.add(p));
+    if (g.type === "text") used.add(g.at);
   }
   return Object.entries(entities)
     .filter(([key, e]) => e.geometry.type === "point" && !e.construction && !used.has(Number(key)))

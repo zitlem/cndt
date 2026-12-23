@@ -28,7 +28,8 @@ export type Geometry =
   | { type: "circle"; center: number; radius: number }
   | { type: "arc"; center: number; start: number; end: number }
   | { type: "spline"; through: number[]; closed?: boolean }
-  | { type: "ellipse"; center: number; major: number; minor: number };
+  | { type: "ellipse"; center: number; major: number; minor: number }
+  | { type: "text"; at: number; text: string; height: number; angle?: number };
 
 export interface Entity {
   geometry: Geometry;
@@ -209,6 +210,8 @@ export interface DocumentState {
   undo: string | null;
   redo: string | null;
   freedom: Record<string, Freedom>;
+  /** The pen strokes of each sketch's text, by sketch and entity id. */
+  text_strokes?: Record<string, Record<string, [number, number][][]>>;
   feature_status: Record<string, FeatureStatus>;
   sketch_frames: Record<string, FrameStatus>;
   body: BodyView | null;

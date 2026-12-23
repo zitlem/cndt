@@ -2395,6 +2395,48 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "sketch.add_text",
+                description: "Add text in a single-line font, for engraving. It is never part of a profile.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "at",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Where the baseline starts: position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "text",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "ASCII; a new line starts a second line.",
+                    },
+                    ArgSpec {
+                        name: "height",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Height of a capital in millimetres.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees anticlockwise (default 0).",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddText {
+                            at: point_ref(args, "at")?,
+                            text: text(args, "text")?,
+                            height: number(args, "height")?,
+                            angle: optional_number(args, "angle")?.unwrap_or(0.0),
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "sketch.add_spline",
                 description: "Add a spline: a smooth curve through three or more points, each a new position or an existing point's id. Closed, it also returns from the last point to the first. Move a point and the curve follows; constrain the points as usual. It can be a profile, but cannot be trimmed or offset.",
                 args: &[
@@ -3816,6 +3858,10 @@ mod tests {
             (
                 "sketch.add_rectangle",
                 json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 96, "y": 56}}),
+            ),
+            (
+                "sketch.add_text",
+                json!({"sketch": 0, "at": {"x": 0, "y": 0}, "text": "A1", "height": 5}),
             ),
             (
                 "sketch.add_polygon",

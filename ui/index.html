@@ -173,6 +173,15 @@
               <button type="button" class="tool" data-tool="ellipse" title="[[tool.ellipse.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5" /></svg>[[tool.ellipse]]
               </button>
+              <button type="button" class="tool" data-tool="text" title="[[tool.text.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 6V4h12v2M10 4v12M7 16h6" /></svg>[[tool.text]]
+              </button>
+              <label class="ribbon-field">[[text-content]]
+                <input id="sketch-text-content" type="text" size="10" spellcheck="false" value="TEXT">
+              </label>
+              <label class="ribbon-field">[[text-height]]
+                <input id="sketch-text-height" type="text" inputmode="decimal" size="4" value="5">
+              </label>
               <label class="ribbon-field">[[polygon-sides]]
                 <input id="sketch-polygon-sides" type="number" min="3" max="64" step="1" value="6">
               </label>

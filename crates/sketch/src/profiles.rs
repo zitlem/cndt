@@ -161,8 +161,7 @@ pub fn ellipse_samples(center: Point2, major: Point2, minor: f64, count: u32) ->
     let (vx, vy) = (-uy / a * minor, ux / a * minor);
     (0..count)
         .map(|k| {
-            let t = std::f64::consts::TAU * f64::from(k) / f64::from(count);
-            let (s, c) = t.sin_cos();
+            let (s, c) = cndt_geom::trig::sin_cos_degrees(360.0 * f64::from(k) / f64::from(count));
             Point2::new(center.x + ux * c + vx * s, center.y + uy * c + vy * s)
         })
         .collect()

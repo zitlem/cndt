@@ -174,6 +174,25 @@ impl Api {
                     }
                     None
                 }
+                // Its pen strokes, as lines.
+                Geometry::Text {
+                    at: from,
+                    ref text,
+                    height,
+                    angle,
+                } => {
+                    if let Some(from) = sketch.point(from) {
+                        for stroke in cndt_model::sketch::text_strokes(text, from, height, angle) {
+                            for pair in stroke.windows(2) {
+                                curves.push((
+                                    Curve::Line([pair[0].x, pair[0].y], [pair[1].x, pair[1].y]),
+                                    layer,
+                                ));
+                            }
+                        }
+                    }
+                    None
+                }
                 // As short lines along it, like a spline.
                 Geometry::Ellipse {
                     center,

@@ -23,9 +23,12 @@
 //! Lengths are millimetres and angles are degrees at this interface.
 
 mod equations;
+mod hershey;
 mod profiles;
 mod solver;
 mod spline;
+mod text;
+pub use text::{MAX_TEXT, text_strokes, undrawable};
 mod system;
 
 pub use profiles::{Loop, LoopCurve, Profile, ProfileKey, Profiles, ellipse_samples};
@@ -93,6 +96,19 @@ pub enum Geometry {
         /// The other semi-axis in millimetres.
         minor: f64,
     },
+    /// Text in a single-line font (decision 0064): drawn and engraved, never
+    /// part of a profile.
+    Text {
+        /// Where the first line's baseline starts.
+        at: EntityId,
+        /// What it says.
+        text: String,
+        /// The height of a capital, in millimetres.
+        height: f64,
+        /// Degrees anticlockwise from the sketch's X axis.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        angle: f64,
+    },
     /// A circular arc, counter-clockwise from `start` to `end`. Its radius is
     /// the distance from the centre to the start point, and the solver keeps
     /// the end point at the same distance.
@@ -126,6 +142,7 @@ impl Geometry {
             Geometry::Line { .. } => "line",
             Geometry::Circle { .. } => "circle",
             Geometry::Ellipse { .. } => "ellipse",
+            Geometry::Text { .. } => "text",
             Geometry::Arc { .. } => "arc",
             Geometry::Spline { .. } => "spline",
         }
@@ -142,10 +159,16 @@ impl Geometry {
             Geometry::Line { start, end } => vec![start, end],
             Geometry::Circle { center, .. } => vec![center],
             Geometry::Ellipse { center, major, .. } => vec![center, major],
+            Geometry::Text { at, .. } => vec![at],
             Geometry::Arc { center, start, end } => vec![center, start, end],
             Geometry::Spline { .. } => Vec::new(),
         }
     }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &f64) -> bool {
+    value.abs() < f64::EPSILON
 }
 
 /// One entity of a sketch.
@@ -495,6 +518,8 @@ pub enum SketchError {
     },
     /// A spline end tangent that cannot be made, and why.
     SplineTangent(&'static str),
+    /// Text that cannot be drawn; says why.
+    BadText(String),
     /// The constraint system is too large to solve interactively.
     TooLarge,
     /// A loaded sketch breaks the rules the editing methods keep.
@@ -548,6 +573,7 @@ impl fmt::Display for SketchError {
                 write!(f, "{id} is fixed; remove its fix constraint to move it")
             }
             SketchError::SplineTangent(why) => write!(f, "{why}"),
+            SketchError::BadText(why) => write!(f, "{why}"),
             SketchError::NotADimension(id) => write!(f, "{id} has no value to change"),
             SketchError::Conflict { constraints } => write!(
                 f,
@@ -770,6 +796,30 @@ impl Sketch {
                     value: minor,
                     expected: "more than zero",
                 });
+            }
+            Geometry::Text {
+                ref text,
+                height,
+                angle,
+                ..
+            } => {
+                if text.trim().is_empty() || text.len() > MAX_TEXT {
+                    return Err(SketchError::BadText(format!(
+                        "text must be 1 to {MAX_TEXT} characters"
+                    )));
+                }
+                if let Some(c) = undrawable(text) {
+                    return Err(SketchError::BadText(format!(
+                        "the single-line font has no {c:?}"
+                    )));
+                }
+                if !(height.is_finite() && height > 0.0 && angle.is_finite()) {
+                    return Err(SketchError::BadValue {
+                        kind: "text height",
+                        value: height,
+                        expected: "more than zero",
+                    });
+                }
             }
             Geometry::Spline { ref through, .. } if through.len() < 3 => {
                 return Err(SketchError::BadValue {

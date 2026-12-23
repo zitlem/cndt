@@ -361,3 +361,10 @@ A sketch entity may be `{"type": "ellipse", "center", "major", "minor"}` (decisi
 
 - **Why a version bump:** a version 53 build refuses the unknown entity as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 55
+
+A sketch entity may be `{"type": "text", "at", "text", "height", "angle"}` (decision 0064).
+
+- **Why a version bump:** a version 54 build refuses the unknown entity as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

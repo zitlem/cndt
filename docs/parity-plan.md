@@ -54,7 +54,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 
 ### B. Sketch and solid tools
 - [x] B1 Sketch polygon and ellipse.
-- [ ] B2 Sketch text with a single-line font that is public domain or permissively licensed.
+- [x] B2 Sketch text with a single-line font that is public domain or permissively licensed.
 - [ ] B3 Engraving operation (lines and text).
 - [ ] B4 Draft.
 - [ ] B5 Rib.
@@ -112,3 +112,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - A4: done (decision 0061, schema 52): nine materials, carbide or HSS, `cam.apply_material` and a row in the tool library; flute count added. Tried through `cndt api`. The figures are cautious handbook-style values nobody has cut with.
 - A5: done (decision 0062, schema 53): `cam.set_repeat` and a Repeat button, part by part or tool by tool, G54 to G59 (no G54.1). Verified on five posts through `cndt api`; GRBL refuses. The simulation checks one part only; parts are not checked against each other.
 - B1: done (decision 0063, schema 54): `sketch.add_polygon` (lines held regular by constraints) and a true ellipse entity through sketch, kernel, DXF and UI. Volume of a hexagon prism with an elliptical pocket matched the formula through `cndt api`. The two drawing tools were built but not clicked in the app. Ellipses cannot be trimmed or offset.
+- B2: done (decision 0064, schema 55): text entity with the Hershey Roman Simplex font (ASCII; acknowledgement in NOTICE), `sketch.add_text`, a Text tool, DXF export. Unit tests and the build only; the tool was not clicked in the app.
