@@ -24,13 +24,18 @@ percent_wrapped = true
 # O words are subroutines in LinuxCNC, never a program number.
 program_number_digits = 0
 
+# The words that select the units (decision 0055).
+[units]
+metric = "G21"
+inch = "G20"
+
 [program]
 first_line = "({program_name})"
 start = [
     "{header}",
-    "G21 G17 G40 G49 G80 G90 G94",
+    "{units} G17 G40 G49 G80 G90 G94",
     # Blend corners, but stay within 0.01 mm of the programmed path.
-    "G64 P0.01",
+    "G64 P{mm:0.01}",
     "{work_offset}",
 ]
 end = [

@@ -794,7 +794,7 @@ fn a_post_definition_that_could_post_unsafely_is_refused_with_a_reason() {
     refused(grbl_with("decimals = 3", "decimals = 9"), "decimals");
     // A placeholder the post does not define.
     refused(
-        grbl_with("\"G21 G17 G90 G94\"", "\"G21 {nonsense}\""),
+        grbl_with("\"{units} G17 G90 G94\"", "\"G21 {nonsense}\""),
         "nonsense",
     );
     // A misspelt field does not pass silently.

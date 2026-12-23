@@ -307,3 +307,10 @@ An operation may be `{"type": "waterline", "tool", "stepdown"}` or `{"type": "pe
 
 - **Why a version bump:** a version 43 build refuses them as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 47
+
+The document may hold `"length_units": "inch"` (decision 0055): the units
+lengths are shown, typed and posted in. Every stored length stays
+millimetres. A document without it is in millimetres, so older projects open
+unchanged. An expression may hold `in(…)`, a length written in inches.

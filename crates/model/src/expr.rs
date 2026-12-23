@@ -5,10 +5,18 @@
 //! Numbers, parameter names, `+ - * /`, unary minus and parentheses, by
 //! recursive descent. Values are millimetres or degrees as the dimension
 //! is; parameter units are not converted.
+//!
+//! `in(…)` is a length written in inches (decision 0055): inside it, numbers
+//! are inches and length parameters are read as inches, and its value is in
+//! millimetres. So `in(width + 0.25)` adds a quarter inch to `width`,
+//! whatever units the document shows.
 
 use std::collections::BTreeMap;
 
-use crate::Parameter;
+use crate::{Parameter, Unit};
+
+/// Millimetres in an inch, exactly.
+const INCH: f64 = 25.4;
 
 /// Longest expression accepted, in bytes.
 const MAX_LENGTH: usize = 500;
@@ -20,6 +28,8 @@ struct Parser<'a> {
     at: usize,
     depth: usize,
     parameters: &'a BTreeMap<String, Parameter>,
+    /// Inside `in(…)`.
+    inches: bool,
 }
 
 impl Parser<'_> {
@@ -139,14 +149,34 @@ impl Parser<'_> {
                 }
                 let name = std::str::from_utf8(self.text.get(start..self.at).unwrap_or_default())
                     .unwrap_or_default();
+                if name == "in" && self.peek() == Some(b'(') {
+                    return self.inches();
+                }
+                let inches = self.inches;
                 self.parameters
                     .get(name)
-                    .map(|p| p.value)
+                    .map(|p| match p.unit {
+                        Unit::Millimetre if inches => p.value / INCH,
+                        _ => p.value,
+                    })
                     .ok_or_else(|| format!("there is no parameter named {name}"))
             }
             Some(c) => Err(format!("{:?} is not expected there", char::from(c))),
             None => Err(String::from("it ends too early")),
         }
+    }
+}
+
+impl Parser<'_> {
+    /// The bracket after `in`, read in inches and returned in millimetres.
+    fn inches(&mut self) -> Result<f64, String> {
+        if self.inches {
+            return Err(String::from("in() is inside another in()"));
+        }
+        self.inches = true;
+        let value = self.atom();
+        self.inches = false;
+        Ok(value? * INCH)
     }
 }
 
@@ -165,6 +195,7 @@ pub fn evaluate(text: &str, parameters: &BTreeMap<String, Parameter>) -> Result<
         at: 0,
         depth: 0,
         parameters,
+        inches: false,
     };
     let value = parser.sum()?;
     if let Some(c) = parser.peek() {
@@ -198,7 +229,11 @@ pub fn names(text: &str) -> Vec<String> {
                 i += 1;
             }
             if let Some(word) = text.get(start..i) {
-                out.push(word.to_owned());
+                // `in(` is the inch bracket, not a parameter.
+                let rest = text.get(i..).unwrap_or_default().trim_start();
+                if word != "in" || !rest.starts_with('(') {
+                    out.push(word.to_owned());
+                }
             }
         } else {
             i += 1;
@@ -265,5 +300,23 @@ mod tests {
                 .unwrap_err()
                 .contains("nested")
         );
+    }
+
+    #[test]
+    fn inches_inside_in_are_millimetres_outside() {
+        let p = BTreeMap::from([
+            (String::from("w"), Parameter::new(50.8, Unit::Millimetre)),
+            (String::from("n"), Parameter::new(3.0, Unit::Unitless)),
+        ]);
+        for (text, value) in [
+            ("in(1)", 25.4),
+            ("in(w + 0.25)", 57.15),
+            ("in(w * n)", 152.4),
+            ("in(w / 2) + 1", 26.4),
+        ] {
+            assert!((evaluate(text, &p).unwrap() - value).abs() < 1e-9, "{text}");
+        }
+        assert!(evaluate("in(in(1))", &p).is_err());
+        assert_eq!(names("in(w + 1)"), [String::from("w")]);
     }
 }

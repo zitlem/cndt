@@ -25,10 +25,15 @@ comment = { open = "; ", close = "", uppercase = false }
 percent_wrapped = false
 program_number_digits = 0
 
+# The words that select the units (decision 0055).
+[units]
+metric = "G71"
+inch = "G700"
+
 [program]
 start = [
     "{header}",
-    "G71 G17 G40 G90 G94",
+    "{units} G17 G40 G90 G94",
     "{work_offset}",
 ]
 end = [

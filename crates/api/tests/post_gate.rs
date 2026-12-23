@@ -394,3 +394,128 @@ fn the_siemens_post_passes_verification_and_has_no_canned_cycles() {
     let gcode = reply["result"]["gcode"].as_str().unwrap();
     assert!(gcode.contains("G71 ") && !gcode.contains("G8"), "{gcode}");
 }
+
+/// The drilled block with a 24 mm hole, which the end mill bores in circles,
+/// in an inch project.
+fn inch_part() -> Session {
+    let mut s = drilled();
+    let probe =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"plane": "xy"}}));
+    let top = probe["result"]["body"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|names| names.as_array().unwrap())
+        .filter_map(Value::as_str)
+        .find(|n| n.starts_with("f0/end/"))
+        .unwrap()
+        .to_owned();
+    let state =
+        s.call(json!({"method": "execute", "command": "sketch.create", "args": {"face": top}}));
+    let sketch = state["result"]["document"]["next_sketch"].as_u64().unwrap() - 1;
+    s.exec(
+        "sketch.add_point",
+        json!({"sketch": sketch, "at": {"x": 35, "y": 20}}),
+    );
+    s.exec(
+        "feature.hole",
+        json!({"sketch": sketch, "diameter": 24, "depth": "through"}),
+    );
+    s.exec("cam.add_operation", json!({"setup": 0, "type": "holes"}));
+    s.exec("document.set_units", json!({"units": "inch"}));
+    s
+}
+
+/// Every shipped post writes inches under its inch word, and what it writes
+/// is read back and cuts what was planned (decision 0055).
+#[test]
+fn every_shipped_post_writes_inches_that_read_back() {
+    for (post, word) in [
+        ("fanuc-mill", "G20"),
+        ("grbl", "G20"),
+        ("haas-mill", "G20"),
+        ("linuxcnc-mill", "G20"),
+        ("mazak-smoothg", "G20"),
+        ("siemens-mill", "G700"),
+    ] {
+        let mut s = inch_part();
+        let reply = s.call(json!({"method": "post", "post": post, "setup": 0}));
+        assert_eq!(reply["ok"], true, "{post}: {reply}");
+        let gcode = reply["result"]["gcode"].as_str().unwrap();
+        let words: Vec<&str> = gcode.split_whitespace().collect();
+        assert!(words.contains(&word), "{post}: {gcode}");
+        for metric in ["G21", "G71"] {
+            assert!(!words.contains(&metric), "{post}: {gcode}");
+        }
+        assert!(gcode.contains("INCH PROGRAM"), "{post}: {gcode}");
+        // Through the 20 mm part by 1 mm: 21 / 25.4.
+        assert!(gcode.contains("Z-0.8268"), "{post}: {gcode}");
+        if post == "linuxcnc-mill" {
+            assert!(gcode.contains("G64 P0.00039"), "{gcode}");
+        }
+        let verify = s.call(json!({"method": "verify", "post": post, "setups": [0]}));
+        assert_eq!(verify["ok"], true, "{post}: {verify}");
+        assert_ne!(verify["result"]["verdict"], "problems", "{post}: {verify}");
+        let review = verify["result"]["review"].to_string();
+        assert!(!review.contains("not read back"), "{post}: {review}");
+    }
+}
+
+#[test]
+fn a_post_that_cannot_select_inches_is_refused() {
+    let mut s = inch_part();
+    let shipped = s.shipped("mazak-smoothg");
+    // A metric length, and a metric unit word, written into the post.
+    for (from, to, why) in [
+        ("\"G53 Z0.\",", "\"G53 Z-100.\",", "Z-100."),
+        ("{units} G17", "G21 G17", "{units}"),
+    ] {
+        let edited = shipped.replacen(from, to, 1);
+        assert_ne!(edited, shipped, "the post has no {from}");
+        let reply = s.call(json!({
+            "method": "post", "definition": edited, "setup": 0, "override": true
+        }));
+        assert_eq!(reply["ok"], false, "{reply}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(why), "{message}");
+    }
+}
+
+#[test]
+fn inch_tapping_reads_back_on_every_post_that_taps() {
+    for post in ["fanuc-mill", "haas-mill", "linuxcnc-mill", "mazak-smoothg"] {
+        let mut s = block();
+        let probe = s.call(
+            json!({"method": "execute", "command": "sketch.create", "args": {"plane": "xy"}}),
+        );
+        let top = probe["result"]["body"]["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|names| names.as_array().unwrap())
+            .filter_map(Value::as_str)
+            .find(|n| n.starts_with("f0/end/"))
+            .unwrap()
+            .to_owned();
+        let state =
+            s.call(json!({"method": "execute", "command": "sketch.create", "args": {"face": top}}));
+        let sketch = state["result"]["document"]["next_sketch"].as_u64().unwrap() - 1;
+        s.exec(
+            "sketch.add_point",
+            json!({"sketch": sketch, "at": {"x": 5, "y": 5}}),
+        );
+        s.exec(
+            "feature.hole",
+            json!({"sketch": sketch, "thread": "M6", "thread_depth": 10, "depth": 15}),
+        );
+        s.exec("cam.add_operation", json!({"setup": 0, "type": "holes"}));
+        s.exec("document.set_units", json!({"units": "inch"}));
+        let reply = s.call(json!({"method": "post", "post": post, "setup": 0}));
+        assert_eq!(reply["ok"], true, "{post}: {reply}");
+        let verify = s.call(json!({"method": "verify", "post": post, "setups": [0]}));
+        assert_eq!(verify["ok"], true, "{post}: {verify}");
+        assert_ne!(verify["result"]["verdict"], "problems", "{post}: {verify}");
+        let review = verify["result"]["review"].to_string();
+        assert!(!review.contains("not read back"), "{post}: {review}");
+    }
+}

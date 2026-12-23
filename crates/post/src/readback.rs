@@ -350,9 +350,10 @@ impl Reader {
                         _ => Mode::Arc(ArcDirection::CounterClockwise),
                     };
                 }
-                // G70 and G71 are the Siemens words for G20 and G21.
-                "20" | "70" => self.metric = false,
-                "21" | "71" => self.metric = true,
+                // G70 and G71 are the Siemens words for G20 and G21; G700
+                // and G710 are theirs for feeds as well.
+                "20" | "70" | "700" => self.metric = false,
+                "21" | "71" | "710" => self.metric = true,
                 "91" => {
                     // Only a bare G91 before a G90 is harmless; any move in
                     // it is refused below.

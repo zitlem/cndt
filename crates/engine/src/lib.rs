@@ -22,7 +22,7 @@ use std::fmt;
 
 use cndt_model::{Document, ModelError};
 
-pub use commands::{RemoveParameter, RenameDocument, SetParameter};
+pub use commands::{RemoveParameter, RenameDocument, SetParameter, SetUnits};
 pub use feature_commands::{
     AddBlend, AddCombine, AddDeleteFaces, AddExtrude, AddHole, AddImport, AddLoft, AddPressPull,
     AddReference, AddRevolve, AddShell, AddSweep, BlendKind, DeleteFeature, EditBlend, EditCam,

@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 46;
+pub const SCHEMA_VERSION: u32 = 47;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -329,6 +329,13 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 26 && document.features().iter().any(|e| e.suppressed) {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot contain suppressed features",
+            manifest.schema_version
+        )));
+    }
+    // Version 46 knew nothing of inch projects.
+    if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot be in inches",
             manifest.schema_version
         )));
     }
