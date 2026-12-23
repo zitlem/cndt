@@ -482,7 +482,7 @@ export const page = {
 
 export type PageId = keyof typeof page;
 
-const MARKER = /\[\[([A-Za-z0-9.-]+)\]\]/g;
+const MARKER = /\[\[([A-Za-z0-9._-]+)\]\]/g;
 
 /** Ids a marker named that the table does not have; each is logged once. */
 const missing = new Set<string>();
@@ -627,6 +627,7 @@ export const ui = {
   nothingCutsBelow: "Nothing cuts below the part.",
   cutsBelowModel: (list: string) => `Cuts below the model (red): ${list}.`,
   materialLeft: (amount: string) => `Up to ${amount} left on the part (yellow).`,
+  materialLeftLathe: (amount: string) => `Up to ${amount} left on the part.`,
   machinedToSize: "The part is machined to size.",
   cuttingTime: (minutes: string) => `Cutting time ${minutes} min.`,
   jobRunning: (what: string) => `${what}…`,
@@ -831,9 +832,11 @@ export const ui = {
   surfaceSettings: "Surface",
   pickFixed: "Click the face that is held still. Esc cancels.",
   pickLoaded: "Click the face the force acts on. Esc cancels.",
+  pickLoadedOther: "That face is held still. Click a different face to push on. Esc cancels.",
   stressSettings: "Stress: force on the face",
-  stressResult: (mises: string, moved: string, factor: string, elements: number) =>
-    `Largest stress ${mises} MPa, largest movement ${moved}, ${factor} times below yield (${elements} bricks). A rough linear check, not for safety-critical parts.`,
+  // No factor: nothing is stressed, so there is nothing to compare with yield.
+  stressResult: (mises: string, moved: string, factor: string | null, elements: number) =>
+    `Largest stress ${mises} MPa, largest movement ${moved}, ${factor === null ? "no load on the part" : `${factor} times below yield`} (${elements} bricks). A rough linear check, not for safety-critical parts.`,
   strengths: {
     aluminium: "Aluminium 6061-T6",
     mild_steel: "Mild steel",
@@ -899,6 +902,7 @@ export const ui = {
   jointText: (kind: string, parent: string, child: string) => `${kind}: ${child} on ${parent}`,
   noFace: "(no face)",
   componentMove: "Move",
+  placeAxes: ["X", "Y", "Z", "Turn X", "Turn Y", "Turn Z"],
   componentBad: "A position must be a number.",
   exportDrawing: "Export the drawing",
   drawingFiles: "PDF, DXF or SVG drawing",
@@ -945,6 +949,7 @@ export const ui = {
   and: " and ",
   edgesStay: "The edges stay as picked.",
   facesStay: "The open faces stay as picked.",
+  draftFacesStay: "The faces stay as picked.",
   pickEdges: "Click edges, or faces to take all their edges. Click again to unpick.",
   pickedMore: (picked: string) => `${picked} picked. Click more, or OK.`,
   distanceMm: "Distance (mm)",

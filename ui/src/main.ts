@@ -52,6 +52,7 @@ import { firstSentence, matchEntries, type PaletteEntry } from "./palette";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
 import { edgePairName } from "./edgepick";
 import { sideFromNormal } from "./sidepick";
+import { surfaceTakes, surfaceTypes } from "./surfacefields";
 import { SketchEditor, type Tool } from "./sketch";
 import { page, ui as text } from "./strings";
 import { type Layer, type ViewName, Viewer } from "./viewer";
@@ -959,6 +960,7 @@ interface SimReport {
   gouges: Finding[];
   left: number;
   cut_minutes: number;
+  lathe?: boolean;
 }
 
 /** What a stock simulation found, in a sentence or two. */
@@ -968,7 +970,7 @@ function simulationText(report: SimReport): string {
   const parts = [
     report.collisions.length === 0 ? text.noRapidTouches : text.rapidsIntoStock(list(report.collisions)),
     report.gouges.length === 0 ? text.nothingCutsBelow : text.cutsBelowModel(list(report.gouges)),
-    report.left > 0.05 ? text.materialLeft(mm(report.left)) : text.machinedToSize,
+    report.left > 0.05 ? (report.lathe ? text.materialLeftLathe : text.materialLeft)(mm(report.left)) : text.machinedToSize,
     text.cuttingTime(formatNumber(Math.round(report.cut_minutes * 10) / 10)),
   ];
   return text.simulated(parts.join(" "));
@@ -985,8 +987,11 @@ async function simulateSetup(setup: number | null): Promise<void> {
       if (current) renderSetups(current);
       return;
     }
-    viewer.setStock(await simulationMesh(setup));
-    simulatedSetup = setup;
+    // A lathe's simulation is its report: there is no stock to draw.
+    if (!report.lathe) {
+      viewer.setStock(await simulationMesh(setup));
+      simulatedSetup = setup;
+    }
     showError(new Error(simulationText(report)));
   }
   if (current) renderSetups(current);
@@ -1072,13 +1077,13 @@ function askForce(fixed: string, loaded: string): void {
     labels: Object.values(text.strengths),
   };
   openForm(text.stressSettings, [...forces, material], async () => {
-    const result = await request<{ von_mises: number; displacement: number; factor: number; elements: number }>({
+    const result = await request<{ von_mises: number; displacement: number; factor: number | null; elements: number }>({
       method: "stress",
       fixed: [fixed],
       loads: [{ face: loaded, force: forces.map((f) => Number(f.value)) }],
       material: material.value,
     });
-    showError(new Error(text.stressResult(result.von_mises.toFixed(1), len(result.displacement), result.factor.toFixed(1), result.elements)));
+    showError(new Error(text.stressResult(result.von_mises.toFixed(1), text.mm(len(result.displacement)), result.factor?.toFixed(1) ?? null, result.elements)));
   });
 }
 
@@ -1130,8 +1135,7 @@ element("sheet").addEventListener("click", () => {
 
 // Surface bodies (decision 0078): one form, taking what the choice needs.
 element("surface").addEventListener("click", () => {
-  const types = ["extrude", "revolve", "loft", "patch", "trim", "stitch", "thicken"];
-  const type: OpField = { key: "surf_type", kind: "choice", value: "extrude", choices: types };
+  const type: OpField = { key: "surf_type", kind: "choice", value: "extrude", choices: surfaceTypes };
   const number = (key: string, length = false): OpField & { kind: "number" } => ({ key, kind: "number", value: "", length });
   const keep: OpField = { key: "surf_keep_inside", kind: "flag", value: false };
   const fields = [
@@ -1146,14 +1150,24 @@ element("surface").addEventListener("click", () => {
   openForm(text.surfaceSettings, [type, ...fields, keep], async () => {
     const args: Record<string, unknown> = { type: type.value };
     for (const field of fields) {
-      if (field.value === "") continue;
       const key = field.key.replace("surf_", "");
+      if (field.value === "" || !surfaceTakes(String(type.value), key)) continue;
       const list = key === "sketches" || key === "surfaces";
       args[key] = list ? String(field.value).split(",").map(Number) : Number(field.value);
     }
-    if (keep.value) args["keep_inside"] = true;
+    if (keep.value && surfaceTakes(String(type.value), "keep_inside")) args["keep_inside"] = true;
     render(await execute("feature.surface", args));
   });
+  // Only the chosen kind's fields; the rows are in the order of the fields.
+  const rows = [...element("op-fields").children] as HTMLElement[];
+  const showOwn = (): void => {
+    [...fields, keep].forEach((field, i) => {
+      const row = rows[i + 1];
+      if (row) row.hidden = !surfaceTakes(String(type.value), field.key.replace("surf_", ""));
+    });
+  };
+  rows[0]?.querySelector("select")?.addEventListener("change", showOwn);
+  showOwn();
 });
 
 // A fourth-axis setup round a cylinder, asking its radius.
@@ -2181,7 +2195,9 @@ function syncBlend(): void {
   ui.blendPicked.textContent =
     blending.editing !== null
       ? facesOnly
-        ? text.facesStay
+        ? blending.kind === "draft"
+          ? text.draftFacesStay
+          : text.facesStay
         : text.edgesStay
       : picked === ""
         ? ask[blending.kind]
@@ -3610,6 +3626,11 @@ viewer.canvas.addEventListener("click", (event) => {
     return;
   }
   const fixed = stressPick.fixed;
+  // A face held still cannot also be pushed: keep asking.
+  if (name === fixed) {
+    ui.viewportHint.textContent = text.pickLoadedOther;
+    return;
+  }
   stressPick = null;
   viewer.canvas.style.cursor = "";
   viewer.highlightFace(null);
@@ -4627,9 +4648,10 @@ function renderAssembly(): void {
         const input = globalThis.document.createElement("input");
         input.type = "text";
         input.inputMode = "decimal";
-        input.title = ["X", "Y", "Z", "RX", "RY", "RZ"][i] ?? "";
         input.value = String(value);
-        row.append(input);
+        const label = globalThis.document.createElement("label");
+        label.append(text.placeAxes[i] ?? "", input);
+        row.append(label);
         return input;
       });
       row.append(
