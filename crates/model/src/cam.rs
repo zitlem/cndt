@@ -38,6 +38,13 @@ pub enum ToolKind {
     ChamferMill,
     /// A touch probe; its diameter is the stylus ball's (decision 0071).
     Probe,
+    /// A lathe turning and facing tool; its diameter is twice the nose
+    /// radius (decision 0073).
+    TurningInsert,
+    /// A lathe grooving and parting tool; its diameter is its width.
+    GroovingInsert,
+    /// A lathe threading tool; its diameter is twice the nose radius.
+    ThreadingInsert,
 }
 
 /// A tool in the library, with its cutting data.
@@ -132,6 +139,10 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
         // A stylus on a probe body; nothing of it cuts, so nothing of it
         // counts as rubbing.
         ToolKind::Probe => (50.0, 50.0, d, (40.0, 80.0)),
+        // A lathe tool's holder is not measured this way.
+        ToolKind::TurningInsert | ToolKind::GroovingInsert | ToolKind::ThreadingInsert => {
+            (10.0, 30.0, 20.0, (25.0, 100.0))
+        }
     };
     Assembly {
         flute_length: flute,
@@ -326,6 +337,63 @@ pub fn inch_tools() -> BTreeMap<u32, Tool> {
     ])
 }
 
+/// The tools a first lathe setup brings, numbered from 31 so they do not
+/// take the mill tools' places. Cautious figures for free-machining steel.
+#[must_use]
+pub fn default_lathe_tools() -> BTreeMap<u32, Tool> {
+    let tool = |kind, diameter, rpm, feed, description: &str| Tool {
+        kind,
+        diameter,
+        rpm,
+        feed,
+        description: description.to_owned(),
+        flutes: None,
+        assembly: None,
+    };
+    BTreeMap::from([
+        (
+            31,
+            tool(
+                ToolKind::TurningInsert,
+                1.6,
+                1200.0,
+                240.0,
+                "roughing tool, 0.8 nose",
+            ),
+        ),
+        (
+            32,
+            tool(
+                ToolKind::TurningInsert,
+                0.8,
+                1500.0,
+                150.0,
+                "finishing tool, 0.4 nose",
+            ),
+        ),
+        (
+            33,
+            tool(
+                ToolKind::GroovingInsert,
+                3.0,
+                800.0,
+                40.0,
+                "3 mm grooving and parting tool",
+            ),
+        ),
+        (
+            34,
+            tool(
+                ToolKind::ThreadingInsert,
+                0.2,
+                500.0,
+                500.0,
+                "60 degree threading tool",
+            ),
+        ),
+    ])
+}
+
 /// The raw stock: the part's bounding box grown by these allowances, in
 /// millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -515,6 +583,44 @@ impl SurfacePattern {
     }
 }
 
+/// What a lathe operation does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnKind {
+    /// Faces the front end.
+    Face,
+    /// Takes the bulk off the outside in straight cuts.
+    Rough,
+    /// Follows the outline once.
+    Finish,
+    /// Cuts the grooves the other operations leave.
+    Groove,
+    /// Cuts the part off the bar.
+    Part,
+    /// Drills on the axis.
+    Drill,
+    /// Cuts an outside thread on a round face.
+    Thread,
+    /// Drills a hole off the axis with a live tool (mill-turn).
+    LiveDrill,
+}
+
+/// A lathe setup: the part turns about a model axis through the origin,
+/// held behind its far end (decision 0073).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatheSetup {
+    /// The model axis the spindle turns about; the front end is the one
+    /// furthest along it.
+    pub axis: crate::drawing::Axis,
+    /// The bar's diameter.
+    pub stock_diameter: f64,
+    /// Stock ahead of the front end, to face off.
+    pub face_stock: f64,
+    /// Bar between the part's far end and the chuck's jaws.
+    pub behind: f64,
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -665,6 +771,26 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+    /// A lathe operation (decision 0073). Only in a lathe setup.
+    Turn {
+        /// What it does.
+        kind: TurnKind,
+        /// The tool; by default the library's first that suits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+        /// Roughing: the depth of a cut on the radius. Drilling: how deep.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut_depth: Option<f64>,
+        /// Roughing: what is left for finishing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowance: Option<f64>,
+        /// Threading: the pitch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+        /// Threading and live drilling: the round face, by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
+    },
     /// Measures one face with a touch probe (decision 0071): a flat face
     /// square to X, Y or Z, or the wall of a round hole.
     Probe {
@@ -740,6 +866,9 @@ pub struct SetupDef {
     /// Clamps and plates beside the vise (decision 0038).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixtures: Vec<Fixture>,
+    /// A lathe setup rather than a milling one (decision 0073).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lathe: Option<LatheSetup>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -954,6 +1083,15 @@ pub enum CamEdit {
         /// For a turned setup: the angle about model Y (decision 0032).
         angle: Option<f64>,
     },
+    /// Adds a lathe setup at the end (decision 0073).
+    AddLatheSetup {
+        /// Its name; empty gives `Setup N (lathe)`.
+        name: String,
+        /// How the part is held.
+        lathe: LatheSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
     /// Removes a setup and its operations.
     RemoveSetup(u32),
     /// Sets the further work offsets a setup repeats at (decision 0062).
@@ -1102,6 +1240,7 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        lathe: None,
                         repeat: Vec::new(),
                         repeat_by_tool: false,
                         vise: None,
@@ -1119,6 +1258,66 @@ impl Cam {
                     .ok_or_else(|| format!("there is no setup {setup}"))?
                     .setup
                     .body = body;
+            }
+            CamEdit::AddLatheSetup {
+                name,
+                lathe,
+                work_offset,
+            } => {
+                let finite = [lathe.stock_diameter, lathe.face_stock, lathe.behind]
+                    .iter()
+                    .all(|v| v.is_finite());
+                if !(finite
+                    && lathe.stock_diameter > 0.0
+                    && lathe.stock_diameter <= 1000.0
+                    && (0.0..=20.0).contains(&lathe.face_stock)
+                    && (0.0..=500.0).contains(&lathe.behind))
+                {
+                    return Err(String::from(
+                        "a lathe setup needs a bar up to 1000 mm, up to 20 mm of facing stock \
+                         and up to 500 mm behind the part",
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                for (number, tool) in default_lathe_tools() {
+                    let has = self
+                        .tools
+                        .values()
+                        .any(|t| t.kind == tool.kind && (t.diameter - tool.diameter).abs() < 1e-9);
+                    if !has && !self.tools.contains_key(&number) {
+                        self.tools.insert(number, tool);
+                    }
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (lathe)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        lathe: Some(lathe),
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
             }
             CamEdit::RemoveSetup(id) => {
                 let before = self.setups.len();

@@ -1874,7 +1874,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave or probe",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe or turn",
                     },
                     ArgSpec {
                         name: "width",
@@ -1965,6 +1965,24 @@ impl Registry {
                         kind: ArgKind::Number,
                         required: false,
                         description: "For probe checks: the most it may be out in mm (default 0.05).",
+                    },
+                    ArgSpec {
+                        name: "turn",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For turn: face, rough, finish, groove, part, drill, thread or live_drill.",
+                    },
+                    ArgSpec {
+                        name: "cut_depth",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For turn: the roughing cut's depth, or how deep to drill.",
+                    },
+                    ArgSpec {
+                        name: "pitch",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For turn thread: the pitch in mm.",
                     },
                     ArgSpec {
                         name: "rest",
@@ -2121,6 +2139,29 @@ impl Registry {
                                 None
                             },
                         },
+                        "turn" => cndt_model::cam::OperationDef::Turn {
+                            kind: serde_json::from_value(
+                                args.get("turn").cloned().unwrap_or_default(),
+                            )
+                            .map_err(|_| {
+                                String::from(
+                                    "\"turn\" is face, rough, finish, groove, part, drill, thread or live_drill",
+                                )
+                            })?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            cut_depth: optional_number(args, "cut_depth")?,
+                            allowance: optional_number(args, "allowance")?,
+                            pitch: optional_number(args, "pitch")?,
+                            face: if args.contains_key("face") {
+                                Some(text(args, "face")?)
+                            } else {
+                                None
+                            },
+                        },
                         "probe" => cndt_model::cam::OperationDef::Probe {
                             face: text(args, "face")?,
                             set_offset: args.contains_key("set_offset")
@@ -2232,6 +2273,79 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.add_lathe_setup",
+                description: "Add a lathe setup: the part turns about a model axis through the origin. The first brings in lathe tools.",
+                args: &[
+                    ArgSpec {
+                        name: "stock_diameter",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The bar's diameter in mm.",
+                    },
+                    ArgSpec {
+                        name: "axis",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "x, y or z (default): the model axis the spindle turns about.",
+                    },
+                    ArgSpec {
+                        name: "face_stock",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Stock ahead of the front end (default 1).",
+                    },
+                    ArgSpec {
+                        name: "behind",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Bar between the part and the chuck (default 10).",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (lathe).",
+                    },
+                ],
+                build: |args| {
+                    let axis = args
+                        .get("axis")
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(String::from("z")));
+                    let axis = serde_json::from_value(axis)
+                        .map_err(|_| String::from("\"axis\" is x, y or z"))?;
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_lathe_setup",
+                        cndt_model::cam::CamEdit::AddLatheSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            lathe: cndt_model::cam::LatheSetup {
+                                axis,
+                                stock_diameter: number(args, "stock_diameter")?,
+                                face_stock: optional_number(args, "face_stock")?.unwrap_or(1.0),
+                                behind: optional_number(args, "behind")?.unwrap_or(10.0),
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.remove_operation",
                 description: "Delete an operation from a setup.",
                 args: &[
@@ -2272,7 +2386,7 @@ impl Registry {
                         name: "kind",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill, chamfer_mill or probe.",
+                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill, chamfer_mill, probe, turning, grooving or threading.",
                     },
                     ArgSpec {
                         name: "thread",
@@ -3946,6 +4060,9 @@ fn tool_kind(args: &Map<String, Value>) -> Result<cndt_model::cam::ToolKind, Str
         "ball_mill" => K::BallMill,
         "face_mill" => K::FaceMill,
         "probe" => cndt_model::cam::ToolKind::Probe,
+        "turning" => cndt_model::cam::ToolKind::TurningInsert,
+        "grooving" => cndt_model::cam::ToolKind::GroovingInsert,
+        "threading" => cndt_model::cam::ToolKind::ThreadingInsert,
         "chamfer_mill" => K::ChamferMill,
         other => {
             return Err(format!(
@@ -4351,6 +4468,7 @@ mod tests {
                 json!({"setup": 0, "name": "clamp", "shape": "cylinder", "x": 0, "y": 0, "top": 5, "diameter": 10}),
             ),
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
+            ("cam.add_lathe_setup", json!({"stock_diameter": 30})),
             ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
             (

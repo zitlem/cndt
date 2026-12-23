@@ -1002,6 +1002,8 @@ function operationText(op: CamOperation): string {
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
+    case "turn":
+      return text.turns[op.kind] ?? op.kind;
     case "probe":
       return op.set_offset ? text.opProbeSet : text.opProbeCheck;
     case "engrave":
@@ -1031,6 +1033,47 @@ function openOperation(setup: number, operation: number, definition: OpDefinitio
     if (shownSetup === setup) await showToolpath(setup);
   });
 }
+
+/** Adds a lathe operation, asking for what it cannot do without. */
+async function addTurn(setup: number, turn: string): Promise<void> {
+  const add = async (more: Record<string, unknown>): Promise<void> => {
+    render(await execute("cam.add_operation", { setup, type: "turn", turn, ...more }));
+    if (shownSetup === setup) await showToolpath(setup);
+  };
+  if (turn === "drill") {
+    const depth: OpField = { key: "cut_depth", kind: "number", length: true, value: "10" };
+    openForm(text.turns["drill"] ?? turn, [depth], () => add({ cut_depth: Number(depth.value) }));
+    return;
+  }
+  if (turn === "thread" || turn === "live_drill") {
+    const faces = (current?.body?.faces ?? [])
+      .map((names) => names[0])
+      .filter((name): name is string => name !== undefined);
+    const face: OpField = { key: "face", kind: "choice", choices: faces, value: faces[0] ?? "" };
+    const fields: OpField[] = [face];
+    const pitch: OpField = { key: "pitch", kind: "number", length: true, value: "1.5" };
+    if (turn === "thread") fields.push(pitch);
+    openForm(text.turns[turn] ?? turn, fields, () =>
+      add(turn === "thread" ? { face: face.value, pitch: Number(pitch.value) } : { face: face.value }),
+    );
+    return;
+  }
+  await add({});
+}
+
+// A lathe setup about the model's Z axis, on a bar just over the part.
+element("cam-add-lathe").addEventListener(
+  "click",
+  guarded(async () => {
+    const bounds = current?.body?.bounds;
+    if (!bounds) throw new Error(text.noPartToTurn);
+    const across = Math.max(...[bounds.min.x, bounds.max.x, bounds.min.y, bounds.max.y].map(Math.abs));
+    render(await execute("cam.add_lathe_setup", { stock_diameter: Math.ceil(2 * across + 2) }));
+    const lathePost = TARGETS.find((t) => t.key === "fanuc-lathe");
+    if (lathePost) chosenTarget = lathePost;
+    if (current) renderSetups(current);
+  }),
+);
 
 /** Asks which sketch to engrave. */
 function openEngrave(setup: number): void {
@@ -1226,6 +1269,8 @@ const TARGETS: Target[] = [
   { key: "siemens-mill", label: text.targetNames["siemens-mill"], post: "siemens-mill" },
   { key: "mazak-smoothg", label: text.targetNames["mazak-smoothg"], post: "mazak-smoothg" },
   { key: "grbl", label: text.targetNames.grbl, post: "grbl" },
+  { key: "fanuc-lathe", label: text.targetNames["fanuc-lathe"], post: "fanuc-lathe" },
+  { key: "haas-lathe", label: text.targetNames["haas-lathe"], post: "haas-lathe" },
 ];
 let chosenTarget = MAZAK_HCN_5000;
 
@@ -1447,7 +1492,8 @@ function renderSetups(state: DocumentState): void {
     const row = globalThis.document.createElement("div");
     row.className = "row";
     const kind = globalThis.document.createElement("select");
-    for (const [value, label] of [
+    const lathe = setup.lathe !== undefined;
+    const milling: [string, string][] = [
       ["face", text.addFace],
       ["rough", text.addRough],
       ["surface", text.addSurface],
@@ -1462,7 +1508,9 @@ function renderSetups(state: DocumentState): void {
       ["chamfer", text.addChamfer],
       ["engrave", text.addEngrave],
       ["probe", text.addProbe],
-    ]) {
+    ];
+    const turning: [string, string][] = Object.entries(text.turns).map(([turn, label]) => [`turn:${turn}`, label]);
+    for (const [value, label] of lathe ? turning : milling) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";
       option.textContent = label ?? "";
@@ -1476,6 +1524,10 @@ function renderSetups(state: DocumentState): void {
       "click",
       guarded(async () => {
         const type = kind.value;
+        if (type.startsWith("turn:")) {
+          await addTurn(id, type.slice(5));
+          return;
+        }
         if (type === "engrave") {
           openEngrave(id);
           return;

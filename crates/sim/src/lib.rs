@@ -17,6 +17,8 @@
 //! setup can reach. It knows nothing of tool holders or of what other
 //! setups removed; those come later.
 
+mod turn;
+pub use turn::{TurnReport, TurnStock, TurnTool, simulate_turning};
 mod dexel;
 pub use dexel::{Dexels, Placement};
 

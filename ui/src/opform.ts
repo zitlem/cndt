@@ -50,6 +50,13 @@ function specs(op: OpDefinition): Spec[] {
         { key: "pattern", kind: "choice", choices: ["parallel", "spiral", "radial", "scallop", "morph"] },
         { key: "curves", kind: "number", length: false },
       ];
+    case "turn":
+      if (op["kind"] === "rough")
+        return [
+          { key: "cut_depth", kind: "number", length: true },
+          { key: "allowance", kind: "number", length: true },
+        ];
+      return op["kind"] === "drill" ? [{ key: "cut_depth", kind: "number", length: true }] : [];
     case "probe":
       return [
         { key: "set_offset", kind: "flag" },

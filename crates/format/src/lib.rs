@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 63;
+pub const SCHEMA_VERSION: u32 = 64;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,27 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 63 knew nothing of lathes.
+    if manifest.schema_version < 64
+        && (document
+            .cam()
+            .setups
+            .iter()
+            .any(|s| s.setup.lathe.is_some())
+            || document.cam().tools.values().any(|t| {
+                matches!(
+                    t.kind,
+                    cndt_model::cam::ToolKind::TurningInsert
+                        | cndt_model::cam::ToolKind::GroovingInsert
+                        | cndt_model::cam::ToolKind::ThreadingInsert
+                )
+            }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain lathe setups or tools",
             manifest.schema_version
         )));
     }
@@ -2080,6 +2101,30 @@ mod tests {
         let v39 = raw_zip(&[(MANIFEST, &manifest(39)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v39)).unwrap_err();
         assert!(error.to_string().contains("rest machining"), "{error}");
+    }
+
+    #[test]
+    fn a_lathe_setup_needs_version_64() {
+        use cndt_model::cam::{CamEdit, LatheSetup};
+        let mut document = Document::new("Lathe");
+        document
+            .edit_cam(CamEdit::AddLatheSetup {
+                name: String::new(),
+                lathe: LatheSetup {
+                    axis: cndt_model::drawing::Axis::Z,
+                    stock_diameter: 30.0,
+                    face_stock: 1.0,
+                    behind: 10.0,
+                },
+                work_offset: 1,
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v63 = raw_zip(&[(MANIFEST, &manifest(63)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v63)).unwrap_err();
+        assert!(error.to_string().contains("lathe"), "{error}");
     }
 
     #[test]

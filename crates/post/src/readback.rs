@@ -208,7 +208,7 @@ fn number_is(value: &str, expected: f64) -> bool {
 
 /// The words of a line, comments, line numbers and blocks such as `%`
 /// left out.
-fn words(raw: &str) -> Result<Vec<(char, String)>, String> {
+pub(crate) fn words(raw: &str) -> Result<Vec<(char, String)>, String> {
     let mut text = String::new();
     let mut depth = 0_u32;
     for c in raw.chars() {

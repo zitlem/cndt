@@ -84,7 +84,12 @@ pub const fn usual_flutes(kind: &ToolKind) -> u32 {
         ToolKind::BallMill | ToolKind::Drill | ToolKind::SpotDrill => 2,
         ToolKind::FaceMill | ToolKind::ChamferMill => 4,
         ToolKind::Reamer => 6,
-        ToolKind::ThreadMill { .. } | ToolKind::Tap { .. } | ToolKind::Probe => 1,
+        ToolKind::ThreadMill { .. }
+        | ToolKind::Tap { .. }
+        | ToolKind::Probe
+        | ToolKind::TurningInsert
+        | ToolKind::GroovingInsert
+        | ToolKind::ThreadingInsert => 1,
     }
 }
 
@@ -98,7 +103,15 @@ pub fn cutting_data(
     max_rpm: f64,
 ) -> Option<(f64, f64)> {
     let d = tool.diameter;
-    if tool.kind == ToolKind::Probe || !(d > 0.0 && max_rpm >= 10.0) {
+    // A lathe tool's speed depends on the diameter being turned, not its own.
+    if matches!(
+        tool.kind,
+        ToolKind::Probe
+            | ToolKind::TurningInsert
+            | ToolKind::GroovingInsert
+            | ToolKind::ThreadingInsert
+    ) || !(d > 0.0 && max_rpm >= 10.0)
+    {
         return None;
     }
     let speed = match tooling {

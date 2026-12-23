@@ -81,12 +81,12 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] E3 Interference check.
 
 ### F. Turning
-- [ ] F1 Lathe machine definition, setup and tools (decision 0041).
-- [ ] F2 Facing, roughing and finishing of profiles.
-- [ ] F3 Grooving, parting, threading, drilling.
-- [ ] F4 Lathe simulation and checks.
-- [ ] F5 Lathe posts.
-- [ ] F6 Mill-turn: live tooling on a lathe.
+- [x] F1 Lathe machine definition, setup and tools (decision 0041).
+- [x] F2 Facing, roughing and finishing of profiles.
+- [x] F3 Grooving, parting, threading, drilling.
+- [x] F4 Lathe simulation and checks.
+- [x] F5 Lathe posts.
+- [x] F6 Mill-turn: live tooling on a lathe.
 
 ### G. Wire EDM
 - [ ] G1 Two-axis contour with lead-in and offset, checks, post.
@@ -128,3 +128,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - D2: done (decision 0071, schema 62): probe Z, X or Y faces and bores, to set the work offset or check, as Renishaw-style `G65 P98xx` calls on Fanuc and Haas, with golden files and read-back; other posts refuse. Tried through `cndt api`. The macros' own motion is not simulated and nothing has run on a machine. No bosses, webs or corners.
 - D3: done for Mach3 and Mach4 (no tapping, no compensation, on purpose); read back and checked. Okuma and Heidenhain split off as D3b and blocked.
 - E1 to E3: done together (decision 0072, schema 63): components placing the design's bodies, rigid, revolute and slider joints on a parent's face with limits, and interference by boolean common. Tried through `cndt api` and `crates/api/tests/assembly.rs`. The panel and assembly view were not clicked in the app. No linked part files, mates or closed linkages.
+- F1 to F6: done together (decision 0073, schema 64): lathe setups and machine, face, rough, finish, groove, part off, axis drilling, outside threads, radial simulation, Fanuc and Haas lathe posts with read-back and golden files, and C-axis face drilling on the Haas post. Tried through `cndt api` and `crates/api/tests/lathe.rs`. Limits: no internal turning or boring, no constant surface speed, no canned cycles; live tooling is axial drilling only and its holes are checked against the part, not simulated; the UI was not clicked. Nothing has run on a lathe.

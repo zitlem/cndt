@@ -17,8 +17,10 @@
 //!   at once instead of producing wrong G-code.
 //! - Output is deterministic: the same program and post give the same bytes.
 
+mod lathe;
 mod readback;
 mod script;
+pub use lathe::{LatheCodes, LatheDefinition, LathePost, LathePrograms, LiveCodes};
 pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
 
 use std::fmt;
@@ -1534,6 +1536,14 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::ThreadOn { .. }
+            | Event::ThreadOff
+            | Event::CAxis { .. }
+            | Event::LiveSpindle { .. } => {
+                return Err(String::from(
+                    "it is a milling post; a lathe program needs a lathe post",
+                ));
+            }
             Event::ProbeOn | Event::ProbeOff => {
                 let Some(probe) = self.def.probe.clone() else {
                     return Err(String::from(

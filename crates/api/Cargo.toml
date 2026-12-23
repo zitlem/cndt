@@ -16,6 +16,7 @@ cndt-geom.workspace = true
 cndt-kernel.workspace = true
 cndt-model.workspace = true
 cndt-post.workspace = true
+cndt-process-turn.workspace = true
 cndt-process-mill.workspace = true
 cndt-sim.workspace = true
 serde.workspace = true

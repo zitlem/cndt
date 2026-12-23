@@ -81,6 +81,7 @@ mod tests {
 
     fn setup(repeat: Vec<u8>, repeat_by_tool: bool) -> SetupDef {
         SetupDef {
+            lathe: None,
             name: String::from("Setup"),
             side: Side::Top,
             work_offset: 1,

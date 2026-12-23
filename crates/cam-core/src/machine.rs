@@ -18,6 +18,8 @@ pub enum Layout {
     Vertical,
     /// The spindle points sideways at a pallet or tombstone.
     Horizontal,
+    /// A lathe: the spindle turns the part. X is the radial travel.
+    Lathe,
 }
 
 /// The `[machine]` section.
@@ -42,7 +44,8 @@ pub struct Identity {
 pub struct Travel {
     /// X travel.
     pub x: f64,
-    /// Y travel.
+    /// Y travel; a lathe without a Y axis leaves it out.
+    #[serde(default)]
     pub y: f64,
     /// Z travel.
     pub z: f64,
@@ -130,7 +133,13 @@ impl Machine {
             toml::from_str(text).map_err(|e| MachineError::Definition(e.to_string()))?;
         let bad = |what: &str| Err(MachineError::Definition(what.to_owned()));
         let t = machine.travel;
-        if !([t.x, t.y, t.z].iter().all(|v| v.is_finite() && *v > 0.0)) {
+        let lathe = machine.machine.layout == Layout::Lathe;
+        let y = if lathe && t.y.abs() < f64::EPSILON {
+            1.0
+        } else {
+            t.y
+        };
+        if !([t.x, y, t.z].iter().all(|v| v.is_finite() && *v > 0.0)) {
             return bad("every travel must be more than zero");
         }
         if !(machine.spindle.max_rpm.is_finite() && machine.spindle.max_rpm > 0.0) {

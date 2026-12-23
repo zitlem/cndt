@@ -381,6 +381,7 @@ dependencies = [
  "cndt-model",
  "cndt-post",
  "cndt-process-mill",
+ "cndt-process-turn",
  "cndt-sim",
  "serde",
  "serde_json",
@@ -499,6 +500,16 @@ dependencies = [
 
 [[package]]
 name = "cndt-process-mill"
+version = "0.0.0"
+dependencies = [
+ "cndt-cam-core",
+ "cndt-geom",
+ "cndt-kernel",
+ "cndt-model",
+]
+
+[[package]]
+name = "cndt-process-turn"
 version = "0.0.0"
 dependencies = [
  "cndt-cam-core",

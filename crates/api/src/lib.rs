@@ -21,6 +21,7 @@ mod drawing;
 mod dxf;
 mod dxf_import;
 mod export;
+mod lathe;
 mod motion_check;
 mod setup_sheet;
 mod simulate;
@@ -625,10 +626,16 @@ const SHIPPED_POSTS: &[(&str, &str)] = &[
 ];
 
 /// The machine definitions that ship with CNDT (`machines/`, decision 0015).
-const SHIPPED_MACHINES: &[(&str, &str)] = &[(
-    "mazak-hcn-5000",
-    include_str!("../../../machines/mazak-hcn-5000.toml"),
-)];
+const SHIPPED_MACHINES: &[(&str, &str)] = &[
+    (
+        "mazak-hcn-5000",
+        include_str!("../../../machines/mazak-hcn-5000.toml"),
+    ),
+    (
+        "generic-lathe",
+        include_str!("../../../machines/generic-lathe.toml"),
+    ),
+];
 
 /// Reads a shipped machine definition by id.
 fn shipped_machine(id: &str) -> Result<cndt_cam_core::Machine, ApiError> {
@@ -982,6 +989,22 @@ impl Api {
         output: Output<'_>,
         override_problems: bool,
     ) -> Result<Value, ApiError> {
+        let asked: Vec<u32> = match (setup, setups) {
+            (_, Some(ids)) => ids.to_vec(),
+            (Some(setup), None) => vec![setup],
+            (None, None) => self
+                .session
+                .document()
+                .cam()
+                .setups
+                .first()
+                .map(|s| s.id)
+                .into_iter()
+                .collect(),
+        };
+        if let Some(lathe) = self.lathe_among(&asked)? {
+            return self.post_lathe(id, machine, lathe, output, override_problems);
+        }
         // Its own errors first, with their own kinds.
         let check = Output {
             path: None,
@@ -1368,6 +1391,10 @@ impl Api {
     ///
     /// `cam` when the setup cannot be planned.
     pub fn toolpath_preview(&self, setup: Option<u32>) -> Result<Vec<u8>, ApiError> {
+        if let Some(lathe) = self.is_lathe(setup) {
+            self.note_planned(setup);
+            return self.lathe_preview(lathe);
+        }
         let planned = cndt_process_mill::plan_setup(
             self.session.document(),
             &self.rebuilt,
@@ -1960,6 +1987,12 @@ impl Api {
                 };
             }
             Request::Simulate { setup, cell, after } => {
+                if let Some(lathe) = self.is_lathe(setup) {
+                    return match self.simulate_lathe_report(lathe) {
+                        Ok(value) => success(value),
+                        Err(error) => failure(error),
+                    };
+                }
                 return match self.simulate_setup(setup, cell, after.as_deref()) {
                     Ok(sim) => {
                         let report = self.keep_simulation(sim);
@@ -3369,7 +3402,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 88, "{names:?}");
+        assert_eq!(names.len(), 89, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

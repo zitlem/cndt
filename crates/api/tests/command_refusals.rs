@@ -124,6 +124,10 @@ fn context(command: &str, argument: &str) -> Value {
         }
         ("cam.add_operation", "sketch") => json!({"type": "engrave"}),
         ("cam.add_operation", "set_offset" | "tolerance") => json!({"type": "probe", "face": "x"}),
+        ("cam.add_operation", "turn" | "cut_depth" | "pitch") => {
+            json!({"type": "turn", "turn": "face"})
+        }
+        ("cam.add_lathe_setup", _) => json!({"stock_diameter": 30}),
         ("cam.add_operation", "stepover" | "pattern" | "curves") => json!({"type": "surface"}),
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
         ("cam.add_operation", "tab_width" | "tab_height") => {

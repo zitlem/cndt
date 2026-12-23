@@ -4682,6 +4682,11 @@ fn plan_entry(
                     &earlier,
                 )?);
             }
+            OperationDef::Turn { .. } => {
+                return Err(CamError::Contour(String::from(
+                    "a turning operation belongs in a lathe setup",
+                )));
+            }
             OperationDef::Probe {
                 ref face,
                 set_offset,

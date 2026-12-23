@@ -161,6 +161,7 @@ export interface BodyView {
 
 export type CamOperation =
   | { type: "holes" }
+  | { type: "turn"; kind: string; tool?: number; cut_depth?: number; allowance?: number; pitch?: number; face?: string }
   | { type: "probe"; face: string; set_offset?: boolean; tolerance?: number; tool?: number }
   | { type: "engrave"; sketch: number; depth?: number; tool?: number }
   | { type: "face"; tool?: number }
@@ -181,6 +182,7 @@ export interface Cam {
       name: string;
       side: "top" | "bottom" | "front" | "back" | "left" | "right";
       work_offset: number;
+      lathe?: { axis: string; stock_diameter: number; face_stock: number; behind: number };
       repeat?: number[];
       repeat_by_tool?: boolean;
       flip_about?: "x" | "y";

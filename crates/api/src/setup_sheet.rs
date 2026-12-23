@@ -57,6 +57,9 @@ fn kind_name(kind: &ToolKind) -> String {
         ToolKind::FaceMill => String::from("face mill"),
         ToolKind::ChamferMill => String::from("chamfer mill"),
         ToolKind::Probe => String::from("touch probe"),
+        ToolKind::TurningInsert => String::from("turning tool"),
+        ToolKind::GroovingInsert => String::from("grooving tool"),
+        ToolKind::ThreadingInsert => String::from("threading tool"),
     }
 }
 
@@ -108,8 +111,21 @@ impl Api {
         let cam = document.cam();
         let ids: Vec<u32> = match setups {
             Some(ids) => ids.to_vec(),
-            None => cam.setups.iter().map(|s| s.id).collect(),
+            None => cam
+                .setups
+                .iter()
+                .filter(|s| s.setup.lathe.is_none())
+                .map(|s| s.id)
+                .collect(),
         };
+        if self.lathe_among(&ids)?.is_some()
+            || ids.iter().any(|id| self.is_lathe(Some(*id)).is_some())
+        {
+            return Err(ApiError::new(
+                "cam",
+                "there is no setup sheet for a lathe setup yet",
+            ));
+        }
         if ids.is_empty() {
             return Err(ApiError::new(
                 "cam",

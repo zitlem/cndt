@@ -202,8 +202,33 @@ impl Api {
         if ids.is_empty() {
             return Err(ApiError::new("cam", "there are no setups to verify"));
         }
+        let mut ids = ids;
         let mut problems = Vec::new();
         let mut review = Vec::new();
+        let lathes: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && s.setup.lathe.is_some())
+            })
+            .collect();
+        if let Some(&lathe) = lathes.first() {
+            if ids.len() == 1 {
+                return self.verify_lathe(post, machine, lathe);
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a lathe setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !lathes.contains(id));
+            review.push(String::from(
+                "Lathe setups are not in this report: verify each on its own.",
+            ));
+        }
         let ignored = self.rebuilt.others.len();
         if ignored > 0 {
             review.push(format!(

@@ -424,3 +424,10 @@ The document may hold `"assembly"`: components, joints and the next number (deci
 
 - **Why a version bump:** a version 62 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 64
+
+A setup may hold `"lathe": {"axis", "stock_diameter", "face_stock", "behind"}`, an operation may be `{"type": "turn", "kind", ...}`, and a tool may be a `turning_insert`, `grooving_insert` or `threading_insert` (decision 0073).
+
+- **Why a version bump:** a version 63 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

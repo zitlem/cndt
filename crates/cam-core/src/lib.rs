@@ -226,6 +226,24 @@ pub enum Event {
         /// The angle in degrees.
         angle: f64,
     },
+    /// The straight moves that follow cut a thread of this pitch, geared to
+    /// the spindle.
+    ThreadOn {
+        /// Millimetres per turn.
+        pitch: f64,
+    },
+    /// Threading moves are over.
+    ThreadOff,
+    /// Turn a lathe's main spindle as a positioning axis, for a live tool.
+    CAxis {
+        /// Degrees.
+        angle: f64,
+    },
+    /// A live tool's own spindle: its speed, or 0 to stop it.
+    LiveSpindle {
+        /// Revolutions per minute.
+        rpm: f64,
+    },
     /// Switch the touch probe on. Until it is off, cutting moves are
     /// protected positioning moves that stop if the probe touches, and the
     /// spindle stays still.
@@ -479,6 +497,7 @@ impl Program {
 
         let mut compensation = Compensation::Off;
         let mut probing = false;
+        let mut live = false;
 
         for operation in &self.operations {
             for (index, step) in operation.steps.iter().enumerate() {
@@ -584,6 +603,23 @@ impl Program {
                         rpm_now = *rpm;
                     }
                     Step::Event(Event::SpindleOff) => spindle_on = false,
+                    Step::Event(Event::LiveSpindle { rpm }) => {
+                        if !(rpm.is_finite() && *rpm >= 0.0) {
+                            return Err(ToolpathError::BadSpindleSpeed(at()));
+                        }
+                        if *rpm > 0.0 && spindle_on {
+                            return Err(ToolpathError::BadSpindleSpeed(at()));
+                        }
+                        live = *rpm > 0.0;
+                    }
+                    Step::Event(Event::CAxis { angle }) => {
+                        if !angle.is_finite() {
+                            return Err(ToolpathError::NotFinite(at()));
+                        }
+                        if spindle_on {
+                            return Err(ToolpathError::SpindleRunning(at()));
+                        }
+                    }
                     Step::Event(_) => {}
                     Step::Move(Move::Dwell { seconds }) => {
                         if !seconds.is_finite() {
@@ -598,18 +634,20 @@ impl Program {
                         position = Some(*to);
                     }
                     Step::Move(Move::Cycle(cycle)) => {
-                        let start = check_cut(cycle.feed, position, tool_loaded, spindle_on, &at)?;
+                        let start =
+                            check_cut(cycle.feed, position, tool_loaded, spindle_on || live, &at)?;
                         position = Some(check_cycle(cycle, start, rpm_now, &at)?);
                     }
                     Step::Move(Move::Linear { to, feed }) => {
-                        check_cut(*feed, position, tool_loaded, spindle_on, &at)?;
+                        check_cut(*feed, position, tool_loaded, spindle_on || live, &at)?;
                         check_point(to, &at)?;
                         position = Some(*to);
                     }
                     Step::Move(Move::Arc {
                         to, center, feed, ..
                     }) => {
-                        let start = check_cut(*feed, position, tool_loaded, spindle_on, &at)?;
+                        let start =
+                            check_cut(*feed, position, tool_loaded, spindle_on || live, &at)?;
                         check_point(to, &at)?;
                         check_point(center, &at)?;
                         let start_radius = (start.x - center.x).hypot(start.y - center.y);

@@ -2288,6 +2288,7 @@ impl Command for EditCam {
         String::from(match self.edit {
             E::SetStock(_) => "Set stock",
             E::AddSetup { .. } => "Add setup",
+            E::AddLatheSetup { .. } => "Add lathe setup",
             E::RemoveSetup(_) => "Delete setup",
             E::SetRepeat { .. } => "Repeat setup",
             E::AddOperation { .. } => "Add operation",
