@@ -102,7 +102,7 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
 - [x] I2 Sheet metal: flange, bend, flat pattern to DXF.
 - [x] I3 Rendered view with materials and lighting.
-- [ ] I4 Linear static stress analysis, checked against textbook cases.
+- [x] I4 Linear static stress analysis, checked against textbook cases.
 
 ### J. Finish
 - [ ] J1 Bring `README.md`, `TODO.md` and `docs/safety.md` up to date with what is really there.
@@ -137,3 +137,4 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - I1: done (decision 0078, schema 69): `feature.surface` extrudes, revolves, lofts, patches (flat), trims, stitches and thickens surface bodies; surfaces are shown and measured, not machined or exported. Tried through the JSON API and `cndt api`; the Surface button was not clicked. No editing of a surface feature.
 - I2: done (decision 0079, schema 70): a sheet blank with flanges on its edges and bends along construction lines, folded solid checked against hand sums, flat pattern saved as DXF. Tried through `cndt api`; the Sheet button was not clicked. No flange on a flange, no corner reliefs, no holes in folded walls; the K-factor needs a test bend.
 - I3: done (decision 0080): a rendered view with material looks, environment lighting and a shadow. Tried by drawing the viewer on a test box in headless Chrome; not tried in the desktop app. No per-face materials or image export.
+- I4: done (decision 0081): linear static stress on a grid of bricks; checked against an axial bar and a cantilever in tests, and a plate with a hole through `cndt api` (86 MPa; the handbook figure is about 90). The Stress button was not clicked. No colour plot, gravity, pressure or contact.

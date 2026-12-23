@@ -115,3 +115,4 @@ Never: decompiled or disassembled code, leaked source, or proprietary file-forma
 | CAM | Swarf along a planar ruled wall; fixed-lean ball surfacing keeping the ball centre (decision 0077) | Elementary geometry; public Fanuc (G43.4) and Haas (G234) manuals | — | 2026-12-23 |
 | Modeling | Surface extrude, revolve, loft, patch, trim, sew and thicken through OpenCascade (decision 0078) | OpenCascade public reference documentation | LGPL-2.1 (already linked) | 2026-12-23 |
 | Modeling | Sheet-metal bend allowance with a K-factor (decision 0079) | Standard press-brake formula as in Machinery's Handbook; own geometry | — | 2026-12-23 |
+| Analysis | 8-node brick with incompatible modes; matrix-free conjugate gradients (decision 0081) | Wilson et al., "Incompatible displacement models" (1973); Cook et al., Concepts and Applications of Finite Element Analysis; Timoshenko beam formulas; material figures from common handbooks | — | 2026-12-23 |

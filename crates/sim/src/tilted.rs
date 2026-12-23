@@ -56,6 +56,74 @@ pub struct LeanReport {
     pub cell: f64,
 }
 
+/// For each cell of a grid, whether its centre is inside the closed mesh:
+/// crossings of each column's line with the mesh, filled between. X runs
+/// fastest, then Y, then Z.
+pub(crate) fn inside(
+    part: &TriangleMesh,
+    low: [f64; 3],
+    cell: [f64; 3],
+    count: [usize; 3],
+) -> Vec<bool> {
+    // The line is nudged off the grid so it misses edges and corners.
+    let column = |i: usize, j: usize| {
+        [
+            low[0] + (i as f64 + 0.5) * cell[0] + 1.234e-5,
+            low[1] + (j as f64 + 0.5) * cell[1] + 2.345e-5,
+        ]
+    };
+    let mut crossings: Vec<Vec<f64>> = vec![Vec::new(); count[0] * count[1]];
+    let vertex = |i: u32| -> Option<[f64; 3]> {
+        let p = part.positions.get(3 * i as usize..3 * i as usize + 3)?;
+        Some([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+    };
+    for t in part.indices.chunks(3) {
+        let [Some(a), Some(b), Some(c)] = [0, 1, 2].map(|k| t.get(k).and_then(|&i| vertex(i)))
+        else {
+            continue;
+        };
+        let span = |axis: usize| {
+            let lo = a[axis].min(b[axis]).min(c[axis]);
+            let hi = a[axis].max(b[axis]).max(c[axis]);
+            let first = ((lo - low[axis]) / cell[axis] - 1.0).floor().max(0.0) as usize;
+            let last = ((hi - low[axis]) / cell[axis] + 1.0).ceil().max(0.0) as usize;
+            first..last.min(count[axis])
+        };
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if area.abs() < 1e-12 {
+            continue;
+        }
+        for j in span(1) {
+            for i in span(0) {
+                let p = column(i, j);
+                let u = ((b[0] - p[0]) * (c[1] - p[1]) - (c[0] - p[0]) * (b[1] - p[1])) / area;
+                let v = ((c[0] - p[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (c[1] - p[1])) / area;
+                let w = 1.0 - u - v;
+                if u >= 0.0 && v >= 0.0 && w >= 0.0 {
+                    crossings[j * count[0] + i].push(u * a[2] + v * b[2] + w * c[2]);
+                }
+            }
+        }
+    }
+    let mut out = vec![false; count.iter().product()];
+    for j in 0..count[1] {
+        for i in 0..count[0] {
+            let column = &mut crossings[j * count[0] + i];
+            column.sort_by(f64::total_cmp);
+            for pair in column.chunks(2) {
+                let [from, to] = pair else { continue };
+                for k in 0..count[2] {
+                    let z = low[2] + (k as f64 + 0.5) * cell[2];
+                    if z > *from && z < *to {
+                        out[(k * count[1] + j) * count[0] + i] = true;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 impl Cubes {
     /// The raw stock box, in the coordinates of the program, with the part's
     /// triangles (already in those coordinates) marked inside it.
@@ -83,63 +151,7 @@ impl Cubes {
             }
         };
         let total: usize = count.iter().product();
-        // Crossings of each column's line with the part, then fill between.
-        // The line is nudged off the grid so it misses edges and corners.
-        let column = |i: usize, j: usize| {
-            [
-                low[0] + (i as f64 + 0.5) * cell + 1.234e-5,
-                low[1] + (j as f64 + 0.5) * cell + 2.345e-5,
-            ]
-        };
-        let mut crossings: Vec<Vec<f64>> = vec![Vec::new(); count[0] * count[1]];
-        let vertex = |i: u32| -> Option<[f64; 3]> {
-            let p = part.positions.get(3 * i as usize..3 * i as usize + 3)?;
-            Some([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
-        };
-        for t in part.indices.chunks(3) {
-            let [Some(a), Some(b), Some(c)] = [0, 1, 2].map(|k| t.get(k).and_then(|&i| vertex(i)))
-            else {
-                continue;
-            };
-            let span = |axis: usize, n: usize| {
-                let lo = a[axis].min(b[axis]).min(c[axis]);
-                let hi = a[axis].max(b[axis]).max(c[axis]);
-                let first = ((lo - low[axis]) / cell - 1.0).floor().max(0.0) as usize;
-                let last = ((hi - low[axis]) / cell + 1.0).ceil().max(0.0) as usize;
-                first..last.min(n)
-            };
-            let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-            if area.abs() < 1e-12 {
-                continue;
-            }
-            for j in span(1, count[1]) {
-                for i in span(0, count[0]) {
-                    let p = column(i, j);
-                    let u = ((b[0] - p[0]) * (c[1] - p[1]) - (c[0] - p[0]) * (b[1] - p[1])) / area;
-                    let v = ((c[0] - p[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (c[1] - p[1])) / area;
-                    let w = 1.0 - u - v;
-                    if u >= 0.0 && v >= 0.0 && w >= 0.0 {
-                        crossings[j * count[0] + i].push(u * a[2] + v * b[2] + w * c[2]);
-                    }
-                }
-            }
-        }
-        let mut inside = vec![false; total];
-        for j in 0..count[1] {
-            for i in 0..count[0] {
-                let column = &mut crossings[j * count[0] + i];
-                column.sort_by(f64::total_cmp);
-                for pair in column.chunks(2) {
-                    let [from, to] = pair else { continue };
-                    for k in 0..count[2] {
-                        let z = low[2] + (k as f64 + 0.5) * cell;
-                        if z > *from && z < *to {
-                            inside[(k * count[1] + j) * count[0] + i] = true;
-                        }
-                    }
-                }
-            }
-        }
+        let inside = inside(part, low, [cell; 3], count);
         let at = |i: usize, j: usize, k: usize| (k * count[1] + j) * count[0] + i;
         let keep = (0..total)
             .map(|n| {

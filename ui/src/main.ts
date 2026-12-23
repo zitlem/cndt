@@ -1051,6 +1051,37 @@ element("cam-add-wire").addEventListener(
   }),
 );
 
+// Stress (decision 0081): click the face held, then the face pushed.
+element("stress").addEventListener("click", () => {
+  closePanels();
+  stressPick = {};
+  viewer.canvas.style.cursor = "pointer";
+  ui.viewportHint.textContent = text.pickFixed;
+  ui.viewportHint.hidden = false;
+});
+
+/** The force and material, then the answer. */
+function askForce(fixed: string, loaded: string): void {
+  const number = (key: string, value: string): OpField & { kind: "number" } => ({ key, kind: "number", value, length: false });
+  const forces = [number("fx", "0"), number("fy", "0"), number("fz", "-100")];
+  const material: OpField = {
+    key: "st_material",
+    kind: "choice",
+    value: "aluminium",
+    choices: Object.keys(text.strengths),
+    labels: Object.values(text.strengths),
+  };
+  openForm(text.stressSettings, [...forces, material], async () => {
+    const result = await request<{ von_mises: number; displacement: number; factor: number; elements: number }>({
+      method: "stress",
+      fixed: [fixed],
+      loads: [{ face: loaded, force: forces.map((f) => Number(f.value)) }],
+      material: material.value,
+    });
+    showError(new Error(text.stressResult(result.von_mises.toFixed(1), len(result.displacement), result.factor.toFixed(1), result.elements)));
+  });
+}
+
 // Sheet metal (decision 0079): one form for the blank, folds and flat pattern.
 element("sheet").addEventListener("click", () => {
   const choices = sheetChoices(
@@ -1327,6 +1358,9 @@ const pickPrompts: Record<string, string> = {
   wire: text.pickWire,
   swarf: text.pickSwarf,
 };
+
+/** A stress case waiting for its faces to be picked. */
+let stressPick: { fixed?: string } | null = null;
 
 /** A CAM operation waiting for its face to be picked. */
 let camPick: { setup: number; type: string } | null = null;
@@ -3561,7 +3595,33 @@ element("cam-post-all").addEventListener(
   }),
 );
 viewer.canvas.addEventListener("pointermove", (event) => {
-  if (camPick) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+  if (camPick || stressPick) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+});
+// The two faces of a stress case, held then pushed.
+viewer.canvas.addEventListener("click", (event) => {
+  if (!stressPick) return;
+  const face = viewer.faceAt(event.clientX, event.clientY);
+  if (face === null) return;
+  const name = uniqueFaceName(face);
+  if (!name) return showError(new Error(text.faceNoName));
+  if (stressPick.fixed === undefined) {
+    stressPick.fixed = name;
+    ui.viewportHint.textContent = text.pickLoaded;
+    return;
+  }
+  const fixed = stressPick.fixed;
+  stressPick = null;
+  viewer.canvas.style.cursor = "";
+  viewer.highlightFace(null);
+  ui.viewportHint.hidden = true;
+  askForce(fixed, name);
+});
+window.addEventListener("keydown", (event) => {
+  if (!stressPick || event.key !== "Escape") return;
+  stressPick = null;
+  viewer.canvas.style.cursor = "";
+  viewer.highlightFace(null);
+  ui.viewportHint.hidden = true;
 });
 viewer.canvas.addEventListener("click", (event) => {
   if (!camPick) return;

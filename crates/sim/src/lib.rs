@@ -17,6 +17,8 @@
 //! setup can reach. It knows nothing of tool holders or of what other
 //! setups removed; those come later.
 
+mod stress;
+pub use stress::{Case, Elastic, StressResult, solve as solve_stress};
 mod tilted;
 pub use tilted::{Cubes, LeanReport, LeanTool, simulate_leaning};
 mod turn;

@@ -25,6 +25,8 @@ mod lathe;
 mod motion_check;
 mod setup_sheet;
 mod sheet;
+mod stress;
+pub use stress::FaceLoad;
 mod simulate;
 mod stale;
 mod thumbnail;
@@ -276,6 +278,22 @@ pub enum Request {
     /// The drawing sheet's lines (decision 0068). Replies `{width, height,
     /// scale, items, notes}`.
     Drawing,
+    /// Linear static stress of the part (decision 0081). Replies
+    /// `{material, von_mises, at, displacement, yield, factor, elements,
+    /// cell, notes}`.
+    Stress {
+        /// Faces held still, by name.
+        fixed: Vec<String>,
+        /// Forces on faces.
+        loads: Vec<FaceLoad>,
+        /// `aluminium`, `mild_steel`, `stainless`, `brass`, `titanium` or
+        /// `acetal`; by default the stock material.
+        #[serde(default)]
+        material: Option<String>,
+        /// Element size, mm.
+        #[serde(default)]
+        cell: Option<f64>,
+    },
     /// A sheet-metal blank laid flat, as DXF text (decision 0079), also
     /// written to `path` if given. Replies `{dxf}`.
     FlatPattern {
@@ -2195,6 +2213,17 @@ impl Api {
                     Err(error) => failure(error),
                 };
             }
+            Request::Stress {
+                fixed,
+                loads,
+                material,
+                cell,
+            } => {
+                return match self.stress(&fixed, &loads, material.as_deref(), cell) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
             Request::FlatPattern { feature, path } => {
                 return match self.save_flat_pattern(feature, path.as_deref()) {
                     Ok(value) => success(value),
@@ -2587,6 +2616,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("face_angles", &["face"]),
     ("export_drawing", &["path"]),
     ("flat_pattern", &["feature", "path"]),
+    ("stress", &["fixed", "loads", "material", "cell"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
     ("backplot_line", &["segment"]),
