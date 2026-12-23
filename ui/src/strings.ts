@@ -657,6 +657,7 @@ export const ui = {
   shell: "Shell",
   pickPressFace: "Click the flat face to move.",
   extrudeFace: "Extrude face",
+  dragArrow: "Drag the arrow, or type a distance.",
   pickDeleteFaces: "Click the faces to delete.",
   pickJustOneFace: "Press/Pull moves one face: click the others again to drop them.",
   pressPull: "Press/Pull",

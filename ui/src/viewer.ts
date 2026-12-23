@@ -395,6 +395,32 @@ export class Viewer {
     return [n.x, n.y, n.z];
   }
 
+  /** A face's middle (its triangles weighted by area) and outward normal, in
+   * model coordinates, or null. */
+  faceCentre(face: number): { centre: [number, number, number]; normal: [number, number, number] } | null {
+    const geometry = this.surface?.geometry;
+    const index = geometry?.getIndex();
+    const position = geometry?.getAttribute("position");
+    if (!index || !position || !this.triangleFaces) return null;
+    const sum = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const triangle = new THREE.Triangle();
+    const middle = new THREE.Vector3();
+    let area = 0;
+    this.triangleFaces.forEach((f, t) => {
+      if (f !== face) return;
+      triangle.setFromAttributeAndIndices(position, index.getX(t * 3), index.getX(t * 3 + 1), index.getX(t * 3 + 2));
+      const a = triangle.getArea();
+      area += a;
+      sum.addScaledVector(triangle.getMidpoint(middle), a);
+      normal.addScaledVector(triangle.getNormal(middle), a);
+    });
+    if (area <= 0) return null;
+    sum.divideScalar(area);
+    normal.normalize();
+    return { centre: [sum.x, sum.y, sum.z], normal: [normal.x, normal.y, normal.z] };
+  }
+
   /** Tints one face, or none. */
   highlightFace(face: number | null): void {
     this.highlightFaces(face === null ? [] : [face]);
