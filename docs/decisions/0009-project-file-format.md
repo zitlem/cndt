@@ -445,3 +445,10 @@ A setup may hold `"tilt": {"a", "c", "table"}` (decision 0075).
 
 - **Why a version bump:** a version 65 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 67
+
+A setup may hold `"wrap": {"radius"}` (decision 0076).
+
+- **Why a version bump:** a version 66 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

@@ -64,6 +64,8 @@ struct Reader {
     tool_number: u32,
     /// Whether cutter compensation is on.
     compensated: bool,
+    /// Whether feed is in inverse time, so A is a coordinate (wrapping).
+    wrapped: bool,
     /// Whether the program end (M2 or M30) has been read.
     ended: bool,
     /// The text around the tool number in a post's request to load a tool.
@@ -101,6 +103,7 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
         tool: false,
         tool_number: 0,
         compensated: false,
+        wrapped: false,
         ended: false,
         prompt,
         asked: None,
@@ -145,6 +148,9 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
 #[must_use]
 pub fn check_clear(gcode: &str) -> Option<String> {
     let mut incremental = false;
+    // Under inverse-time feed (G93) A is a coordinate of the cut, wrapped
+    // round a cylinder, not a table turning (decision 0076).
+    let mut wrapping = false;
     // Whether Z has gone home and nothing has moved it since.
     let mut clear = false;
     for (number, raw) in gcode.lines().enumerate() {
@@ -191,7 +197,13 @@ pub fn check_clear(gcode: &str) -> Option<String> {
         if m(6.0) && !clear {
             return wrong("changes the tool before Z has gone home");
         }
-        if has(&['A', 'B', 'C']) && !clear {
+        if g("93") {
+            wrapping = true;
+        }
+        if g("94") {
+            wrapping = false;
+        }
+        if has(&['A', 'B', 'C']) && !clear && !(wrapping && !has(&['B', 'C'])) {
             return wrong("turns the table before Z has gone home");
         }
         if m(2.0) || m(30.0) {
@@ -334,6 +346,7 @@ impl Reader {
                     v()?;
                 }
                 'D' => d = Some(v()?),
+                'A' if self.wrapped => axes[1] = Some(v()?),
                 'A' | 'B' | 'C' => rotary = Some((*letter, v()?)),
                 other => return Err(format!("unknown word {other}")),
             }
@@ -355,6 +368,14 @@ impl Reader {
                 // Plane, cutter and length compensation, feed mode, path
                 // blending (LinuxCNC G64 P), cancel, return and absolute:
                 // none moves the tool.
+                "93" => {
+                    self.wrapped = true;
+                    self.steps.push(Step::Event(Event::WrapOn { radius: 1.0 }));
+                }
+                "94" if self.wrapped => {
+                    self.wrapped = false;
+                    self.steps.push(Step::Event(Event::WrapOff));
+                }
                 // G91.1 sets arc centres relative to the start, which is
                 // how they are written and read.
                 "17" | "49" | "94" | "43" | "80" | "98" | "90" | "91.1" | "64" | "61" => {}
@@ -439,7 +460,12 @@ impl Reader {
         if let Some(feed) = f
             && !(g("4") && axes.iter().all(Option::is_none))
         {
-            self.feed = Some(feed);
+            // Inverse time counts moves a minute: no length to scale.
+            self.feed = Some(if self.wrapped {
+                feed / self.scale()
+            } else {
+                feed
+            });
         }
         if let Some(rpm) = s {
             self.rpm = Some(rpm);

@@ -214,6 +214,30 @@ impl Api {
                     .any(|s| s.id == *id && s.setup.lathe.is_some())
             })
             .collect();
+        let wraps: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && s.setup.wrap.is_some())
+            })
+            .collect();
+        if let Some(&wrap) = wraps.first() {
+            if ids.len() == 1 {
+                return Ok(self.verify_wrap(post, wrap));
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a wrapped setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !wraps.contains(id));
+            review.push(String::from(
+                "Wrapped setups are not in this report: verify each on its own.",
+            ));
+        }
         let wires: Vec<u32> = ids
             .iter()
             .copied()

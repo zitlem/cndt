@@ -185,6 +185,7 @@ export interface Cam {
       work_offset: number;
       tilt?: { a: number; c: number; table?: boolean };
       wire?: { diameter: number; gap: number };
+      wrap?: { radius: number };
       lathe?: { axis: string; stock_diameter: number; face_stock: number; behind: number };
       repeat?: number[];
       repeat_by_tool?: boolean;

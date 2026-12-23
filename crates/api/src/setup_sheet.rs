@@ -124,7 +124,9 @@ impl Api {
             None => cam
                 .setups
                 .iter()
-                .filter(|s| s.setup.lathe.is_none() && s.setup.wire.is_none())
+                .filter(|s| {
+                    s.setup.lathe.is_none() && s.setup.wire.is_none() && s.setup.wrap.is_none()
+                })
                 .map(|s| s.id)
                 .collect(),
         };

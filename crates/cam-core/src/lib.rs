@@ -244,6 +244,14 @@ pub enum Event {
         /// Revolutions per minute.
         rpm: f64,
     },
+    /// The moves that follow wrap round a cylinder of this radius about the
+    /// A axis: their Y is the distance round its surface.
+    WrapOn {
+        /// Millimetres.
+        radius: f64,
+    },
+    /// Y is Y again.
+    WrapOff,
     /// Thread the wire and start cutting.
     WireThread,
     /// Cut the wire at the end of a cut.

@@ -11,3 +11,6 @@ version = "0.1.0"
 
 [codes]
 index = "G0 {axis}{angle}"
+# Inverse-time feed for wrapping round A (decision 0076).
+wrap_on = "G93"
+wrap_off = "G94"

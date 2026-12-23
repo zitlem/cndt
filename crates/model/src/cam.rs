@@ -646,6 +646,14 @@ pub struct Tilt {
     pub table: bool,
 }
 
+/// A cylinder turned by the A axis, engraved round (decision 0076).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WrapSetup {
+    /// The cylinder's radius at its surface.
+    pub radius: f64,
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -918,6 +926,9 @@ pub struct SetupDef {
     /// Any orientation, for a side set up as `turned` (decision 0075).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<Tilt>,
+    /// A wrapped fourth-axis setup (decision 0076).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<WrapSetup>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -1150,6 +1161,15 @@ pub enum CamEdit {
         /// 1 (G54) to 6 (G59).
         work_offset: u8,
     },
+    /// Adds a wrapped fourth-axis setup at the end (decision 0076).
+    AddWrapSetup {
+        /// Its name; empty gives `Setup N (wrap)`.
+        name: String,
+        /// The cylinder.
+        wrap: WrapSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
     /// Sets a setup's table orientation (decision 0075), or takes it away.
     SetTilt {
         /// The setup.
@@ -1305,6 +1325,7 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        wrap: None,
                         tilt: None,
                         wire: None,
                         lathe: None,
@@ -1380,6 +1401,7 @@ impl Cam {
                         body: None,
                         vise: None,
                         fixtures: Vec::new(),
+                        wrap: None,
                         tilt: None,
                         wire: None,
                         lathe: Some(lathe),
@@ -1429,8 +1451,58 @@ impl Cam {
                         vise: None,
                         fixtures: Vec::new(),
                         lathe: None,
+                        wrap: None,
                         tilt: None,
                         wire: Some(wire),
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
+            }
+            CamEdit::AddWrapSetup {
+                name,
+                wrap,
+                work_offset,
+            } => {
+                if !(wrap.radius.is_finite() && (1.0..=500.0).contains(&wrap.radius)) {
+                    return Err(format!(
+                        "a cylinder's radius is from 1 to 500 mm, not {}",
+                        wrap.radius
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                if self.tools.is_empty() {
+                    self.tools = default_tools();
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (wrap)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        wrap: Some(wrap),
+                        tilt: None,
+                        wire: None,
+                        lathe: None,
                         operations: Vec::new(),
                     },
                 });

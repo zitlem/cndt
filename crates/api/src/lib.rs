@@ -29,6 +29,7 @@ mod stale;
 mod thumbnail;
 mod verify;
 mod wire;
+mod wrap;
 
 /// Cancel and progress of the running simulation or verification (decision
 /// 0035); see [`Api::job_control`].
@@ -1018,6 +1019,15 @@ impl Api {
                 .into_iter()
                 .collect(),
         };
+        if let Some(wrap) = self.wrap_among(&asked)? {
+            if machine.is_some() {
+                return Err(ApiError::new(
+                    "bad_request",
+                    "machine limits are not checked for wrapped setups yet",
+                ));
+            }
+            return self.post_wrap(id, wrap, output);
+        }
         if let Some(wire) = self.wire_among(&asked)? {
             if machine.is_some() {
                 return Err(ApiError::new(
@@ -3459,7 +3469,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 91, "{names:?}");
+        assert_eq!(names.len(), 92, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

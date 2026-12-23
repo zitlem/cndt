@@ -437,3 +437,118 @@ fn along_both(frame: &cndt_model::Frame, setup: &Setup, p: Point2) -> Point3 {
         frame.origin.z + at(2),
     ))
 }
+
+/// Engraving round a cylinder (decision 0076): the sketch read flat, X along
+/// the axis and Y round the surface, Z0 on the surface.
+pub(super) fn wrapped(
+    document: &Document,
+    library: &ToolLibrary,
+    sketch: u32,
+    depth: Option<f64>,
+    tool: Option<u32>,
+    radius: f64,
+) -> Result<Operation, CamError> {
+    let bad = |reason: String| CamError::Contour(reason);
+    let record = document
+        .sketch(SketchId(sketch))
+        .ok_or_else(|| bad(format!("the sketch {sketch} no longer exists")))?;
+    let found: Option<(u32, &Tool)> = match tool {
+        Some(n) => library.tools.get(&n).map(|t| (n, t)),
+        None => library
+            .find(|t| t.kind == ToolKind::ChamferMill)
+            .or_else(|| library.find(|t| t.kind == ToolKind::BallMill)),
+    };
+    let (number, cutter) = found
+        .ok_or_else(|| CamError::NoTool(String::from("chamfer or ball mill to engrave with")))?;
+    let depth = depth.unwrap_or(DEPTH);
+    if !(depth.is_finite() && depth > 0.0 && depth <= cutter.diameter / 2.0 && depth < radius) {
+        return Err(bad(format!(
+            "an engraving depth must be more than zero and at most half the tool's \
+             diameter, not {depth}"
+        )));
+    }
+    let strokes = strokes(&record.sketch);
+    if strokes.is_empty() {
+        return Err(bad(format!("{} has nothing to engrave", record.name)));
+    }
+    let (safe, above) = (10.0, 2.0);
+    let at = |p: Point2, z: f64| Point3::new(round3(p.x), round3(p.y), z);
+    let z = round3(-depth);
+    let origin = Point2::new(0.0, 0.0);
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+        Step::Move(Move::Rapid {
+            to: at(origin, safe),
+        }),
+        Step::Event(Event::WrapOn { radius }),
+    ];
+    for stroke in &strokes {
+        let mut points = vec![stroke.start];
+        let mut from = stroke.start;
+        for segment in &stroke.segments {
+            match *segment {
+                Seg::Line(p) => points.push(p),
+                // An arc is not an arc once wrapped: short lines.
+                Seg::Arc { to, center } => arc_points(&mut points, from, to, center, 0.2),
+            }
+            from = match *segment {
+                Seg::Line(p) | Seg::Arc { to: p, .. } => p,
+            };
+        }
+        if points
+            .iter()
+            .any(|p| p.x < -1e-9 || (p.y / radius).abs() > 4.0 * std::f64::consts::PI)
+        {
+            return Err(bad(format!(
+                "{} must lie at X0 or beyond and within two turns of Y0",
+                record.name
+            )));
+        }
+        for height in [safe, above] {
+            steps.push(Step::Move(Move::Rapid {
+                to: at(stroke.start, height),
+            }));
+        }
+        steps.push(Step::Move(Move::Linear {
+            to: at(stroke.start, z),
+            feed: cutter.feed / 3.0,
+        }));
+        let mut last = at(stroke.start, z);
+        for p in points.into_iter().skip(1) {
+            let to = at(p, z);
+            if (to.x - last.x).hypot(to.y - last.y) > 1e-6 {
+                steps.push(Step::Move(Move::Linear {
+                    to,
+                    feed: cutter.feed,
+                }));
+                last = to;
+            }
+        }
+        steps.push(Step::Move(Move::Rapid {
+            to: Point3::new(last.x, last.y, safe),
+        }));
+    }
+    steps.push(Step::Move(Move::Rapid {
+        to: at(origin, safe),
+    }));
+    steps.push(Step::Event(Event::WrapOff));
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(Operation {
+        name: format!("Engrave {} round the cylinder", record.name),
+        steps,
+    })
+}

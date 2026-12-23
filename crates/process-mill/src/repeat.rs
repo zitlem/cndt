@@ -81,6 +81,7 @@ mod tests {
 
     fn setup(repeat: Vec<u8>, repeat_by_tool: bool) -> SetupDef {
         SetupDef {
+            wrap: None,
             tilt: None,
             wire: None,
             lathe: None,

@@ -38,6 +38,63 @@ pub use cndt_model::cam::{Tool, ToolKind};
 
 pub use repeat::repeated;
 
+/// The program of a wrapped fourth-axis setup (decision 0076): planned flat,
+/// Y being the distance round the cylinder.
+///
+/// # Errors
+///
+/// A reason when an operation is not an engraving or cannot be made.
+pub fn plan_wrap(
+    document: &Document,
+    entry: &cndt_model::cam::SetupEntry,
+) -> Result<Planned, CamError> {
+    let wrap = entry
+        .setup
+        .wrap
+        .ok_or_else(|| CamError::Contour(String::from("that is not a wrapped setup")))?;
+    let library = ToolLibrary {
+        tools: document.cam().tools.clone(),
+    };
+    let mut operations = Vec::new();
+    for op in &entry.setup.operations {
+        let OperationDef::Engrave {
+            sketch,
+            depth,
+            tool,
+        } = op.operation
+        else {
+            return Err(CamError::Contour(String::from(
+                "a wrapped setup takes engravings only",
+            )));
+        };
+        operations.push(engrave::wrapped(
+            document,
+            &library,
+            sketch,
+            depth,
+            tool,
+            wrap.radius,
+        )?);
+    }
+    if operations.is_empty() {
+        return Err(CamError::Nothing);
+    }
+    Ok(Planned {
+        program: Program {
+            name: format!("{} {}", document.name(), entry.setup.name),
+            number: 1000 + entry.id,
+            work_offset: entry.setup.work_offset,
+            operations,
+        },
+        notes: vec![format!(
+            "Hold the {} mm radius cylinder on the A axis centre line. Set Y0 on the axis, Z0 on \
+             the surface and X0 where the sketch's X0 goes; check which way A turns.",
+            wrap.radius
+        )],
+        setup: None,
+    })
+}
+
 /// The tools a program may use, by number.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolLibrary {

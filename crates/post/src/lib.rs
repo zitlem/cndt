@@ -280,6 +280,13 @@ pub struct Codes {
     /// programs that need it are refused.
     #[serde(default)]
     pub home: Vec<String>,
+    /// Starts inverse-time feed for wrapping round the A axis, such as
+    /// `G93`. A post without it refuses wrapped programs.
+    #[serde(default)]
+    pub wrap_on: Option<String>,
+    /// Back to feed per minute, such as `G94`.
+    #[serde(default)]
+    pub wrap_off: Option<String>,
     /// Turns a rotary axis, such as `G0 {axis}{angle}`. Uses `{axis}` and
     /// `{angle}` (degrees). Leave out for machines without one.
     #[serde(default)]
@@ -422,6 +429,52 @@ impl Post {
         program
     }
 
+    /// The program as a wrapped one is written: between `WrapOn` and
+    /// `WrapOff`, Y is degrees of A and each cutting feed is in inverse time
+    /// (moves per minute). Other programs are unchanged.
+    #[must_use]
+    pub fn rotary_form(program: &Program) -> Program {
+        let mut out = program.clone();
+        for operation in &mut out.operations {
+            let mut radius: Option<f64> = None;
+            // Where the tool is, unrolled.
+            let mut at: Option<Point3> = None;
+            for step in &mut operation.steps {
+                match step {
+                    Step::Event(Event::WrapOn { radius: r }) => radius = Some(*r),
+                    Step::Event(Event::WrapOff) => radius = None,
+                    Step::Move(motion) => {
+                        let Some(r) = radius else {
+                            if let Move::Rapid { to } | Move::Linear { to, .. } = motion {
+                                at = Some(*to);
+                            }
+                            continue;
+                        };
+                        let degrees = |mm: f64| (mm / r).to_degrees();
+                        match motion {
+                            Move::Rapid { to } => {
+                                at = Some(*to);
+                                to.y = degrees(to.y);
+                            }
+                            Move::Linear { to, feed } => {
+                                let length = at.map_or(0.0, |from| {
+                                    let (x, y, z) = (to.x - from.x, to.y - from.y, to.z - from.z);
+                                    (x * x + y * y + z * z).sqrt()
+                                });
+                                *feed /= length.max(0.001);
+                                at = Some(*to);
+                                to.y = degrees(to.y);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Step::Event(_) => {}
+                }
+            }
+        }
+        out
+    }
+
     /// Posts a program.
     ///
     /// # Errors
@@ -477,6 +530,8 @@ impl Post {
         inch: bool,
     ) -> Result<String, PostError> {
         program.validate().map_err(PostError::Toolpath)?;
+        let rotary = Self::rotary_form(program);
+        let program = &rotary;
         if let Some(highest) = self.definition.program.highest_work_offset {
             let used = program
                 .operations
@@ -1036,6 +1091,8 @@ struct Output<'a> {
     pending_length_compensation: Option<u32>,
     /// The spindle speed last set, for rigid tapping.
     rpm: f64,
+    /// Whether Y is being written as the A axis.
+    wrapped: bool,
     /// Whether the probe is on: moves are then written as protected ones.
     probing: bool,
     /// The cutter compensation word waiting for its lead-in or lead-out.
@@ -1061,6 +1118,7 @@ impl<'a> Output<'a> {
             feed: None,
             pending_length_compensation: None,
             rpm: 0.0,
+            wrapped: false,
             probing: false,
             pending_comp: None,
             tool: None,
@@ -1306,8 +1364,14 @@ impl<'a> Output<'a> {
 
     fn axes_unchanged(&self, to: Point3) -> bool {
         let values = [to.x, to.y, to.z];
-        (0..3)
-            .all(|axis| self.axes[axis].as_deref() == Some(self.coordinate(values[axis]).as_str()))
+        (0..3).all(|axis| {
+            let text = if self.wrapped && axis == 1 {
+                number(values[axis], 3, true, true)
+            } else {
+                self.coordinate(values[axis])
+            };
+            self.axes[axis].as_deref() == Some(text.as_str())
+        })
     }
 
     /// The motion code (if it changed) and every axis word that changed.
@@ -1319,8 +1383,14 @@ impl<'a> Output<'a> {
             self.motion = Some(code.to_owned());
         }
         let values = [to.x, to.y, to.z];
-        for (axis, letter) in ["X", "Y", "Z"].iter().enumerate() {
-            let text = self.coordinate(values[axis]);
+        let second = if self.wrapped { "A" } else { "Y" };
+        for (axis, letter) in ["X", second, "Z"].iter().enumerate() {
+            // Degrees are the same in any units.
+            let text = if self.wrapped && axis == 1 {
+                number(values[axis], 3, true, true)
+            } else {
+                self.coordinate(values[axis])
+            };
             let force = arc && axis < 2;
             if force || self.axes[axis].as_deref() != Some(text.as_str()) {
                 words.push(format!("{letter}{text}"));
@@ -1331,6 +1401,10 @@ impl<'a> Output<'a> {
     }
 
     fn feed_word(&mut self, feed: f64) -> Option<String> {
+        // Inverse time is a count per minute, written on every block.
+        if self.wrapped {
+            return Some(format!("F{}", number(feed, 3, true, true)));
+        }
         let text = self.feed_rate(feed);
         if self.feed.as_deref() == Some(text.as_str()) {
             None
@@ -1538,6 +1612,27 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::WrapOn { .. } => {
+                let Some(line) = &codes.wrap_on else {
+                    return Err(String::from(
+                        "it cannot wrap round a fourth axis; use a post that can",
+                    ));
+                };
+                self.block(line);
+                self.wrapped = true;
+                self.axes[1] = None;
+                self.feed = None;
+                self.motion = None;
+            }
+            Event::WrapOff => {
+                if let Some(line) = &codes.wrap_off {
+                    self.block(line);
+                }
+                self.wrapped = false;
+                self.axes[1] = None;
+                self.feed = None;
+                self.motion = None;
+            }
             Event::WireThread | Event::WireCut | Event::WireUpper { .. } => {
                 return Err(String::from(
                     "it is a milling post; a wire EDM program needs a wire post",

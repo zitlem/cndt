@@ -1047,6 +1047,17 @@ element("cam-add-wire").addEventListener(
   }),
 );
 
+// A fourth-axis setup round a cylinder, asking its radius.
+element("cam-add-wrap").addEventListener("click", () => {
+  const radius: OpField = { key: "radius", kind: "number", length: true, value: "25" };
+  openForm(text.wrapSettings, [radius], async () => {
+    render(await execute("cam.add_wrap_setup", { radius: Number(radius.value) }));
+    const post = TARGETS.find((t) => t.key === "haas-5axis");
+    if (post) chosenTarget = post;
+    if (current) renderSetups(current);
+  });
+});
+
 /** Adds a lathe operation, asking for what it cannot do without. */
 async function addTurn(setup: number, turn: string): Promise<void> {
   const add = async (more: Record<string, unknown>): Promise<void> => {
@@ -1570,7 +1581,9 @@ function renderSetups(state: DocumentState): void {
     ];
     const turning: [string, string][] = Object.entries(text.turns).map(([turn, label]) => [`turn:${turn}`, label]);
     const cuts: [string, string][] = [["wire", text.wireOutline]];
-    for (const [value, label] of wire ? cuts : lathe ? turning : milling) {
+    const round: [string, string][] = [["engrave", text.addEngrave]];
+    const offered = setup.wrap !== undefined ? round : wire ? cuts : lathe ? turning : milling;
+    for (const [value, label] of offered) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";
       option.textContent = label ?? "";

@@ -2432,6 +2432,52 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.add_wrap_setup",
+                description: "Add a fourth-axis setup: a sketch engraved round a cylinder turned by the A axis.",
+                args: &[
+                    ArgSpec {
+                        name: "radius",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The cylinder's radius in mm.",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (wrap).",
+                    },
+                ],
+                build: |args| {
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_wrap_setup",
+                        cndt_model::cam::CamEdit::AddWrapSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            wrap: cndt_model::cam::WrapSetup {
+                                radius: number(args, "radius")?,
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.set_tilt",
                 description: "Turn a setup to any angle on a tilting rotary table: C about Z, then A about X. With neither, the tilt is removed.",
                 args: &[
@@ -4602,6 +4648,7 @@ mod tests {
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
             ("cam.add_lathe_setup", json!({"stock_diameter": 30})),
             ("cam.add_wire_setup", json!({"diameter": 0.25})),
+            ("cam.add_wrap_setup", json!({"radius": 25})),
             ("cam.set_tilt", json!({"setup": 0, "a": 30, "c": 90})),
             ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
