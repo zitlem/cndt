@@ -93,6 +93,8 @@
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +104,8 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2290,18 +2294,63 @@ int cndt_occt_heights(
         const double start = from_above ? z1 + 1.0 : z0 - 1.0;
         const double reach = (z1 - z0) + 2.0;
         const gp_Dir dir(0.0, 0.0, from_above ? -1.0 : 1.0);
-        IntCurvesFace_ShapeIntersector intersector;
-        intersector.Load(shape->shape, 1e-7);
-        for (std::size_t i = 0; i < n; ++i) {
+        // Each line is independent of the others and its answer goes to its
+        // own place in `out`, so they are shared out among threads: the
+        // result is the same however many there are and whatever order they
+        // run in.
+        const auto cast = [&](IntCurvesFace_ShapeIntersector& intersector, std::size_t i) {
             const double x = xy[2 * i];
             const double y = xy[2 * i + 1];
             out[i] = std::numeric_limits<double>::quiet_NaN();
             if (!std::isfinite(x) || !std::isfinite(y)) {
-                continue;
+                return;
             }
             intersector.PerformNearest(gp_Lin(gp_Pnt(x, y, start), dir), 0.0, reach);
             if (intersector.IsDone() && intersector.NbPnt() > 0) {
                 out[i] = intersector.Pnt(1).Z();
+            }
+        };
+        const std::size_t block = 256;
+        const std::size_t threads = std::max<std::size_t>(
+            1,
+            std::min<std::size_t>(std::thread::hardware_concurrency(), n / block));
+        // One intersector per thread, loaded here, one after another.
+        std::vector<std::unique_ptr<IntCurvesFace_ShapeIntersector>> intersectors;
+        for (std::size_t t = 0; t < threads; ++t) {
+            intersectors.push_back(std::make_unique<IntCurvesFace_ShapeIntersector>());
+            intersectors.back()->Load(shape->shape, 1e-7);
+        }
+        std::atomic<std::size_t> next{0};
+        // An exception must not leave a thread: keep it for this one.
+        std::vector<std::exception_ptr> failures(threads);
+        const auto work = [&](std::size_t t) {
+            try {
+                for (std::size_t first = next.fetch_add(block); first < n;
+                     first = next.fetch_add(block)) {
+                    for (std::size_t i = first; i < std::min(n, first + block); ++i) {
+                        cast(*intersectors[t], i);
+                    }
+                }
+            } catch (...) {
+                failures[t] = std::current_exception();
+            }
+        };
+        std::vector<std::thread> others;
+        others.reserve(threads - 1);
+        try {
+            for (std::size_t t = 1; t < threads; ++t) {
+                others.emplace_back(work, t);
+            }
+        } catch (const std::system_error&) {
+            // No more threads to be had: those there are do all the work.
+        }
+        work(0);
+        for (std::thread& other : others) {
+            other.join();
+        }
+        for (const std::exception_ptr& failure : failures) {
+            if (failure) {
+                std::rethrow_exception(failure);
             }
         }
         return kOk;
