@@ -244,6 +244,13 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_face_cylinder(
+        shape: *const ShapeHandle,
+        face: u32,
+        out: *mut f64,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_hidden_lines(
         shape: *const ShapeHandle,
         toward: *const f64,
@@ -1193,6 +1200,33 @@ unsafe fn take_polylines(out: *mut PolylinesHandle) -> Vec<Vec<f32>> {
         at = end;
     }
     lines
+}
+
+/// A point on the axis of round face `face`, the axis direction and the
+/// radius.
+///
+/// # Errors
+///
+/// The kernel's reason when the face is not a cylinder.
+pub fn face_cylinder(shape: &Shape, face: u32) -> Result<[f64; 7], OcctError> {
+    let mut out = [0.0; 7];
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `out` is a writable array of seven doubles;
+    // `err` is writable for `err.len()` bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_face_cylinder(
+            shape.ptr.as_ptr(),
+            face,
+            out.as_mut_ptr(),
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    Ok(out)
 }
 
 /// Each line as the points it runs through, three numbers each.

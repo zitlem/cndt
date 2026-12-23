@@ -4,10 +4,11 @@
 //! written as SVG, PDF or DXF. A sheet is nothing but lines: text is drawn
 //! with the single-line font, so all three outputs show the same thing.
 
+mod annotate;
+mod section;
 mod text;
 mod write;
 
-use cndt_geom::Point3;
 use cndt_kernel::{Body, HiddenLines, Kernel};
 use cndt_model::Document;
 use cndt_model::drawing::Drawing;
@@ -156,7 +157,12 @@ fn scale_text(scale: f64) -> String {
 /// # Errors
 ///
 /// A reason when a view cannot be computed or the part has no edges.
-pub fn draw(document: &Document, kernel: &dyn Kernel, body: &Body) -> Result<Sheet, String> {
+pub fn draw(
+    document: &Document,
+    kernel: &dyn Kernel,
+    body: &Body,
+    faces: &[Vec<String>],
+) -> Result<Sheet, String> {
     let settings: &Drawing = document.drawing();
     let (width, height) = settings.sheet.size();
     let mut notes = Vec::new();
@@ -174,22 +180,55 @@ pub fn draw(document: &Document, kernel: &dyn Kernel, body: &Body) -> Result<She
             at: [0.0, 0.0],
         });
     }
-    let [front, top, right, iso] = &mut placed[..] else {
+    let mut hatched = None;
+    if let Some(cut) = settings.section {
+        match section::cut(kernel, body, cut) {
+            Ok(found) => {
+                let view = VIEWS[section::view_of(cut.axis)];
+                let lines = kernel
+                    .hidden_lines(&found.body, view.toward, view.right)
+                    .map_err(|e| format!("the section view could not be drawn: {e}"))?;
+                let (low, high) = extent(&lines).ok_or("the section has no edges")?;
+                placed.push(Placed {
+                    view: View {
+                        name: "section",
+                        ..view
+                    },
+                    lines,
+                    low,
+                    high,
+                    at: [0.0, 0.0],
+                });
+                hatched = Some(found);
+            }
+            Err(reason) => notes.push(format!("No section view: {reason}.")),
+        }
+    }
+    let (four, extra) = placed.split_at_mut(4);
+    let [front, top, right, iso] = four else {
         return Err(String::from("a view is missing"));
     };
+    let section_view = extra.first_mut();
+    let third = section_view.as_ref().map_or([0.0, 0.0], |v| v.size());
     // The room for the views: above the title block, inside the frame.
     let base = MARGIN + TITLE.1 + 10.0;
     let across = width - 2.0 * MARGIN - 2.0 * GAP;
     let up = height - base - MARGIN - GAP;
-    let wide = front.size()[0] + right.size()[0].max(iso.size()[0]);
+    let wide = front.size()[0] + right.size()[0].max(iso.size()[0]) + third[0];
     let tall = front.size()[1].max(right.size()[1]) + top.size()[1].max(iso.size()[1]);
+    // The room between the columns.
+    let gaps = if section_view.is_some() {
+        2.0 * GAP
+    } else {
+        GAP
+    };
     let scale = settings.scale.unwrap_or_else(|| {
         SCALES
             .into_iter()
-            .find(|s| wide * s + GAP <= across && tall * s + GAP <= up)
+            .find(|s| wide * s + gaps <= across && tall * s + GAP <= up)
             .unwrap_or(0.001)
     });
-    if wide * scale + GAP > across + 1e-6 || tall * scale + GAP > up + 1e-6 {
+    if wide * scale + gaps > across + 1e-6 || tall * scale + GAP > up + 1e-6 {
         notes.push(format!(
             "At {} the views do not fit the sheet; use a smaller scale or larger paper.",
             scale_text(scale)
@@ -201,6 +240,10 @@ pub fn draw(document: &Document, kernel: &dyn Kernel, body: &Body) -> Result<She
     let row = base + front.size()[1].max(right.size()[1]) * scale + GAP;
     top.at = [MARGIN + GAP, row];
     iso.at = [column, row];
+    if let Some(view) = section_view {
+        let past = column + right.size()[0].max(iso.size()[0]) * scale + GAP;
+        view.at = [past, row];
+    }
 
     let mut items = Vec::new();
     for view in &placed {
@@ -210,7 +253,9 @@ pub fn draw(document: &Document, kernel: &dyn Kernel, body: &Body) -> Result<She
         ];
         for (style, lines) in show {
             // The isometric view reads better without its hidden edges.
-            if *style == Style::Hidden && (settings.no_hidden || view.view.name == "iso") {
+            if *style == Style::Hidden
+                && (settings.no_hidden || matches!(view.view.name, "iso" | "section"))
+            {
                 continue;
             }
             for line in *lines {
@@ -218,6 +263,32 @@ pub fn draw(document: &Document, kernel: &dyn Kernel, body: &Body) -> Result<She
                     style: *style,
                     points: line.iter().map(|&p| view.to_sheet(p, scale)).collect(),
                 });
+            }
+        }
+    }
+    if let (Some(found), Some(view)) = (hatched, placed.get(4)) {
+        section::hatch(&mut items, &found, view, scale);
+        let label = [view.at[0], view.at[1] - 8.0];
+        text::put(&mut items, "SECTION", label, 3.0, 60.0);
+    }
+    if !settings.annotations.is_empty() {
+        let mesh = kernel
+            .mesh(body, 0.05)
+            .map_err(|e| format!("the part could not be measured: {e}"))?;
+        let from = annotate::Sources {
+            document,
+            kernel,
+            body,
+            faces,
+            mesh: &mesh,
+            scale,
+        };
+        let mut stacked = annotate::Stacked::default();
+        for entry in &settings.annotations {
+            if let Err(reason) =
+                annotate::draw(&mut items, &mut stacked, &placed, &from, &entry.annotation)
+            {
+                notes.push(format!("Annotation {} is left off: {reason}.", entry.id));
             }
         }
     }
@@ -292,14 +363,6 @@ fn frame(
             room - 4.0,
         );
     }
-}
-
-/// A model point's place in a view, in part millimetres.
-#[allow(dead_code)]
-fn project(view: &View, p: Point3) -> [f64; 2] {
-    let up = cross(view.toward, view.right);
-    let dot = |a: [f64; 3]| a[0] * p.x + a[1] * p.y + a[2] * p.z;
-    [dot(view.right), dot(up)]
 }
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

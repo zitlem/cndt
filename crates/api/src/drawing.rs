@@ -16,8 +16,15 @@ impl Api {
             .body
             .as_ref()
             .ok_or_else(|| ApiError::new("no_body", "there is no solid to draw yet"))?;
-        let mut sheet = cndt_drawing::draw(self.session.document(), self.kernel.as_ref(), body)
-            .map_err(|e| ApiError::new("drawing", e))?;
+        let faces: Vec<Vec<String>> = self
+            .rebuilt
+            .faces
+            .iter()
+            .map(|names| names.iter().map(ToString::to_string).collect())
+            .collect();
+        let mut sheet =
+            cndt_drawing::draw(self.session.document(), self.kernel.as_ref(), body, &faces)
+                .map_err(|e| ApiError::new("drawing", e))?;
         if !self.rebuilt.others.is_empty() {
             sheet
                 .notes

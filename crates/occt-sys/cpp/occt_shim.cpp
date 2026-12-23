@@ -44,6 +44,7 @@
 #include <HLRBRep_Algo.hxx>
 #include <HLRBRep_HLRToShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
@@ -75,6 +76,7 @@
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -1120,6 +1122,51 @@ int cndt_occt_mesh_shape(
 // The plane of face `face` (0-based, in the face-map order the history
 // uses): a point on it and its outward normal. Fails with kModelFailed if
 // the face is not flat.
+// The axis and radius of cylindrical face `face`: out is a point on the
+// axis, the axis direction, and the radius.
+int cndt_occt_face_cylinder(
+    const cndt_shape* shape,
+    std::uint32_t face,
+    double out[7],
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || out == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    try {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, map);
+        const int index = static_cast<int>(face) + 1;
+        if (index < 1 || index > map.Extent()) {
+            set_error(err, err_len, "no such face");
+            return kBadArgument;
+        }
+        const BRepAdaptor_Surface surface(TopoDS::Face(map(index)));
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            set_error(err, err_len, "the face is not round");
+            return kModelFailed;
+        }
+        const gp_Cylinder cylinder = surface.Cylinder();
+        const gp_Pnt at = cylinder.Location();
+        const gp_Dir axis = cylinder.Axis().Direction();
+        out[0] = at.X();
+        out[1] = at.Y();
+        out[2] = at.Z();
+        out[3] = axis.X();
+        out[4] = axis.Y();
+        out[5] = axis.Z();
+        out[6] = cylinder.Radius();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 int cndt_occt_face_plane(
     const cndt_shape* shape,
     std::uint32_t face,

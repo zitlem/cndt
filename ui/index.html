@@ -729,11 +729,16 @@
               <label>[[drawing.material]]<input id="drawing-material" type="text" spellcheck="false" autocomplete="off" /></label>
               <label>[[drawing.scale]]<input id="drawing-scale" type="text" spellcheck="false" autocomplete="off" /></label>
               <label class="check"><input id="drawing-hidden" type="checkbox" /> [[drawing.hidden]]</label>
+              <label>[[drawing.section]]<select id="drawing-section"><option value="none">[[drawing.no-section]]</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+              <label>[[drawing.section_at]]<input id="drawing-section_at" type="text" inputmode="decimal" autocomplete="off" /></label>
+              <label>[[drawing.note]]<input id="drawing-note" type="text" maxlength="200" autocomplete="off" /></label>
               <div class="dialog-buttons">
+                <button id="drawing-dimension" type="button" class="secondary">[[drawing.dimension]]</button>
                 <button id="drawing-export" type="button" class="secondary">[[drawing.export]]</button>
                 <button type="submit" class="primary">[[drawing.update]]</button>
               </div>
             </form>
+            <ul id="drawing-annotations" class="drawing-annotations"></ul>
           </section>
           <section id="report-dialog" class="dialog report-dialog" hidden aria-label="[[report-dialog.aria]]">
             <div class="report-head">

@@ -311,6 +311,13 @@ pub trait Kernel: fmt::Debug + Send + Sync {
     /// [`KernelError::Modelling`] if the body cannot be examined.
     fn solid_at(&self, body: &Body, point: Point3) -> Result<Option<Made>, KernelError>;
 
+    /// The axis and radius of round face `face`.
+    ///
+    /// # Errors
+    ///
+    /// [`KernelError::Modelling`] if the face is not a cylinder.
+    fn face_cylinder(&self, body: &Body, face: u32) -> Result<Cylinder, KernelError>;
+
     /// The body's edges seen from `toward` (the direction from the part to
     /// the viewer) with `right` to the right, hidden ones apart.
     ///
@@ -450,6 +457,17 @@ pub enum Curve {
         /// Whether it closes on itself.
         closed: bool,
     },
+}
+
+/// A round face: a point on its axis, the axis and the radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cylinder {
+    /// A point on the axis.
+    pub point: Point3,
+    /// The unit direction of the axis.
+    pub axis: [f64; 3],
+    /// Millimetres.
+    pub radius: f64,
 }
 
 /// A part's edges flattened into one view: each line as its points, right
@@ -875,6 +893,15 @@ impl Kernel for OpenCascade {
         cndt_occt_sys::face_prism(&body.0, face, distance)
             .map(made)
             .map_err(modelling)
+    }
+
+    fn face_cylinder(&self, body: &Body, face: u32) -> Result<Cylinder, KernelError> {
+        let v = cndt_occt_sys::face_cylinder(&body.0, face).map_err(modelling)?;
+        Ok(Cylinder {
+            point: Point3::new(v[0], v[1], v[2]),
+            axis: [v[3], v[4], v[5]],
+            radius: v[6],
+        })
     }
 
     fn hidden_lines(

@@ -11,7 +11,6 @@ use cndt_model::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::SetDrawing;
 use crate::{
     AddBlend, AddCombine, AddExtrude, AddHole, AddImport, AddLoft, AddRevolve, AddShell, AddSweep,
     BlendKind, Command, CommandError, CreateSketch, DeleteFeature, DeleteSketch, EditBlend,
@@ -21,6 +20,7 @@ use crate::{
 };
 use crate::{AddDeleteFaces, AddDraft, AddPressPull, AddRib, EditDraft, EditPressPull, EditRib};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
+use crate::{EditAnnotation, SetDrawing};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
 use cndt_model::{FeatureId, Operation, RevolveAxis};
@@ -1168,6 +1168,18 @@ impl Registry {
                         required: false,
                         description: "Material.",
                     },
+                    ArgSpec {
+                        name: "section",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Axis the section view's cut is square to: x, y or z; none removes it.",
+                    },
+                    ArgSpec {
+                        name: "section_at",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Where the cut is along that axis, in model mm.",
+                    },
                 ],
                 build: |args| {
                     let mut change = Map::new();
@@ -1191,6 +1203,29 @@ impl Registry {
                         serde_json::from_value::<cndt_model::drawing::SheetSize>(sheet.clone())
                             .map_err(|_| String::from("\"sheet\" is a4, a3, letter or tabloid"))?;
                     }
+                    match args
+                        .get("section")
+                        .map(|_| text(args, "section"))
+                        .transpose()?
+                    {
+                        Some(axis) if axis == "none" => {
+                            change.insert(String::from("section"), Value::Null);
+                        }
+                        Some(axis) => {
+                            let section = serde_json::json!({
+                                "axis": axis,
+                                "at": optional_number(args, "section_at")?.unwrap_or(0.0),
+                            });
+                            serde_json::from_value::<cndt_model::drawing::Section>(section.clone())
+                                .map_err(|_| String::from("\"section\" is x, y, z or none"))?;
+                            change.insert(String::from("section"), section);
+                        }
+                        None => {
+                            if args.contains_key("section_at") {
+                                return Err(String::from("\"section_at\" needs \"section\""));
+                            }
+                        }
+                    }
                     if change.is_empty() {
                         return Err(String::from(
                             "give something to change, such as \"title\" or \"sheet\"",
@@ -1198,6 +1233,96 @@ impl Registry {
                     }
                     Ok(Box::new(SetDrawing::new(change)))
                 },
+            },
+            CommandSpec {
+                name: "drawing.annotate",
+                description: "Add a dimension, hole callout or note to the drawing.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "overall, distance, diameter, hole_callout or note.",
+                    },
+                    ArgSpec {
+                        name: "view",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "front, top, right or section.",
+                    },
+                    ArgSpec {
+                        name: "vertical",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For overall: the height instead of the width.",
+                    },
+                    ArgSpec {
+                        name: "from",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For distance: a flat face, by name.",
+                    },
+                    ArgSpec {
+                        name: "to",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For distance: the face parallel to it.",
+                    },
+                    ArgSpec {
+                        name: "face",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For diameter and hole_callout: the round face.",
+                    },
+                    ArgSpec {
+                        name: "x",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For note: sheet mm from the left.",
+                    },
+                    ArgSpec {
+                        name: "y",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For note: sheet mm from the bottom.",
+                    },
+                    ArgSpec {
+                        name: "text",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For note: the words.",
+                    },
+                ],
+                build: |args| {
+                    let mut value = Map::new();
+                    for key in ["type", "view", "from", "to", "face", "text"] {
+                        if args.contains_key(key) {
+                            value.insert(key.to_owned(), Value::String(text(args, key)?));
+                        }
+                    }
+                    if args.contains_key("vertical") {
+                        value.insert(String::from("vertical"), boolean(args, "vertical")?.into());
+                    }
+                    for key in ["x", "y"] {
+                        if let Some(v) = optional_number(args, key)? {
+                            value.insert(key.to_owned(), v.into());
+                        }
+                    }
+                    let annotation = serde_json::from_value(Value::Object(value))
+                        .map_err(|e| format!("annotation: {e}"))?;
+                    Ok(Box::new(EditAnnotation::add(annotation)))
+                },
+            },
+            CommandSpec {
+                name: "drawing.remove",
+                description: "Delete a dimension, callout or note from the drawing.",
+                args: &[ArgSpec {
+                    name: "annotation",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "Its number.",
+                }],
+                build: |args| Ok(Box::new(EditAnnotation::remove(id(args, "annotation")?))),
             },
             CommandSpec {
                 name: "cam.set_stock",
@@ -4057,6 +4182,11 @@ mod tests {
             ),
             ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
             ("drawing.set", json!({"sheet": "a3", "title": "Bracket"})),
+            (
+                "drawing.annotate",
+                json!({"type": "overall", "view": "front"}),
+            ),
+            ("drawing.remove", json!({"annotation": 0})),
             ("feature.rib", json!({"sketch": 0, "thickness": 3})),
             ("feature.edit_rib", json!({"feature": 0, "thickness": 4})),
             ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),

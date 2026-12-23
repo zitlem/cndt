@@ -396,3 +396,10 @@ The document may hold `"drawing"`: the sheet size, scale, whether hidden lines a
 
 - **Why a version bump:** a version 58 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 60
+
+The drawing may hold `"section"`, `"annotations"` and `"next_annotation"` (decision 0069).
+
+- **Why a version bump:** a version 59 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

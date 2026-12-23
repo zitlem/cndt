@@ -4322,6 +4322,51 @@ async function showDrawing(): Promise<void> {
     }),
   );
   element("drawing-notes").textContent = sheet.notes.join(" ");
+  const rows = (current?.document.drawing?.annotations ?? []).map(({ id, annotation }) => {
+    const row = globalThis.document.createElement("li");
+    const kind = text.annotation[annotation.type] ?? annotation.type;
+    row.textContent = `${id}. ${kind} ${annotation.text ?? text.annotationOn(annotation.view ?? "")} `;
+    const remove = globalThis.document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary";
+    remove.textContent = text.deleteAnnotation;
+    remove.addEventListener(
+      "click",
+      guarded(async () => {
+        render(await execute("drawing.remove", { annotation: id }));
+        await showDrawing();
+      }),
+    );
+    row.append(remove);
+    return row;
+  });
+  element("drawing-annotations").replaceChildren(...rows);
+}
+
+/** Overall sizes of the front and top views, and a callout for each hole. */
+async function dimensionDrawing(): Promise<void> {
+  const key = (a: Record<string, unknown>): string =>
+    [a["type"], a["view"], a["vertical"] === true, a["face"] ?? ""].join(" ");
+  const have = new Set((current?.document.drawing?.annotations ?? []).map((a) => key(a.annotation)));
+  const wanted: Record<string, unknown>[] = [
+    { type: "overall", view: "front" },
+    { type: "overall", view: "front", vertical: true },
+    { type: "overall", view: "top", vertical: true },
+  ];
+  // One wall face of each hole feature.
+  const seen = new Set<string>();
+  for (const names of current?.body?.faces ?? []) {
+    const face = names.find((n) => /^f\d+\/hole\/e\d+\/wall$/.test(n));
+    const feature = face?.split("/")[0];
+    if (!face || !feature || seen.has(feature)) continue;
+    seen.add(feature);
+    wanted.push({ type: "hole_callout", view: "top", face });
+  }
+  for (const args of wanted) {
+    if (have.has(key(args))) continue;
+    render(await execute("drawing.annotate", args));
+  }
+  await showDrawing();
 }
 
 function fillDrawingForm(): void {
@@ -4330,7 +4375,11 @@ function fillDrawingForm(): void {
   element<HTMLSelectElement>("drawing-sheet-size").value = settings.sheet ?? "a4";
   toolField("drawing-scale").value = settings.scale === undefined ? "" : String(settings.scale);
   toolField("drawing-hidden").checked = !settings.no_hidden;
+  element<HTMLSelectElement>("drawing-section").value = settings.section?.axis ?? "none";
+  toolField("drawing-section_at").value = settings.section ? len(settings.section.at) : "";
+  toolField("drawing-note").value = "";
 }
+element("drawing-dimension").addEventListener("click", guarded(dimensionDrawing));
 
 element("drawing").addEventListener(
   "click",
@@ -4353,7 +4402,17 @@ element<HTMLFormElement>("drawing-form").addEventListener("submit", (event) => {
       no_hidden: !toolField("drawing-hidden").checked,
     };
     for (const key of drawingFields) args[key] = toolField(`drawing-${key}`).value;
+    const axis = element<HTMLSelectElement>("drawing-section").value;
+    args["section"] = axis;
+    if (axis !== "none") args["section_at"] = fieldMm(toolField("drawing-section_at").value) || 0;
     render(await execute("drawing.set", args));
+    const note = toolField("drawing-note").value.trim();
+    if (note !== "") {
+      // Above the bottom left corner, each new one above the last.
+      const notes = (current?.document.drawing?.annotations ?? []).filter((a) => a.annotation.type === "note").length;
+      render(await execute("drawing.annotate", { type: "note", x: 15, y: 16 + 6 * notes, text: note }));
+      toolField("drawing-note").value = "";
+    }
     await showDrawing();
   })();
 });

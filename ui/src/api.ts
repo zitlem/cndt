@@ -213,6 +213,8 @@ export interface DocumentState {
       drawn_by?: string;
       date?: string;
       material?: string;
+      section?: { axis: string; at: number };
+      annotations?: { id: number; annotation: { type: string; view?: string; face?: string; text?: string } }[];
     };
     features?: { id: number; feature: Feature; suppressed?: boolean }[];
     cam?: Cam;

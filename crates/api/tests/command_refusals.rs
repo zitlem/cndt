@@ -146,6 +146,15 @@ fn context(command: &str, argument: &str) -> Value {
         }),
         ("cam.set_tool", _) => json!({"kind": "end_mill"}),
         ("cam.apply_material", _) => json!({"material": "brass"}),
+        ("drawing.annotate", "from" | "to") => {
+            json!({"type": "distance", "view": "front", "from": "a", "to": "b"})
+        }
+        ("drawing.annotate", "face") => json!({"type": "diameter", "view": "top", "face": "a"}),
+        ("drawing.annotate", "x" | "y" | "text") => {
+            json!({"type": "note", "x": 1, "y": 1, "text": "a"})
+        }
+        ("drawing.annotate", _) => json!({"type": "overall", "view": "front"}),
+        ("drawing.set", "section_at") => json!({"section": "x"}),
         ("cam.set_vise", _) => json!({"grip": 5}),
         ("feature.chamfer" | "feature.fillet", _) => json!({"faces": ["f0/end/4-5-6-7"]}),
         ("feature.hole" | "feature.edit_hole", "counterbore_diameter" | "counterbore_depth") => {

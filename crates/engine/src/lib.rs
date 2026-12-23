@@ -9,7 +9,7 @@
 
 mod commands;
 mod drawing_commands;
-pub use drawing_commands::SetDrawing;
+pub use drawing_commands::{EditAnnotation, SetDrawing};
 mod feature_commands;
 mod registry;
 mod session;
