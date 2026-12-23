@@ -116,28 +116,7 @@ class ViewCube {
     canvas.className = "view-cube";
     canvas.title = text.cubeTitle;
     host.appendChild(canvas);
-    const materials = CUBE_FACES.map(({ label }) => {
-      const paint = globalThis.document.createElement("canvas");
-      paint.width = paint.height = 128;
-      const g = paint.getContext("2d");
-      if (g) {
-        const tokens = getComputedStyle(globalThis.document.documentElement);
-        const token = (name: string): string => tokens.getPropertyValue(name).trim();
-        g.fillStyle = token("--cube-face");
-        g.fillRect(0, 0, 128, 128);
-        g.strokeStyle = token("--cube-edge");
-        g.lineWidth = 6;
-        g.strokeRect(3, 3, 122, 122);
-        g.fillStyle = token("--cube-label");
-        g.font = "600 26px system-ui, sans-serif";
-        g.textAlign = "center";
-        g.textBaseline = "middle";
-        g.fillText(label, 64, 64);
-      }
-      const texture = new THREE.CanvasTexture(paint);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      return new THREE.MeshBasicMaterial({ map: texture });
-    });
+    const materials = CUBE_FACES.map(({ label }) => new THREE.MeshBasicMaterial({ map: cubeFaceTexture(label) }));
     this.cube = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), materials);
     this.scene.add(this.cube);
     this.camera.up.set(0, 0, 1);
@@ -162,6 +141,50 @@ class ViewCube {
     this.camera.lookAt(0, 0, 0);
     this.renderer.render(this.scene, this.camera);
   }
+}
+
+/** An origin plane a sketch can start on. */
+export type PlaneName = "xy" | "xz" | "yz";
+
+/** The plane picker's faces: the plane each stands for, its label, and the
+ * axes that keep the label upright when seen from outside. */
+const PICKER_FACES: { plane: PlaneName; view: Exclude<ViewName, "home">; u: [number, number, number]; v: [number, number, number] }[] = [
+  { plane: "xy", view: "top", u: [1, 0, 0], v: [0, 1, 0] },
+  { plane: "xy", view: "bottom", u: [1, 0, 0], v: [0, -1, 0] },
+  { plane: "xz", view: "front", u: [1, 0, 0], v: [0, 0, 1] },
+  { plane: "xz", view: "back", u: [-1, 0, 0], v: [0, 0, 1] },
+  { plane: "yz", view: "right", u: [0, 1, 0], v: [0, 0, 1] },
+  { plane: "yz", view: "left", u: [0, -1, 0], v: [0, 0, 1] },
+];
+/** The picker cube's edge length, in millimetres. */
+const PICKER_SIZE = 60;
+
+/** A square face of a labelled cube, painted in the theme's cube colours. */
+function cubeFaceTexture(label: string, small = ""): THREE.CanvasTexture {
+  const paint = globalThis.document.createElement("canvas");
+  paint.width = paint.height = 128;
+  const g = paint.getContext("2d");
+  if (g) {
+    const tokens = getComputedStyle(globalThis.document.documentElement);
+    const token = (name: string): string => tokens.getPropertyValue(name).trim();
+    g.fillStyle = token("--cube-face");
+    g.fillRect(0, 0, 128, 128);
+    g.strokeStyle = token("--cube-edge");
+    g.lineWidth = 6;
+    g.strokeRect(3, 3, 122, 122);
+    g.fillStyle = token("--cube-label");
+    g.font = "600 26px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(label, 64, small ? 52 : 64);
+    if (small) {
+      g.font = "500 20px system-ui, sans-serif";
+      g.fillText(small, 64, 84);
+    }
+  }
+  const texture = new THREE.CanvasTexture(paint);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 export class Viewer {
@@ -265,6 +288,61 @@ export class Viewer {
     this.scene.add(this.model);
     if (keepView) this.render();
     else this.fit();
+  }
+
+  /** A cube at the origin whose faces stand for the origin planes, for
+   * starting a sketch when there is no part to click on. */
+  private planePicker: THREE.Group | null = null;
+
+  /** Shows the plane picker and frames it, or takes it away. */
+  showPlanePicker(on: boolean): void {
+    if (this.planePicker) {
+      this.scene.remove(this.planePicker);
+      this.planePicker.traverse((object) => {
+        if (!(object instanceof THREE.Mesh || object instanceof THREE.LineSegments)) return;
+        object.geometry.dispose();
+        const material = object.material as THREE.MeshBasicMaterial;
+        material.map?.dispose();
+        material.dispose();
+      });
+      this.planePicker = null;
+    }
+    if (on) {
+      const group = new THREE.Group();
+      for (const { plane, view, u, v } of PICKER_FACES) {
+        const x = new THREE.Vector3(...u);
+        const y = new THREE.Vector3(...v);
+        const normal = x.clone().cross(y);
+        const face = new THREE.Mesh(
+          new THREE.PlaneGeometry(PICKER_SIZE, PICKER_SIZE),
+          new THREE.MeshBasicMaterial({
+            map: cubeFaceTexture(text.cubeFaces[view], plane.toUpperCase()),
+            transparent: true,
+            opacity: 0.75,
+          }),
+        );
+        face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, normal));
+        face.position.copy(normal).multiplyScalar(PICKER_SIZE / 2);
+        face.userData.plane = plane;
+        group.add(face);
+      }
+      this.planePicker = group;
+      this.scene.add(group);
+      this.fit(undefined, undefined, new THREE.Box3().setFromObject(group).expandByScalar(PICKER_SIZE / 4));
+    }
+    this.render();
+  }
+
+  /** The picker face under a point of the canvas, highlighted; or null. */
+  planeAt(clientX: number, clientY: number): PlaneName | null {
+    if (!this.planePicker) return null;
+    this.raycaster.setFromCamera(this.pointer(clientX, clientY), this.camera);
+    const hit = this.raycaster.intersectObjects(this.planePicker.children)[0]?.object;
+    for (const face of this.planePicker.children) {
+      ((face as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = face === hit ? 1 : 0.75;
+    }
+    this.render();
+    return (hit?.userData.plane as PlaneName | undefined) ?? null;
   }
 
   /** The face number under a point of the canvas, or null. */
