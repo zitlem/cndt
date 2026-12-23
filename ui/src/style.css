@@ -1494,22 +1494,6 @@ span.ribbon-label {
   border-radius: 999px;
 }
 
-.nav-text {
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.nav-text:hover {
-  background: var(--panel-raised);
-  color: var(--text);
-}
-
 .nav-divider {
   width: 1px;
   height: 18px;
