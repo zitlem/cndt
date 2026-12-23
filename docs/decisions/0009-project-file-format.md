@@ -340,3 +340,10 @@ A contour operation may hold `"tabs": {"count", "width", "height"}` (decision 00
 
 - **Why a version bump:** a version 50 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 52
+
+A tool may hold `"flutes"`, and the CAM data `"material"` (decision 0061).
+
+- **Why a version bump:** a version 51 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

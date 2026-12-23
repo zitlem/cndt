@@ -3975,6 +3975,7 @@ function openTool(number: number | null): void {
   toolField("tool-rpm").value = String(tool?.["rpm"] ?? 8000);
   toolField("tool-feed").value = tool ? String(shown(Number(tool["feed"]))) : inInches() ? "40" : "1000";
   toolField("tool-description").value = String(tool?.["description"] ?? "");
+  toolField("tool-flutes").value = String(tool?.["flutes"] ?? "");
   // The assembly the checks use now: measured, or typical for the kind.
   const assembly = number === null ? undefined : current.tool_assemblies?.[String(number)];
   toolField("tool-measured").checked = assembly?.measured ?? false;
@@ -4000,6 +4001,19 @@ function closeTool(): void {
   editingTool = null;
 }
 
+for (const [value, label] of Object.entries(text.materials))
+  element<HTMLSelectElement>("material").add(new Option(label, value));
+for (const [value, label] of Object.entries(text.toolings))
+  element<HTMLSelectElement>("tooling").add(new Option(label, value));
+element("material-apply").addEventListener(
+  "click",
+  guarded(async () => {
+    const material = element<HTMLSelectElement>("material").value;
+    const tooling = element<HTMLSelectElement>("tooling").value;
+    render(await execute("cam.apply_material", { material, tooling }));
+    if (shownSetup !== null) await showToolpath(shownSetup);
+  }),
+);
 element("tool-add").addEventListener("click", () => openTool(null));
 element("tool-cancel").addEventListener("click", closeTool);
 element("tool-kind").addEventListener("change", syncToolFields);
@@ -4029,6 +4043,8 @@ toolDialog.addEventListener("submit", (event) => {
       description: toolField("tool-description").value,
     };
     if (kind === "tap") args["thread"] = element<HTMLSelectElement>("tool-thread").value;
+    const flutes = toolField("tool-flutes").value.trim();
+    if (flutes !== "") args["flutes"] = Number(flutes);
     if (toolField("tool-measured").checked) {
       for (const [id, key] of ASSEMBLY_FIELDS) args[key] = fieldMm(toolField(id).value);
     }

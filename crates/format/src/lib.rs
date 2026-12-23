@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 51;
+pub const SCHEMA_VERSION: u32 = 52;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,16 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 51 knew nothing of materials or flute counts.
+    if manifest.schema_version < 52
+        && (document.cam().material.is_some()
+            || document.cam().tools.values().any(|t| t.flutes.is_some()))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain a stock material or flute counts",
             manifest.schema_version
         )));
     }
@@ -1314,6 +1324,7 @@ mod tests {
             .edit_cam(CamEdit::SetTool {
                 number: 3,
                 tool: Tool {
+                    flutes: None,
                     kind: ToolKind::EndMill,
                     diameter: 10.0,
                     rpm: 8000.0,

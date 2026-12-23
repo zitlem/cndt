@@ -2059,6 +2059,7 @@ impl Command for EditCam {
             E::RemoveOperation { .. } => "Delete operation",
             E::SetTool { .. } => "Set tool",
             E::RemoveTool(_) => "Delete tool",
+            E::ApplyMaterial { .. } => "Set speeds and feeds",
             E::SetBody { .. } => "Choose setup body",
             E::AddFixture { .. } => "Add fixture",
             E::RemoveFixture { .. } => "Delete fixture",

@@ -144,6 +144,7 @@ fn context(command: &str, argument: &str) -> Value {
             "holder_diameter": 30, "holder_length": 50
         }),
         ("cam.set_tool", _) => json!({"kind": "end_mill"}),
+        ("cam.apply_material", _) => json!({"material": "brass"}),
         ("cam.set_vise", _) => json!({"grip": 5}),
         ("feature.chamfer" | "feature.fillet", _) => json!({"faces": ["f0/end/4-5-6-7"]}),
         ("feature.hole" | "feature.edit_hole", "counterbore_diameter" | "counterbore_depth") => {

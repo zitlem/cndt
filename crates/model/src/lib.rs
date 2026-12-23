@@ -15,6 +15,7 @@ use std::fmt;
 pub mod cam;
 pub mod expr;
 mod features;
+pub mod materials;
 mod projection;
 mod reference;
 pub mod threads;

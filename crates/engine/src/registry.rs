@@ -1654,6 +1654,12 @@ impl Registry {
                         description: "Shown in the program.",
                     },
                     ArgSpec {
+                        name: "flutes",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "Cutting teeth, for working out feeds; by default the usual number for the kind.",
+                    },
+                    ArgSpec {
                         name: "flute_length",
                         kind: ArgKind::Number,
                         required: false,
@@ -1721,12 +1727,66 @@ impl Registry {
                             String::new()
                         },
                         assembly,
+                        flutes: if args.contains_key("flutes") {
+                            let teeth = id(args, "flutes")?;
+                            if !(1..=64).contains(&teeth) {
+                                return Err(String::from("\"flutes\" must be 1 to 64"));
+                            }
+                            Some(teeth)
+                        } else {
+                            None
+                        },
                     };
                     cam(
                         "cam.set_tool",
                         cndt_model::cam::CamEdit::SetTool {
                             number: id(args, "number")?,
                             tool,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.apply_material",
+                description: "Set spindle speeds and feeds from the stock material's cutting speed and chip load. Cautious starting values: check them against the tool maker's data.",
+                args: &[
+                    ArgSpec {
+                        name: "material",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "aluminium, brass, mild_steel, stainless, tool_steel, cast_iron, titanium, acetal or wood.",
+                    },
+                    ArgSpec {
+                        name: "tooling",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "carbide (default) or hss.",
+                    },
+                    ArgSpec {
+                        name: "tool",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "One tool number; by default every tool.",
+                    },
+                    ArgSpec {
+                        name: "max_rpm",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The spindle's top speed (default 10000).",
+                    },
+                ],
+                build: |args| {
+                    cam(
+                        "cam.apply_material",
+                        cndt_model::cam::CamEdit::ApplyMaterial {
+                            material: text(args, "material")?,
+                            tooling: choice(args, "tooling")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            max_rpm: optional_number(args, "max_rpm")?.unwrap_or(10_000.0),
                         },
                     )
                 },
@@ -3534,6 +3594,10 @@ mod tests {
             (
                 "cam.set_tool",
                 json!({"number": 20, "kind": "tap", "thread": "M5x0.8", "diameter": 5, "rpm": 500, "feed": 400}),
+            ),
+            (
+                "cam.apply_material",
+                json!({"material": "brass", "tool": 20}),
             ),
             ("cam.remove_tool", json!({"number": 20})),
             (

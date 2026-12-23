@@ -52,6 +52,9 @@ pub struct Tool {
     pub feed: f64,
     /// Shown in the program, such as `5.0 mm drill`.
     pub description: String,
+    /// Cutting teeth; `None` means the usual number for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flutes: Option<u32>,
     /// The tool as it sits in its holder, measured. `None` means typical
     /// sizes are assumed ([`Tool::assembly`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +142,7 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
 #[must_use]
 pub fn default_tools() -> BTreeMap<u32, Tool> {
     let tool = |kind, diameter, rpm, feed, description: &str| Tool {
+        flutes: None,
         kind,
         diameter,
         rpm,
@@ -230,6 +234,7 @@ pub fn default_tools() -> BTreeMap<u32, Tool> {
 #[must_use]
 pub fn inch_tools() -> BTreeMap<u32, Tool> {
     let tool = |kind, inches: f64, rpm, feed, description: &str| Tool {
+        flutes: None,
         kind,
         diameter: inches * 25.4,
         rpm,
@@ -828,6 +833,10 @@ pub struct Cam {
     /// The tool library, by tool number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<u32, Tool>,
+    /// The stock material the speeds and feeds were last set for
+    /// (decision 0061).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
     /// Setups in machining order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setups: Vec<SetupEntry>,
@@ -899,6 +908,17 @@ pub enum CamEdit {
     },
     /// Removes a tool.
     RemoveTool(u32),
+    /// Sets speeds and feeds for a stock material (decision 0061).
+    ApplyMaterial {
+        /// The material's id in [`crate::materials::MATERIALS`].
+        material: String,
+        /// What the tools are made of.
+        tooling: crate::materials::Tooling,
+        /// One tool, or every tool.
+        tool: Option<u32>,
+        /// The fastest the spindle turns.
+        max_rpm: f64,
+    },
     /// Chooses the body a setup machines, or `None` for the only one.
     SetBody {
         /// The setup.
@@ -1070,6 +1090,42 @@ impl Cam {
             }
             CamEdit::SetTool { number, tool } => {
                 self.tools.insert(number, tool);
+            }
+            CamEdit::ApplyMaterial {
+                material,
+                tooling,
+                tool,
+                max_rpm,
+            } => {
+                let data = crate::materials::find(&material)
+                    .ok_or_else(|| format!("there is no material {material:?}"))?;
+                if !(max_rpm.is_finite() && max_rpm >= 100.0) {
+                    return Err(format!(
+                        "the spindle's top speed must be at least 100 rpm, not {max_rpm}"
+                    ));
+                }
+                if let Some(number) = tool
+                    && !self.tools.contains_key(&number)
+                {
+                    return Err(format!("there is no tool {number}"));
+                }
+                if self.tools.is_empty() {
+                    return Err(String::from(
+                        "there are no tools yet; add a setup or a tool",
+                    ));
+                }
+                for (number, entry) in &mut self.tools {
+                    if tool.is_some_and(|t| t != *number) {
+                        continue;
+                    }
+                    if let Some((rpm, feed)) =
+                        crate::materials::cutting_data(data, tooling, entry, max_rpm)
+                    {
+                        entry.rpm = rpm;
+                        entry.feed = feed;
+                    }
+                }
+                self.material = Some(material);
             }
             CamEdit::RemoveTool(number) => {
                 if self.tools.remove(&number).is_none() {
@@ -1332,6 +1388,7 @@ mod tests {
                 CamEdit::SetTool {
                     number: 20,
                     tool: Tool {
+                        flutes: None,
                         kind: ToolKind::EndMill,
                         diameter: 0.0,
                         rpm: 1.0,

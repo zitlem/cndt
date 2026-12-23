@@ -446,6 +446,11 @@
                 <summary>[[browser.tool-library]]</summary>
                 <ul id="tool-list" class="tool-list"></ul>
                 <button id="tool-add" type="button" class="secondary small-button">[[tool-add]]</button>
+                <div class="row">
+                  <select id="material" aria-label="[[material.label]]"></select>
+                  <select id="tooling" aria-label="[[tooling.label]]"></select>
+                  <button id="material-apply" type="button" class="secondary small-button" title="[[material-apply.title]]">[[material-apply]]</button>
+                </div>
               </details>
             </details>
           </div>
@@ -633,6 +638,7 @@
               <label>[[tool-dialog.diameter]]<input id="tool-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
               <label>[[tool-dialog.rpm]]<input id="tool-rpm" type="number" step="any" min="0" required /></label>
               <label>[[tool-dialog.feed]]<input id="tool-feed" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
+              <label>[[tool-dialog.flutes]]<input id="tool-flutes" type="number" min="1" max="64" step="1" /></label>
             </div>
             <label>[[tool-dialog.description]]<input id="tool-description" type="text" spellcheck="false" /></label>
             <label class="check"><input id="tool-measured" type="checkbox" /> [[tool-dialog.measured]]</label>
