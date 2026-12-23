@@ -330,8 +330,27 @@ const LENGTH_FIELDS = [
   "hole-thread-depth",
 ];
 
+/** The starting values of fields in an inch project, in place of the
+ * millimetre ones converted to odd figures. */
+const INCH_DEFAULTS: Record<string, string> = {
+  "sketch-slot-width": "0.375",
+  "sketch-offset-distance": "0.1",
+  "sketch-pattern-dx": "0.5",
+  "work-offset": "0.5",
+  "extrude-distance": "0.5",
+  "pattern-spacing-x": "0.75",
+  "pattern-spacing-y": "0.75",
+  "hole-diameter": "0.25",
+  "hole-cb-diameter": "0.4375",
+  "hole-cb-depth": "0.25",
+  "hole-depth": "0.625",
+  "hole-thread-depth": "0.5",
+};
+
 /** Field labels as written, so switching back to millimetres restores them. */
 const writtenLabels = new Map<Text, string>();
+/** Each field's millimetre starting value, as the page wrote it. */
+const writtenDefaults = new Map<string, string>();
 
 function relabelFields(root: Node): void {
   const walker = globalThis.document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -360,8 +379,12 @@ function applyUnits(inches: boolean): void {
   useInches(inches);
   for (const id of LENGTH_FIELDS) {
     const field = element<HTMLInputElement>(id);
-    field.value = convertField(field.value, inches);
-    field.defaultValue = convertField(field.defaultValue, inches);
+    // A field still at its starting value gets the round one for the units.
+    const untouched = field.value === field.defaultValue;
+    const written = (writtenDefaults.get(id) ?? writtenDefaults.set(id, field.defaultValue).get(id))!;
+    const start = inches ? (INCH_DEFAULTS[id] ?? convertField(written, true)) : written;
+    field.value = untouched ? start : convertField(field.value, inches);
+    field.defaultValue = start;
   }
   if (inches) relabelFields(globalThis.document.body);
   else {
@@ -1757,8 +1780,8 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   else if (existing?.type === "shell") ui.blendSize.value = String(shown(existing.thickness));
   else if (existing?.type === "press_pull") ui.blendSize.value = String(shown(existing.distance));
   else {
-    const usual = kind === "chamfer" ? "0.5" : kind === "press" ? "5" : "2";
-    ui.blendSize.value = inInches() ? convertField(usual, true) : usual;
+    const [metric, inch] = kind === "chamfer" ? ["0.5", "0.02"] : kind === "press" ? ["5", "0.25"] : ["2", "0.0625"];
+    ui.blendSize.value = inInches() ? inch! : metric!;
   }
   viewer.canvas.style.cursor = feature === null ? "pointer" : "";
   blendPreview = kind === "chamfer" || kind === "fillet" || kind === "shell" ? new Preview(sendBlend, undoOne) : null;
@@ -3316,22 +3339,114 @@ viewer.canvas.addEventListener("click", (event) => {
   const face = viewer.faceAt(event.clientX, event.clientY);
   if (face === null) return;
   stopPicking();
-  guarded(async () => {
-    const name = uniqueFaceName(face);
-    if (!name) throw new Error(text.faceNoNameForSketch);
-    const next = await execute("sketch.create", { face: name });
-    const ids = Object.keys(next.document.sketches ?? {}).map(Number);
-    const created = Math.max(...ids);
-    const frame = next.sketch_frames[String(created)];
-    if (frame?.state === "failed") {
-      // Not a flat face: take the sketch back out and say why.
-      render(await request<DocumentState>({ method: "undo" }));
-      throw new Error(text.cantSketchThere(frame.reason));
-    }
-    render(next);
-    editSketch(created, next);
-    editor.setTool("line");
-  })();
+  guarded(() => sketchOnFace(face))();
+});
+
+/** Creates a sketch on a face of the part and opens it. */
+async function sketchOnFace(face: number): Promise<void> {
+  const name = uniqueFaceName(face);
+  if (!name) throw new Error(text.faceNoNameForSketch);
+  const next = await execute("sketch.create", { face: name });
+  const ids = Object.keys(next.document.sketches ?? {}).map(Number);
+  const created = Math.max(...ids);
+  const frame = next.sketch_frames[String(created)];
+  if (frame?.state === "failed") {
+    // Not a flat face: take the sketch back out and say why.
+    render(await request<DocumentState>({ method: "undo" }));
+    throw new Error(text.cantSketchThere(frame.reason));
+  }
+  render(next);
+  editSketch(created, next);
+  editor.setTool("line");
+}
+
+// ---------------------------------------------------------------- right click
+
+const viewMenu = globalThis.document.createElement("div");
+viewMenu.className = "menu view-menu";
+viewMenu.setAttribute("role", "menu");
+viewMenu.hidden = true;
+globalThis.document.body.append(viewMenu);
+
+/** A round edge or chamfer, started on the edge that was clicked. */
+async function blendEdge(kind: "fillet" | "chamfer", edge: number): Promise<void> {
+  openBlend(kind, null);
+  if (!blending) return;
+  blending.edges = [edge];
+  syncBlend();
+  await blendPreview?.update();
+}
+
+/** What can be done with what is under the pointer. */
+function viewActions(x: number, y: number): [string, () => void][] {
+  const edge = viewer.edgeAt(x, y);
+  const face = viewer.faceAt(x, y);
+  const actions: [string, () => void][] = [];
+  if (current?.body && edge !== null) {
+    actions.push([text.fillet, guarded(() => blendEdge("fillet", edge))]);
+    actions.push([text.chamfer, guarded(() => blendEdge("chamfer", edge))]);
+  } else if (current?.body && face !== null) {
+    actions.push([text.menuSketchHere, guarded(() => sketchOnFace(face))]);
+    actions.push([
+      text.extrudeFace,
+      guarded(async () => {
+        openBlend("press", null);
+        ui.blendTitle.textContent = text.extrudeFace;
+        startPress(face);
+      }),
+    ]);
+    actions.push([
+      text.shell,
+      guarded(async () => {
+        openBlend("shell", null);
+        if (!blending) return;
+        blending.faces = [face];
+        syncBlend();
+        await blendPreview?.update();
+      }),
+    ]);
+    actions.push([
+      text.deleteFaces,
+      () => {
+        openBlend("delete", null);
+        if (!blending) return;
+        blending.faces = [face];
+        syncBlend();
+      },
+    ]);
+  } else {
+    actions.push([text.menuNewSketch, () => ui.newSketch.click()]);
+  }
+  actions.push([text.fitView, () => viewer.zoomToFit()]);
+  return actions;
+}
+
+// A right drag pans the view, so only a press that stayed put opens the menu.
+viewer.canvas.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  if (dragged(event) || press || picking !== null || blendPreview?.applied) return;
+  viewMenu.replaceChildren(
+    ...viewActions(event.clientX, event.clientY).map(([label, run]) => {
+      const button = globalThis.document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        viewMenu.hidden = true;
+        run();
+      });
+      return button;
+    }),
+  );
+  viewMenu.hidden = false;
+  viewMenu.style.left = `${Math.min(event.clientX, window.innerWidth - viewMenu.offsetWidth - 4)}px`;
+  viewMenu.style.top = `${Math.min(event.clientY, window.innerHeight - viewMenu.offsetHeight - 4)}px`;
+});
+globalThis.document.addEventListener("pointerdown", (event) => {
+  if (!viewMenu.contains(event.target as Node)) viewMenu.hidden = true;
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") viewMenu.hidden = true;
 });
 
 window.addEventListener("keydown", (event) => {
@@ -3752,9 +3867,9 @@ function openTool(number: number | null): void {
   const kind = (tool?.["kind"] as { type: string; thread?: string } | undefined) ?? { type: "end_mill" };
   element<HTMLSelectElement>("tool-kind").value = kind.type;
   if (kind.thread) element<HTMLSelectElement>("tool-thread").value = kind.thread;
-  toolField("tool-diameter").value = String(shown(Number(tool?.["diameter"] ?? 10)));
+  toolField("tool-diameter").value = tool ? String(shown(Number(tool["diameter"]))) : inInches() ? "0.375" : "10";
   toolField("tool-rpm").value = String(tool?.["rpm"] ?? 8000);
-  toolField("tool-feed").value = String(shown(Number(tool?.["feed"] ?? 1000)));
+  toolField("tool-feed").value = tool ? String(shown(Number(tool["feed"]))) : inInches() ? "40" : "1000";
   toolField("tool-description").value = String(tool?.["description"] ?? "");
   // The assembly the checks use now: measured, or typical for the kind.
   const assembly = number === null ? undefined : current.tool_assemblies?.[String(number)];
@@ -4084,9 +4199,17 @@ let paletteShown: PaletteItem[] = [];
 let paletteIndex = 0;
 
 function buttonLabel(button: HTMLButtonElement): string {
-  const own = (button.querySelector("span")?.textContent ?? button.firstChild?.textContent ?? "").trim();
+  // Menu entries are an icon and words; ribbon tools put the words in a span.
+  const own = (button.querySelector("span")?.textContent ?? button.textContent ?? "").trim();
   if (own) return own;
   return (button.title || button.id).replace(/\s*\([^)]*\)\s*$/, "").trim();
+}
+
+/** `sketch.add_point` as "Sketch: add point". */
+function readableCommand(name: string): string {
+  const [area = "", action = ""] = name.split(".");
+  const words = action.replaceAll("_", " ");
+  return `${area.charAt(0).toUpperCase()}${area.slice(1)}: ${words}`;
 }
 
 async function buildPalette(): Promise<PaletteItem[]> {
@@ -4105,9 +4228,9 @@ async function buildPalette(): Promise<PaletteItem[]> {
     if (commandButtons[spec.name]) continue;
     const args = spec.args.map((arg) => (arg.required ? arg.name : `${arg.name}?`)).join(", ");
     items.push({
-      label: spec.name,
+      label: readableCommand(spec.name),
       detail: firstSentence(spec.description),
-      keywords: [],
+      keywords: [spec.name],
       button: null,
       note: text.paletteNoForm(args || text.paletteNoArgs),
     });
