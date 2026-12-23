@@ -1457,6 +1457,16 @@ span.ribbon-label {
   cursor: pointer;
 }
 
+/* Home sits on the view cube's upper left corner. */
+.cube-home {
+  position: absolute;
+  top: 6px;
+  right: 94px;
+  z-index: 6;
+  width: 26px;
+  height: 26px;
+}
+
 /* Command dialogs sit under the view cube. */
 .dialog {
   top: 124px;
