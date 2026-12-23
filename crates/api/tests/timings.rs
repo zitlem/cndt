@@ -281,10 +281,6 @@ fn timings() {
     large.exec("cam.set_stock", json!({"side": 2, "top": 2, "bottom": 2}));
     large.exec("cam.add_setup", json!({"side": "bottom"}));
     large.exec("cam.add_operation", json!({"setup": 0, "type": "face"}));
-    large.exec(
-        "cam.add_operation",
-        json!({"setup": 0, "type": "contour", "face": "f0/end/0"}),
-    );
     for floor in floors.iter().take(10) {
         large.exec(
             "cam.add_operation",
