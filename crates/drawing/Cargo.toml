@@ -1,0 +1,17 @@
+[package]
+name = "cndt-drawing"
+description = "Layer 3: drawing sheets from the part, written as SVG, PDF and DXF"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cndt-geom.workspace = true
+cndt-kernel.workspace = true
+cndt-model.workspace = true
+cndt-sketch.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

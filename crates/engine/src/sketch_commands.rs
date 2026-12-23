@@ -240,6 +240,36 @@ pub enum SketchEdit {
         /// Where it ends.
         end: PointRef,
     },
+    /// Adds a regular polygon: lines round a construction circle, held
+    /// regular by constraints (decision 0063).
+    AddPolygon {
+        /// Its centre.
+        center: PointRef,
+        /// Where its first corner is.
+        corner: Point2,
+        /// How many sides, 3 to 64.
+        sides: u32,
+    },
+    /// Adds text in the single-line font (decision 0064).
+    AddText {
+        /// Where its baseline starts.
+        at: PointRef,
+        /// What it says.
+        text: String,
+        /// The height of a capital in millimetres.
+        height: f64,
+        /// Degrees anticlockwise.
+        angle: f64,
+    },
+    /// Adds an ellipse.
+    AddEllipse {
+        /// Its centre.
+        center: PointRef,
+        /// The end of its first semi-axis.
+        major: PointRef,
+        /// The other semi-axis, in millimetres.
+        minor: f64,
+    },
     /// Adds a circle, creating its centre if needed.
     AddCircle {
         /// The centre.
@@ -383,6 +413,9 @@ impl SketchEdit {
             Self::AddRectangle { .. } => "sketch.add_rectangle",
             Self::AddSlot { .. } => "sketch.add_slot",
             Self::AddSpline { .. } => "sketch.add_spline",
+            Self::AddPolygon { .. } => "sketch.add_polygon",
+            Self::AddEllipse { .. } => "sketch.add_ellipse",
+            Self::AddText { .. } => "sketch.add_text",
             Self::Trim { .. } => "sketch.trim",
             Self::Offset { .. } => "sketch.offset",
             Self::Mirror { .. } => "sketch.mirror",
@@ -408,6 +441,9 @@ impl SketchEdit {
             Self::AddRectangle { .. } => "Add rectangle",
             Self::AddSlot { .. } => "Add slot",
             Self::AddSpline { .. } => "Add spline",
+            Self::AddPolygon { .. } => "Add polygon",
+            Self::AddEllipse { .. } => "Add ellipse",
+            Self::AddText { .. } => "Add text",
             Self::Trim { .. } => "Trim",
             Self::Offset { .. } => "Offset",
             Self::Mirror { .. } => "Mirror",
@@ -432,6 +468,49 @@ impl SketchEdit {
                 let start = point(sketch, start)?;
                 let end = point(sketch, end)?;
                 sketch.add_line(start, end)?;
+            }
+            Self::AddPolygon {
+                center,
+                corner,
+                sides,
+            } => {
+                let center = point(sketch, center)?;
+                add_polygon(sketch, center, corner, sides, &SolveOptions::default())?;
+            }
+            Self::AddText {
+                at,
+                ref text,
+                height,
+                angle,
+            } => {
+                let at = point(sketch, at)?;
+                sketch.add(
+                    Geometry::Text {
+                        at,
+                        text: text.clone(),
+                        height,
+                        angle,
+                    },
+                    false,
+                )?;
+            }
+            Self::AddEllipse {
+                center,
+                major,
+                minor,
+            } => {
+                let center = point(sketch, center)?;
+                let major = point(sketch, major)?;
+                if let (Some(c), Some(m)) = (sketch.point(center), sketch.point(major))
+                    && c.distance(m) <= 1e-9
+                {
+                    return Err(SketchError::BadValue {
+                        kind: "semi-axis",
+                        value: 0.0,
+                        expected: "more than zero",
+                    });
+                }
+                sketch.add_ellipse(center, major, minor)?;
             }
             Self::AddCircle { center, radius } => {
                 let center = point(sketch, center)?;
@@ -546,6 +625,69 @@ impl SketchEdit {
 
 /// Draws a slot between two end centres. The ends are counter-clockwise
 /// arcs, so the profile detector sees one closed loop.
+/// A regular polygon: every corner on a construction circle round `center`
+/// and every side the same length.
+fn add_polygon(
+    sketch: &mut Sketch,
+    center: EntityId,
+    corner: Point2,
+    sides: u32,
+    options: &SolveOptions,
+) -> Result<(), SketchError> {
+    if !(3..=64).contains(&sides) {
+        return Err(SketchError::BadValue {
+            kind: "polygon sides",
+            value: f64::from(sides),
+            expected: "3 to 64",
+        });
+    }
+    let middle = sketch
+        .point(center)
+        .ok_or(SketchError::UnknownEntity(center))?;
+    let radius = middle.distance(corner);
+    if radius.is_nan() || radius <= 1e-9 {
+        return Err(SketchError::BadValue {
+            kind: "polygon radius",
+            value: radius,
+            expected: "more than zero",
+        });
+    }
+    let circle = sketch.add_circle(center, radius)?;
+    sketch.set_construction(circle, true)?;
+    // The first corner turned round the centre, with the same sine and
+    // cosine on every platform.
+    let (x, y) = (corner.x - middle.x, corner.y - middle.y);
+    let mut points = Vec::new();
+    for k in 0..sides {
+        let (sin, cos) = cndt_geom::trig::sin_cos_degrees(360.0 * f64::from(k) / f64::from(sides));
+        points.push(sketch.add_point(Point2::new(
+            middle.x + x * cos - y * sin,
+            middle.y + x * sin + y * cos,
+        ))?);
+    }
+    let mut lines = Vec::new();
+    for (i, &a) in points.iter().enumerate() {
+        let b = points.get((i + 1) % points.len()).copied().unwrap_or(a);
+        lines.push(sketch.add_line(a, b)?);
+    }
+    for &p in &points {
+        sketch.add_constraint(
+            Constraint::PointOnCurve {
+                point: p,
+                curve: circle,
+            },
+            options,
+        )?;
+    }
+    // One fewer than the sides: the last follows from the circle.
+    for pair in lines.windows(2) {
+        if let [a, b] = *pair {
+            sketch.add_constraint(Constraint::Equal { a, b }, options)?;
+        }
+    }
+    Ok(())
+}
+
 fn add_slot(
     sketch: &mut Sketch,
     from: Point2,

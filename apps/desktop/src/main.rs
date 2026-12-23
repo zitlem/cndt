@@ -102,6 +102,15 @@ fn body_mesh(state: State<'_, AppState>) -> Result<Response, String> {
 }
 
 #[tauri::command(async)]
+fn assembly_mesh(state: State<'_, AppState>) -> Result<Response, String> {
+    state
+        .api()
+        .assembly_mesh()
+        .map(Response::new)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command(async)]
 fn other_body_mesh(state: State<'_, AppState>, feature: u32) -> Result<Response, String> {
     state
         .api()
@@ -257,6 +266,7 @@ fn main() {
             step_preview,
             body_mesh,
             other_body_mesh,
+            assembly_mesh,
             body_edges,
             toolpath_preview,
             simulation_mesh,

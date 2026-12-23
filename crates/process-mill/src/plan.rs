@@ -42,6 +42,17 @@ pub fn plan_setup_with(
         None => cam.setups.first().ok_or(CamError::NoSetups)?,
     };
     let mut planned = plan_entry(document, rebuilt, kernel, entry, cancel)?;
+    if let Some(tilt) = entry.setup.tilt.filter(|t| t.table) {
+        let mut steps = vec![Step::Event(Event::Home)];
+        steps.extend(tilt_steps(tilt));
+        planned.program.operations.insert(
+            0,
+            Operation {
+                name: format!("Table to A{} C{}", round3(tilt.a), round3(tilt.c)),
+                steps,
+            },
+        );
+    }
     // A side the table turns to: turn it there first, whatever B was.
     if let Some(angle) = entry.setup.index {
         planned.program.operations.insert(
@@ -150,6 +161,14 @@ pub fn plan_setups_with(
                 angle,
             }));
             format!("Table to B{} for {}", round3(angle), def.name)
+        } else if let Some(tilt) = def.tilt.filter(|t| t.table) {
+            steps.extend(tilt_steps(tilt));
+            format!(
+                "Table to A{} C{} for {}",
+                round3(tilt.a),
+                round3(tilt.c),
+                def.name
+            )
         } else {
             steps.push(Step::Event(Event::Comment {
                 text: format!(
@@ -183,15 +202,16 @@ pub(super) fn plan_entry(
     entry: &cndt_model::cam::SetupEntry,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Planned, CamError> {
+    // Planned by their own planners; milling them flat would mislead.
+    if entry.setup.wrap.is_some() {
+        return Err(CamError::Contour(String::from(
+            "a wrapped setup has no flat toolpath to draw or simulate: verify or post it",
+        )));
+    }
     let rebuilt = setup_body(rebuilt, entry.setup.body)?;
     let rebuilt = rebuilt.as_ref();
     // A side setup is planned on the part turned so that side is on top.
-    let world = world(
-        document,
-        rebuilt,
-        kernel,
-        turn_of(entry.setup.side, entry.setup.angle),
-    )?;
+    let world = world(document, rebuilt, kernel, turn_for(&entry.setup))?;
     let (document, rebuilt) = (world.document.as_ref(), world.rebuilt.as_ref());
     let cam = document.cam();
     let setup = Setup::from_def(&entry.setup, rebuilt).ok_or(CamError::NoPart)?;
@@ -234,6 +254,10 @@ pub(super) fn plan_entry(
                 trochoidal,
                 adaptive,
                 step,
+                compensation,
+                lead,
+                lead_size,
+                entry: down,
             } => {
                 if step.is_some() && !(trochoidal || adaptive) {
                     return Err(CamError::Contour(String::from(
@@ -270,8 +294,20 @@ pub(super) fn plan_entry(
                         after,
                         trochoidal: trochoidal.then_some(step),
                         adaptive: adaptive.then_some(step),
+                        compensation,
+                        approach: Approach {
+                            lead,
+                            size: lead_size,
+                            entry: down,
+                        },
                     },
                 )?;
+                if down == EntryStyle::Plunge {
+                    notes.push(String::from(
+                        "A pocket plunges straight down: its end mill must be able to cut on \
+                         its end (centre cutting).",
+                    ));
+                }
                 let used = planned.steps.iter().find_map(|step| match step {
                     Step::Event(Event::ToolChange { number, .. }) => library.tools.get(number),
                     _ => None,
@@ -285,13 +321,43 @@ pub(super) fn plan_entry(
                 ref face,
                 tool,
                 depth,
+                compensation,
+                lead,
+                lead_size,
+                entry: down,
+                tabs: held,
             } => {
                 program.operations.push(contour(
-                    document, rebuilt, kernel, &setup, &library, face, tool, depth,
+                    document,
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    face,
+                    tool,
+                    depth,
+                    compensation,
+                    Approach {
+                        lead,
+                        size: lead_size,
+                        entry: down,
+                    },
+                    held,
                 )?);
             }
-            OperationDef::Surface { tool, stepover } => {
-                program.operations.push(surface_op(
+            OperationDef::Swarf { ref face, tool } => {
+                program
+                    .operations
+                    .push(lean::swarf(rebuilt, kernel, &setup, &library, face, tool)?);
+            }
+            OperationDef::Surface {
+                tool,
+                stepover,
+                pattern,
+                curves,
+                tilt,
+            } => {
+                let upright = surface_op(
                     rebuilt,
                     kernel,
                     &setup,
@@ -300,7 +366,12 @@ pub(super) fn plan_entry(
                     stepover,
                     raw_top(document, &setup, faced),
                     None,
-                )?);
+                    Shape::of(pattern, curves, document),
+                )?;
+                program.operations.push(match tilt {
+                    Some(degrees) => lean::tilted(upright, &library, degrees)?,
+                    None => upright,
+                });
             }
             OperationDef::Rough {
                 tool,
@@ -320,6 +391,7 @@ pub(super) fn plan_entry(
                         stepdown,
                         allowance,
                     }),
+                    None,
                 )?);
             }
             OperationDef::Waterline { tool, stepdown } => {
@@ -347,6 +419,65 @@ pub(super) fn plan_entry(
                     raw_top(document, &setup, faced),
                     cleared,
                 )?);
+            }
+            OperationDef::Engrave {
+                sketch,
+                depth,
+                tool,
+            } => {
+                let earlier: Vec<&OperationDef> = entry
+                    .setup
+                    .operations
+                    .iter()
+                    .take_while(|o| o.id != op.id)
+                    .map(|o| &o.operation)
+                    .collect();
+                program.operations.push(engrave::engrave(
+                    document,
+                    rebuilt,
+                    &setup,
+                    &library,
+                    sketch,
+                    depth,
+                    tool,
+                    raw_top(document, &setup, faced),
+                    &earlier,
+                )?);
+            }
+            OperationDef::Wire { .. } => {
+                return Err(CamError::Contour(String::from(
+                    "a wire cut belongs in a wire EDM setup",
+                )));
+            }
+            OperationDef::Turn { .. } => {
+                return Err(CamError::Contour(String::from(
+                    "a turning operation belongs in a lathe setup",
+                )));
+            }
+            OperationDef::Probe {
+                ref face,
+                set_offset,
+                tolerance,
+                tool,
+            } => {
+                program.operations.push(probe::probe(
+                    document,
+                    rebuilt,
+                    kernel,
+                    &setup,
+                    &library,
+                    face,
+                    set_offset,
+                    tolerance,
+                    tool,
+                    raw_top(document, &setup, faced),
+                )?);
+                if !notes.iter().any(|n: &String| n.starts_with("Probing")) {
+                    notes.push(String::from(
+                        "Probing calls macros on the control (O9810 to O9833): they must be \
+                         installed and the probe calibrated.",
+                    ));
+                }
             }
             OperationDef::Face { tool } => {
                 program
@@ -384,7 +515,17 @@ pub(super) fn plan_entry(
             round3(angle)
         ));
     }
-    if entry.setup.side == Side::Turned {
+    if let Some(tilt) = entry.setup.tilt {
+        notes.push(format!(
+            "{} is tilted A{} C{}. Set {} at the front-left top corner of the turned part and \
+             check which way A and C turn on the machine before running it.",
+            entry.setup.name,
+            round3(tilt.a),
+            round3(tilt.c),
+            format_args!("G{}", 53 + u32::from(entry.setup.work_offset))
+        ));
+    }
+    if entry.setup.side == Side::Turned && entry.setup.tilt.is_none() {
         notes.push(format!(
             "{} is turned {}° about model Y: its simulation starts from the box round the \
              turned raw stock, not from what the other setups left, so it can show rapids \

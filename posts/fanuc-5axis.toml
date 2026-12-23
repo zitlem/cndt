@@ -1,0 +1,19 @@
+# Fanuc with an A/C trunnion, for machines with tilting and rotating table axes
+# (decision 0075). The fanuc-mill post plus the codes that turn A and C.
+#
+# UNVERIFIED: not run on a real controller. Check which way A and C turn.
+
+[post]
+extends = "fanuc-mill"
+id = "fanuc-5axis"
+name = "Fanuc with an A/C trunnion"
+version = "0.1.0"
+
+[codes]
+index = "G0 {axis}{angle}"
+# Inverse-time feed for wrapping round A (decision 0076).
+wrap_on = "G93"
+wrap_off = "G94"
+# Tool centre point control for leaning the tool (decision 0077).
+tcp_on = "G43.4 H{tool}"
+tcp_off = "G49"

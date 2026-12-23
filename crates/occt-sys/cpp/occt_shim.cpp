@@ -37,11 +37,21 @@
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRepLib.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <GeomAPI_Interpolate.hxx>
+#include <gp_Elips.hxx>
+#include <utility>
 #include <TColgp_HArray1OfPnt.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_JoinType.hxx>
@@ -66,6 +76,7 @@
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -442,6 +453,19 @@ TopoDS_Edge make_edge(const cndt_curve& curve, const gp_Dir& normal) {
         }
         case 2:
             return BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(point(curve.p0), normal), curve.radius)).Edge();
+        case 4: {
+            const gp_Pnt center = point(curve.p0);
+            const gp_Vec first(center, point(curve.p1));
+            double major = first.Magnitude();
+            double minor = curve.radius;
+            gp_Dir x(first);
+            // The kernel wants the longer semi-axis first.
+            if (minor > major) {
+                x = gp_Dir(gp_Vec(normal).Crossed(first));
+                std::swap(major, minor);
+            }
+            return BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(center, normal, x), major, minor)).Edge();
+        }
         case 3: {
             if (curve.points == nullptr || curve.point_count < 3) {
                 throw Standard_Failure("a spline needs at least three points");
@@ -841,6 +865,179 @@ int cndt_occt_loft(
     }
 }
 
+// Surface bodies (decision 0078). `kind`: 0 the curves, one wire, swept by
+// v[0..3]; 1 the wire turned about the axis v[0..6] by v[6] degrees; 2 a skin
+// through the sections' wires; 3 the flat face the loops bound; 4 the bodies
+// sewn together; 5 bodies[0] cut by the loops' outline swept v[0] both ways
+// along the first normal (v[1] not zero keeps what is inside); 6 bodies[0]
+// thickened by v[0]. `solid` is set when the result is a solid.
+int cndt_occt_surface(
+    int kind,
+    const cndt_curve* curves,
+    std::size_t curve_count,
+    const std::uint32_t* sizes,
+    std::size_t size_count,
+    const double* normals,
+    const double* v,
+    const cndt_shape* const* bodies,
+    std::size_t body_count,
+    cndt_shape** out,
+    int* solid,
+    char* err,
+    std::size_t err_len) {
+    if (v == nullptr || out == nullptr || solid == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *solid = 0;
+    try {
+        silence_console_output();
+        // One open or closed wire from curves in running order.
+        auto wire_of = [&](std::size_t from, std::size_t count, const gp_Dir& normal, TopoDS_Wire& wire) {
+            BRepBuilderAPI_MakeWire make;
+            for (std::size_t k = from; k < from + count && k < curve_count; ++k) {
+                make.Add(make_edge(curves[k], normal));
+                if (!make.IsDone()) {
+                    return false;
+                }
+            }
+            if (count == 0 || !make.IsDone()) {
+                return false;
+            }
+            wire = make.Wire();
+            return true;
+        };
+        auto direction = [&](std::size_t s) {
+            return gp_Dir(normals[3 * s], normals[3 * s + 1], normals[3 * s + 2]);
+        };
+        const bool drawn = kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 5;
+        if (drawn && (curves == nullptr || sizes == nullptr || normals == nullptr || size_count == 0)) {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        if (kind >= 4 && (bodies == nullptr || body_count == 0)) {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        TopoDS_Shape result;
+        if (kind == 0 || kind == 1) {
+            TopoDS_Wire wire;
+            if (!wire_of(0, curve_count, direction(0), wire)) {
+                set_error(err, err_len, "the outline is not connected");
+                return kModelFailed;
+            }
+            if (kind == 0) {
+                result = BRepPrimAPI_MakePrism(wire, gp_Vec(v[0], v[1], v[2])).Shape();
+            } else {
+                const gp_Ax1 axis(gp_Pnt(v[0], v[1], v[2]), gp_Dir(v[3], v[4], v[5]));
+                result = BRepPrimAPI_MakeRevol(wire, axis, v[6] * M_PI / 180.0).Shape();
+            }
+        } else if (kind == 2) {
+            BRepOffsetAPI_ThruSections loft(Standard_False, Standard_False);
+            std::size_t offset = 0;
+            for (std::size_t s = 0; s < size_count; ++s) {
+                TopoDS_Wire wire;
+                if (!wire_of(offset, sizes[s], direction(s), wire)) {
+                    set_error(err, err_len, "a section is not connected");
+                    return kModelFailed;
+                }
+                loft.AddWire(wire);
+                offset += sizes[s];
+            }
+            loft.CheckCompatibility(Standard_True);
+            loft.Build();
+            if (!loft.IsDone()) {
+                set_error(err, err_len, "no surface can be made through these sections");
+                return kModelFailed;
+            }
+            result = loft.Shape();
+        } else if (kind == 3 || kind == 5) {
+            std::vector<TopoDS_Edge> edges;
+            TopoDS_Face face;
+            const int made = make_profile_face(
+                curves, curve_count, sizes, size_count, direction(0), edges, face, err, err_len);
+            if (made != kOk) {
+                return made;
+            }
+            if (kind == 3) {
+                result = face;
+            } else {
+                const gp_Vec along = gp_Vec(direction(0)) * v[0];
+                gp_Trsf back;
+                back.SetTranslation(-along);
+                const TopoDS_Shape start = BRepBuilderAPI_Transform(face, back, Standard_True).Shape();
+                const TopoDS_Shape tool = BRepPrimAPI_MakePrism(start, along * 2.0).Shape();
+                if (v[1] != 0.0) {
+                    result = BRepAlgoAPI_Common(bodies[0]->shape, tool).Shape();
+                } else {
+                    result = BRepAlgoAPI_Cut(bodies[0]->shape, tool).Shape();
+                }
+            }
+        } else if (kind == 4) {
+            BRepBuilderAPI_Sewing sewing(1.0e-3);
+            for (std::size_t i = 0; i < body_count; ++i) {
+                sewing.Add(bodies[i]->shape);
+            }
+            sewing.Perform();
+            result = sewing.SewedShape();
+            if (sewing.NbFreeEdges() == 0 && !result.IsNull() && result.ShapeType() == TopAbs_SHELL) {
+                TopoDS_Solid closed = BRepBuilderAPI_MakeSolid(TopoDS::Shell(result)).Solid();
+                BRepLib::OrientClosedSolid(closed);
+                result = closed;
+                *solid = 1;
+            } else if (result.IsNull() || result.ShapeType() == TopAbs_COMPOUND) {
+                set_error(err, err_len, "these surfaces do not meet edge to edge");
+                return kModelFailed;
+            }
+        } else if (kind == 6) {
+            BRepOffsetAPI_MakeThickSolid thick;
+            thick.MakeThickSolidBySimple(bodies[0]->shape, v[0]);
+            if (!thick.IsDone()) {
+                set_error(err, err_len, "the surface cannot be thickened by that much");
+                return kModelFailed;
+            }
+            TopExp_Explorer found(thick.Shape(), TopAbs_SOLID);
+            if (!found.More()) {
+                set_error(err, err_len, "thickening made no solid");
+                return kModelFailed;
+            }
+            TopoDS_Solid body = TopoDS::Solid(found.Current());
+            BRepLib::OrientClosedSolid(body);
+            result = body;
+            *solid = 1;
+        } else {
+            set_error(err, err_len, "bad argument");
+            return kBadArgument;
+        }
+        TopTools_IndexedMapOfShape faces;
+        if (!result.IsNull()) {
+            TopExp::MapShapes(result, TopAbs_FACE, faces);
+        }
+        if (faces.IsEmpty()) {
+            set_error(err, err_len, "nothing is left of the surface");
+            return kModelFailed;
+        }
+        if (!BRepCheck_Analyzer(result).IsValid()) {
+            set_error(err, err_len, "the operation produced an invalid surface");
+            return kModelFailed;
+        }
+        auto shape = std::make_unique<cndt_shape>();
+        shape->shape = result;
+        *out = shape.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (const std::exception& exception) {
+        set_error(err, err_len, exception.what());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 // Revolves a planar profile about an axis in its plane. The loops are as for
 // `cndt_occt_extrude`; the axis is a point and a direction, and `angle` is in
 // degrees, more than 0 up to 360 (a full turn leaves no caps).
@@ -1102,6 +1299,51 @@ int cndt_occt_mesh_shape(
 // The plane of face `face` (0-based, in the face-map order the history
 // uses): a point on it and its outward normal. Fails with kModelFailed if
 // the face is not flat.
+// The axis and radius of cylindrical face `face`: out is a point on the
+// axis, the axis direction, and the radius.
+int cndt_occt_face_cylinder(
+    const cndt_shape* shape,
+    std::uint32_t face,
+    double out[7],
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || out == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    try {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, map);
+        const int index = static_cast<int>(face) + 1;
+        if (index < 1 || index > map.Extent()) {
+            set_error(err, err_len, "no such face");
+            return kBadArgument;
+        }
+        const BRepAdaptor_Surface surface(TopoDS::Face(map(index)));
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            set_error(err, err_len, "the face is not round");
+            return kModelFailed;
+        }
+        const gp_Cylinder cylinder = surface.Cylinder();
+        const gp_Pnt at = cylinder.Location();
+        const gp_Dir axis = cylinder.Axis().Direction();
+        out[0] = at.X();
+        out[1] = at.Y();
+        out[2] = at.Z();
+        out[3] = axis.X();
+        out[4] = axis.Y();
+        out[5] = axis.Z();
+        out[6] = cylinder.Radius();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 int cndt_occt_face_plane(
     const cndt_shape* shape,
     std::uint32_t face,
@@ -1129,6 +1371,11 @@ int cndt_occt_face_plane(
         }
         const gp_Pln plane = surface.Plane();
         gp_Dir normal = plane.Axis().Direction();
+        // The surface's normal is X cross Y, which runs against the axis of
+        // a left-handed frame (as a chamfer's plane can be).
+        if (!plane.Position().Direct()) {
+            normal.Reverse();
+        }
         if (f.Orientation() == TopAbs_REVERSED) {
             normal.Reverse();
         }
@@ -1636,6 +1883,149 @@ int cndt_occt_face_prism(
     }
 }
 
+// The solid of `shape` that holds `point` strictly inside it. Returns
+// kModelFailed with "no solid there" when none does.
+//
+// History sources: input face `i` is `i`.
+int cndt_occt_solid_at(
+    const cndt_shape* shape,
+    const double* point_in,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || point_in == nullptr || out == nullptr || history == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        for (TopExp_Explorer it(shape->shape, TopAbs_SOLID); it.More(); it.Next()) {
+            BRepClass3d_SolidClassifier where(it.Current());
+            where.Perform(point(point_in), 1e-7);
+            if (where.State() != TopAbs_IN) {
+                continue;
+            }
+            TopTools_IndexedMapOfShape map;
+            TopExp::MapShapes(it.Current(), TopAbs_FACE, map);
+            auto record = std::make_unique<cndt_history>();
+            for (int i = 1; i <= inputs.Extent(); ++i) {
+                const int same = map.FindIndex(inputs(i));
+                if (same > 0) {
+                    record->pairs.push_back(static_cast<std::uint32_t>(i - 1));
+                    record->pairs.push_back(static_cast<std::uint32_t>(same - 1));
+                }
+            }
+            auto made = std::make_unique<cndt_shape>();
+            made->shape = it.Current();
+            *out = made.release();
+            *history = record.release();
+            return kOk;
+        }
+        set_error(err, err_len, "no solid there");
+        return kModelFailed;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
+// Slopes the listed faces by `angle` radians about where each meets the
+// neutral plane through `point` with unit normal `pull`. A positive angle
+// takes material away on the side of the plane `pull` points to.
+//
+// History sources: input face `i` is `i`.
+int cndt_occt_draft(
+    const cndt_shape* shape,
+    const std::uint32_t* list,
+    std::size_t count,
+    const double* point_in,
+    const double* pull,
+    double angle,
+    cndt_shape** out,
+    cndt_history** history,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || list == nullptr || count == 0 || point_in == nullptr ||
+        pull == nullptr || out == nullptr || history == nullptr) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *out = nullptr;
+    *history = nullptr;
+    try {
+        silence_console_output();
+        TopTools_IndexedMapOfShape inputs;
+        TopExp::MapShapes(shape->shape, TopAbs_FACE, inputs);
+        const gp_Dir direction(pull[0], pull[1], pull[2]);
+        const gp_Pln neutral(point(point_in), direction);
+        const char* refusal =
+            "those faces could not be drafted: each must be flat or round about the pull "
+            "direction, and the slope must not fold the part";
+        BRepOffsetAPI_DraftAngle algo(shape->shape);
+        for (std::size_t k = 0; k < count; ++k) {
+            const int f = static_cast<int>(list[k]) + 1;
+            if (f < 1 || f > inputs.Extent()) {
+                set_error(err, err_len, "no such face");
+                return kBadArgument;
+            }
+            algo.Add(TopoDS::Face(inputs(f)), direction, angle, neutral);
+            if (!algo.AddDone()) {
+                set_error(err, err_len, refusal);
+                return kModelFailed;
+            }
+        }
+        algo.Build();
+        if (!algo.IsDone()) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        const TopoDS_Shape result = algo.Shape();
+        if (!is_valid_solid(result, err, err_len)) {
+            set_error(err, err_len, refusal);
+            return kModelFailed;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(result, TopAbs_FACE, map);
+        auto record = std::make_unique<cndt_history>();
+        for (int i = 1; i <= inputs.Extent(); ++i) {
+            const TopoDS_Shape& face = inputs(i);
+            const int same = map.FindIndex(face);
+            std::vector<std::uint32_t> targets;
+            if (same > 0) {
+                targets.push_back(static_cast<std::uint32_t>(same - 1));
+            } else {
+                const int moved = map.FindIndex(algo.ModifiedShape(face));
+                if (moved > 0) {
+                    targets.push_back(static_cast<std::uint32_t>(moved - 1));
+                }
+            }
+            for (const std::uint32_t t : targets) {
+                record->pairs.push_back(static_cast<std::uint32_t>(i - 1));
+                record->pairs.push_back(t);
+            }
+        }
+        auto made = std::make_unique<cndt_shape>();
+        made->shape = result;
+        *out = made.release();
+        *history = record.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 // Removes the listed faces (face-map numbers) and extends their neighbours to
 // close the gap.
 //
@@ -1867,6 +2257,82 @@ void cndt_occt_polylines_view(
 // Every edge of `shape` as a polyline within `deflection` of the true curve,
 // in edge-map order (the order `cndt_occt_edges` uses). A degenerate edge
 // has no points.
+// Samples every edge of `compound` (a hidden line result, flat in XY) into
+// `lines`.
+void append_flat_edges(const TopoDS_Shape& compound, double deflection, cndt_polylines& lines) {
+    if (compound.IsNull()) {
+        return;
+    }
+    BRepLib::BuildCurves3d(compound);
+    for (TopExp_Explorer it(compound, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        GCPnts_QuasiUniformDeflection sample(curve, deflection);
+        if (!sample.IsDone() || sample.NbPoints() < 2) {
+            continue;
+        }
+        for (int k = 1; k <= sample.NbPoints(); ++k) {
+            const gp_Pnt p = sample.Value(k);
+            lines.points.push_back(static_cast<float>(p.X()));
+            lines.points.push_back(static_cast<float>(p.Y()));
+            lines.points.push_back(static_cast<float>(p.Z()));
+        }
+        lines.counts.push_back(static_cast<std::uint32_t>(sample.NbPoints()));
+    }
+}
+
+// The edges of `shape` seen from the direction `toward` (from the part to the
+// viewer), with `right` to the right: those in view and those behind.
+int cndt_occt_hidden_lines(
+    const cndt_shape* shape,
+    const double* toward,
+    const double* right,
+    double deflection,
+    cndt_polylines** visible,
+    cndt_polylines** hidden,
+    char* err,
+    std::size_t err_len) {
+    if (shape == nullptr || toward == nullptr || right == nullptr || visible == nullptr ||
+        hidden == nullptr || !(deflection > 0.0)) {
+        set_error(err, err_len, "bad argument");
+        return kBadArgument;
+    }
+    *visible = nullptr;
+    *hidden = nullptr;
+    try {
+        silence_console_output();
+        const gp_Ax2 view(
+            gp_Pnt(0.0, 0.0, 0.0),
+            gp_Dir(toward[0], toward[1], toward[2]),
+            gp_Dir(right[0], right[1], right[2]));
+        Handle(HLRBRep_Algo) algo = new HLRBRep_Algo();
+        algo->Add(shape->shape);
+        algo->Projector(HLRAlgo_Projector(view));
+        algo->Update();
+        algo->Hide();
+        HLRBRep_HLRToShape result(algo);
+        auto seen = std::make_unique<cndt_polylines>();
+        auto behind = std::make_unique<cndt_polylines>();
+        append_flat_edges(result.VCompound(), deflection, *seen);
+        append_flat_edges(result.Rg1LineVCompound(), deflection, *seen);
+        append_flat_edges(result.OutLineVCompound(), deflection, *seen);
+        append_flat_edges(result.HCompound(), deflection, *behind);
+        append_flat_edges(result.OutLineHCompound(), deflection, *behind);
+        *visible = seen.release();
+        *hidden = behind.release();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(err, err_len, failure.GetMessageString());
+        return kKernelError;
+    } catch (...) {
+        set_error(err, err_len, "unknown C++ exception");
+        return kKernelError;
+    }
+}
+
 int cndt_occt_edge_polylines(
     const cndt_shape* shape,
     double deflection,

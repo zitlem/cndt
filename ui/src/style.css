@@ -390,7 +390,8 @@ button:disabled {
 .toast {
   position: fixed;
   right: 20px;
-  bottom: 40px;
+  bottom: 132px;
+  z-index: 7;
   max-width: 460px;
   padding: 12px 14px;
   border: 1px solid var(--warning-border);
@@ -952,9 +953,10 @@ button:disabled {
   font-weight: 600;
 }
 
+/* The machine's name stays readable; buttons that do not fit wrap. */
 .setup-list .head select {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 9rem;
+  min-width: 9rem;
 }
 
 .setup-list .ops {
@@ -1475,9 +1477,12 @@ span.ribbon-label {
   height: 26px;
 }
 
-/* Command dialogs sit under the view cube. */
+/* Command dialogs sit under the view cube. A tall one scrolls rather than
+   losing its buttons below the window. */
 .dialog {
   top: 124px;
+  max-height: calc(100% - 136px);
+  overflow-y: auto;
 }
 
 .nav-bar {
@@ -1579,6 +1584,78 @@ span.ribbon-label {
 .report-dialog {
   width: min(560px, calc(100% - 24px));
   max-height: calc(100% - 190px);
+}
+
+.drawing-dialog {
+  width: min(900px, calc(100% - 24px));
+  max-height: calc(100% - 136px);
+  overflow: auto;
+}
+
+.drawing-sheet {
+  width: 100%;
+  /* Icons are 20 px high; the sheet takes its height from its paper. */
+  height: auto;
+  flex: none;
+  background: var(--paper);
+}
+
+.drawing-sheet path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-width: 0.3;
+}
+
+.drawing-sheet path.hidden {
+  stroke-width: 0.18;
+  stroke-dasharray: 2 1;
+}
+
+.drawing-sheet path.thin {
+  stroke-width: 0.18;
+}
+
+.drawing-sheet path.center {
+  stroke-width: 0.18;
+  stroke-dasharray: 6 1 1 1;
+}
+
+.drawing-sheet path.border {
+  stroke-width: 0.5;
+}
+
+.drawing-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.drawing-form .dialog-buttons {
+  grid-column: 1 / -1;
+}
+
+.assembly-dialog {
+  width: min(720px, calc(100% - 24px));
+  overflow: auto;
+}
+
+.assembly-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assembly-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 0;
+}
+
+.assembly-list input {
+  width: 58px;
 }
 
 .report-head {
@@ -1985,4 +2062,10 @@ span.ribbon-label {
 
 .view-menu[hidden] {
   display: none;
+}
+
+.nav-bar select {
+  font: inherit;
+  font-size: 12px;
+  max-width: 9rem;
 }

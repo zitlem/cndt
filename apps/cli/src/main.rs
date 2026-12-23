@@ -24,7 +24,8 @@ other:
   post <file.cndt> [post] [setup] [--machine <id>] [--setups <id,id,...>] [--override]
        [--prove-out <mm>]
                                             print G-code for a setup (post: fanuc-mill, haas-mill,
-                                            linuxcnc-mill, siemens-mill, mazak-smoothg or grbl; setup id); with a
+                                            linuxcnc-mill, mach3-mill, mach4-mill, siemens-mill, mazak-smoothg or grbl;
+                                            setup id); with a
                                             machine (mazak-hcn-5000), check its limits first; with
                                             --setups, several sides in one program; a program
                                             verification finds problems in is refused unless
@@ -35,6 +36,7 @@ other:
                                             (work offsets, zero, stock, tools, cutting time and every
                                             verification finding); to out.html, or to the terminal
   export <file.cndt> <out.step|out.stl>     write the part as STEP or STL
+  drawing <file.cndt> <out.pdf|.svg|.dxf>   write the drawing sheet
   info <file.step>                          show the topology and size of a STEP file
   api                                       answer JSON requests on stdin, one per line
   backplot <program.nc> [inch]              read an outside G-code program
@@ -117,6 +119,7 @@ fn main() -> ExitCode {
         ["commands"] => commands(),
         ["info", path] => info(Path::new(path)),
         ["export", path, out] => export(Path::new(path), Path::new(out)),
+        ["drawing", path, out] => drawing(Path::new(path), Path::new(out)),
         ["post", path] => post(Path::new(path), "fanuc-mill", &target, None),
         ["post", path, id] => post(Path::new(path), id, &target, None),
         ["post", path, id, setup] => match setup.parse::<u32>() {
@@ -259,6 +262,17 @@ fn export(path: &Path, out: &Path) -> Result<(), String> {
         out.display(),
         result["format"].as_str().unwrap_or_default()
     );
+    Ok(())
+}
+
+fn drawing(path: &Path, out: &Path) -> Result<(), String> {
+    let mut api = Api::new();
+    open(&mut api, path)?;
+    let result = call(&mut api, &json!({"method": "export_drawing", "path": out}))?;
+    println!("wrote {}", out.display());
+    for note in result["notes"].as_array().into_iter().flatten() {
+        println!("note: {}", note.as_str().unwrap_or_default());
+    }
     Ok(())
 }
 

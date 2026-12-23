@@ -17,15 +17,19 @@
 //!   at once instead of producing wrong G-code.
 //! - Output is deterministic: the same program and post give the same bytes.
 
+mod lathe;
 mod readback;
 mod script;
+mod wire;
+pub use lathe::{LatheCodes, LatheDefinition, LathePost, LathePrograms, LiveCodes};
 pub use readback::{ReadError, UNKNOWN_HEIGHT, check_clear, read_back};
+pub use wire::{WireCodes, WireDefinition, WirePost};
 
 use std::fmt;
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Program, SpindleDirection, Step,
-    ToolpathError,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, ProbeAction, ProbeFeature,
+    Program, SpindleDirection, Step, ToolpathError,
 };
 use cndt_geom::Point3;
 use serde::Deserialize;
@@ -50,10 +54,39 @@ pub struct PostDefinition {
     /// into rapid and feed moves, and cannot tap.
     #[serde(default)]
     pub cycles: Option<Cycles>,
+    /// Touch probe cycles (decision 0071). A post without them refuses a
+    /// program that probes.
+    #[serde(default)]
+    pub probe: Option<ProbeCodes>,
     /// A Rhai script that rewrites blocks and adds header comments
     /// (decision 0037).
     #[serde(default)]
     pub script: Option<String>,
+}
+
+/// Templates for touch probing. `{x}`, `{y}`, `{z}` are positions, `{at}` a
+/// nominal face, `{diameter}` a bore, `{action}` the `set` or `check` words.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeCodes {
+    /// Switches the probe on.
+    pub on: Vec<String>,
+    /// Switches it off.
+    pub off: Vec<String>,
+    /// A protected positioning move: `{x}`, `{y}`, `{z}`, `{feed}`.
+    pub travel: String,
+    /// A face square to X: `{at}`, `{action}`.
+    pub surface_x: String,
+    /// A face square to Y.
+    pub surface_y: String,
+    /// A face square to Z.
+    pub surface_z: String,
+    /// A hole from its axis: `{diameter}`, `{action}`.
+    pub bore: String,
+    /// Writes a work offset: `{offset}`, 1 being G54.
+    pub set: String,
+    /// Checks a size: `{tolerance}`.
+    pub check: String,
 }
 
 /// The words for each unit system (decision 0055). `{units}` in a start line
@@ -66,6 +99,14 @@ pub struct UnitCodes {
     /// Such as `G20`. It must make feed rates inches per minute too.
     pub inch: String,
 }
+
+/// Written in the header of a program that uses cutter compensation.
+const COMPENSATION_NOTE: &str = "Cutter compensation: the control's D value for each \
+     compensated tool must hold wear only, 0 for a new tool";
+
+/// Written in the header of a program that probes.
+const PROBE_NOTE: &str = "Probing: macros O9810 to O9833 must be installed and the probe \
+     calibrated. Watch the first run with the feed override low";
 
 /// Millimetres in an inch, exactly.
 const INCH: f64 = 25.4;
@@ -84,8 +125,10 @@ pub struct Cycles {
     pub drill: String,
     /// Peck drilling, such as `G83 X{x} Y{y} Z{z} R{r} Q{peck} F{feed}`.
     pub peck: String,
-    /// Rigid tapping, such as `G84 X{x} Y{y} Z{z} R{r} F{feed}`.
-    pub tap: String,
+    /// Rigid tapping, such as `G84 X{x} Y{y} Z{z} R{r} F{feed}`. Leave out
+    /// for a control that cannot tap rigidly: tapping is then refused.
+    #[serde(default)]
+    pub tap: Option<String>,
     /// A line before a tapping cycle, such as Fanuc's `M29 S{rpm}`.
     #[serde(default)]
     pub tap_prefix: Option<String>,
@@ -221,11 +264,37 @@ pub struct Codes {
     /// tool's length applied. Leave out for controllers without it.
     #[serde(default)]
     pub tool_length_compensation: Option<String>,
+    /// Cutter compensation, tool shifted left of travel, written on the
+    /// lead-in block, such as `G41 D{tool}` (`{tool}` is the register).
+    /// Leave out and programs that use compensation are refused.
+    #[serde(default)]
+    pub comp_left: Option<String>,
+    /// As `comp_left`, shifted right of travel, such as `G42 D{tool}`.
+    #[serde(default)]
+    pub comp_right: Option<String>,
+    /// Cancels cutter compensation on the lead-out block, such as `G40`.
+    #[serde(default)]
+    pub comp_off: Option<String>,
     /// Lines that move the tool to its safe position clear of the part,
     /// before an operator turns it over or the table indexes. Leave out and
     /// programs that need it are refused.
     #[serde(default)]
     pub home: Vec<String>,
+    /// Tool centre point control on, such as `G43.4 H{tool}`: moves are
+    /// then of the tool's tip in part coordinates with A and C. A post
+    /// without it refuses leaning programs.
+    #[serde(default)]
+    pub tcp_on: Option<String>,
+    /// Off again, such as `G49`.
+    #[serde(default)]
+    pub tcp_off: Option<String>,
+    /// Starts inverse-time feed for wrapping round the A axis, such as
+    /// `G93`. A post without it refuses wrapped programs.
+    #[serde(default)]
+    pub wrap_on: Option<String>,
+    /// Back to feed per minute, such as `G94`.
+    #[serde(default)]
+    pub wrap_off: Option<String>,
     /// Turns a rotary axis, such as `G0 {axis}{angle}`. Uses `{axis}` and
     /// `{angle}` (degrees). Leave out for machines without one.
     #[serde(default)]
@@ -368,6 +437,52 @@ impl Post {
         program
     }
 
+    /// The program as a wrapped one is written: between `WrapOn` and
+    /// `WrapOff`, Y is degrees of A and each cutting feed is in inverse time
+    /// (moves per minute). Other programs are unchanged.
+    #[must_use]
+    pub fn rotary_form(program: &Program) -> Program {
+        let mut out = program.clone();
+        for operation in &mut out.operations {
+            let mut radius: Option<f64> = None;
+            // Where the tool is, unrolled.
+            let mut at: Option<Point3> = None;
+            for step in &mut operation.steps {
+                match step {
+                    Step::Event(Event::WrapOn { radius: r }) => radius = Some(*r),
+                    Step::Event(Event::WrapOff) => radius = None,
+                    Step::Move(motion) => {
+                        let Some(r) = radius else {
+                            if let Move::Rapid { to } | Move::Linear { to, .. } = motion {
+                                at = Some(*to);
+                            }
+                            continue;
+                        };
+                        let degrees = |mm: f64| (mm / r).to_degrees();
+                        match motion {
+                            Move::Rapid { to } => {
+                                at = Some(*to);
+                                to.y = degrees(to.y);
+                            }
+                            Move::Linear { to, feed } => {
+                                let length = at.map_or(0.0, |from| {
+                                    let (x, y, z) = (to.x - from.x, to.y - from.y, to.z - from.z);
+                                    (x * x + y * y + z * z).sqrt()
+                                });
+                                *feed /= length.max(0.001);
+                                at = Some(*to);
+                                to.y = degrees(to.y);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Step::Event(_) => {}
+                }
+            }
+        }
+        out
+    }
+
     /// Posts a program.
     ///
     /// # Errors
@@ -423,6 +538,8 @@ impl Post {
         inch: bool,
     ) -> Result<String, PostError> {
         program.validate().map_err(PostError::Toolpath)?;
+        let rotary = Self::rotary_form(program);
+        let program = &rotary;
         if let Some(highest) = self.definition.program.highest_work_offset {
             let used = program
                 .operations
@@ -443,6 +560,11 @@ impl Post {
             }
         }
         let def = &self.definition;
+        let compensated = program
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .any(|s| matches!(s, Step::Event(Event::CompensationOn { .. })));
         let script = compile_script(def)?;
         let added = match &script {
             Some(script) => script.header().map_err(script_failed)?,
@@ -478,6 +600,17 @@ impl Post {
             if line == "{header}" {
                 for text in header(def, app_version).iter().chain(&added).chain(notes) {
                     out.comment(text);
+                }
+                if compensated {
+                    out.comment(COMPENSATION_NOTE);
+                }
+                let probes = program
+                    .operations
+                    .iter()
+                    .flat_map(|o| &o.steps)
+                    .any(|s| matches!(s, Step::Event(Event::ProbeOn)));
+                if probes {
+                    out.comment(PROBE_NOTE);
                 }
             } else {
                 let line = out.lengths(&fill(line, &values));
@@ -684,6 +817,30 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
             )
         }))
         .chain(
+            def.codes
+                .comp_left
+                .iter()
+                .map(|line| ("codes.comp_left", line.as_str(), &["tool"][..])),
+        )
+        .chain(
+            def.codes
+                .comp_right
+                .iter()
+                .map(|line| ("codes.comp_right", line.as_str(), &["tool"][..])),
+        )
+        .chain(
+            def.codes
+                .comp_off
+                .iter()
+                .map(|line| ("codes.comp_off", line.as_str(), &[][..])),
+        )
+        .chain(
+            def.codes
+                .tcp_on
+                .iter()
+                .map(|line| ("codes.tcp_on", line.as_str(), &["tool"][..])),
+        )
+        .chain(
             def.program
                 .end
                 .iter()
@@ -748,6 +905,44 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
         ])
         .collect();
     let mut checks = checks;
+    if let Some(probe) = &def.probe {
+        checks.extend(
+            probe
+                .on
+                .iter()
+                .chain(&probe.off)
+                .map(|line| ("probe.on", line.as_str(), &[][..])),
+        );
+        checks.extend([
+            (
+                "probe.travel",
+                probe.travel.as_str(),
+                &["x", "y", "z", "feed"][..],
+            ),
+            (
+                "probe.surface_x",
+                probe.surface_x.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.surface_y",
+                probe.surface_y.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.surface_z",
+                probe.surface_z.as_str(),
+                &["at", "action"][..],
+            ),
+            (
+                "probe.bore",
+                probe.bore.as_str(),
+                &["diameter", "action"][..],
+            ),
+            ("probe.set", probe.set.as_str(), &["offset"][..]),
+            ("probe.check", probe.check.as_str(), &["tolerance"][..]),
+        ]);
+    }
     let hole = &["x", "y", "z", "r", "feed"][..];
     let peck = &["x", "y", "z", "r", "feed", "peck"][..];
     if let Some(cycles) = &def.cycles {
@@ -755,19 +950,21 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
             ("cycles.retract", cycles.retract.as_str(), &[][..]),
             ("cycles.drill", cycles.drill.as_str(), hole),
             ("cycles.peck", cycles.peck.as_str(), peck),
-            (
+            ("cycles.ream", cycles.ream.as_str(), hole),
+            ("cycles.repeat", cycles.repeat.as_str(), &["x", "y"][..]),
+            ("cycles.cancel", cycles.cancel.as_str(), &[][..]),
+        ]);
+        if let Some(tap) = &cycles.tap {
+            checks.push((
                 "cycles.tap",
-                cycles.tap.as_str(),
+                tap.as_str(),
                 if cycles.tap_each_hole {
                     &["x", "y", "z", "r", "feed", "pitch", "rpm"][..]
                 } else {
                     hole
                 },
-            ),
-            ("cycles.ream", cycles.ream.as_str(), hole),
-            ("cycles.repeat", cycles.repeat.as_str(), &["x", "y"][..]),
-            ("cycles.cancel", cycles.cancel.as_str(), &[][..]),
-        ]);
+            ));
+        }
         if let Some(prefix) = &cycles.tap_prefix {
             checks.push(("cycles.tap_prefix", prefix.as_str(), &["rpm"][..]));
         }
@@ -810,7 +1007,13 @@ fn inch_problem(def: &PostDefinition) -> Option<String> {
     }
     let cycles = def.cycles.iter().flat_map(|c| {
         [
-            &c.retract, &c.drill, &c.peck, &c.tap, &c.ream, &c.repeat, &c.cancel,
+            &c.retract,
+            &c.drill,
+            &c.peck,
+            c.tap.as_ref().unwrap_or(&c.cancel),
+            &c.ream,
+            &c.repeat,
+            &c.cancel,
         ]
         .into_iter()
         .chain(c.tap_prefix.iter())
@@ -902,6 +1105,15 @@ struct Output<'a> {
     pending_length_compensation: Option<u32>,
     /// The spindle speed last set, for rigid tapping.
     rpm: f64,
+    /// The table angles while the tool leans, and whether the next move
+    /// must say them.
+    lean: Option<(f64, f64, bool)>,
+    /// Whether Y is being written as the A axis.
+    wrapped: bool,
+    /// Whether the probe is on: moves are then written as protected ones.
+    probing: bool,
+    /// The cutter compensation word waiting for its lead-in or lead-out.
+    pending_comp: Option<String>,
     /// The tool in the spindle, to compensate again after going home.
     tool: Option<u32>,
     /// Write inches.
@@ -923,6 +1135,10 @@ impl<'a> Output<'a> {
             feed: None,
             pending_length_compensation: None,
             rpm: 0.0,
+            lean: None,
+            wrapped: false,
+            probing: false,
+            pending_comp: None,
             tool: None,
             inch: false,
             script,
@@ -1059,6 +1275,23 @@ impl<'a> Output<'a> {
                 }
             }
         }
+        if let (true, Move::Linear { to, feed }) = (self.probing, motion) {
+            let Some(probe) = self.def.probe.clone() else {
+                return Err(String::from("it has no probing cycles"));
+            };
+            let line = fill(
+                &probe.travel,
+                &[
+                    ("x", &self.coordinate(to.x)),
+                    ("y", &self.coordinate(to.y)),
+                    ("z", &self.coordinate(to.z)),
+                    ("feed", &self.feed_rate(*feed)),
+                ],
+            );
+            self.block(&line);
+            self.position = Some(*to);
+            return Ok(());
+        }
         let codes = &self.def.codes;
         match motion {
             Move::Rapid { to } => self.linear_block(&codes.rapid.clone(), *to, None),
@@ -1127,7 +1360,8 @@ impl<'a> Output<'a> {
     }
 
     fn linear_block(&mut self, code: &str, to: Point3, feed: Option<f64>) {
-        if self.axes_unchanged(to) {
+        let turning = self.lean.is_some_and(|l| l.2);
+        if self.axes_unchanged(to) && !turning {
             // A move to where the tool already is. Output nothing, and leave
             // the modal state alone, so the next move still prints any code
             // that changed.
@@ -1135,6 +1369,18 @@ impl<'a> Output<'a> {
             return;
         }
         let mut words = self.motion_words(code, to, false);
+        if let Some((a, c, say)) = &mut self.lean
+            && std::mem::take(say)
+        {
+            let (a, c) = (*a, *c);
+            words.push(format!("A{}", number(a, 3, true, true)));
+            words.push(format!("C{}", number(c, 3, true, true)));
+        }
+        if let Some(word) = self.pending_comp.take() {
+            // After the motion code, which a modal control already holds.
+            let at = usize::from(words.first().is_some_and(|w| w == code));
+            words.insert(at, word);
+        }
         if let Some(feed) = feed {
             words.extend(self.feed_word(feed));
         }
@@ -1144,8 +1390,14 @@ impl<'a> Output<'a> {
 
     fn axes_unchanged(&self, to: Point3) -> bool {
         let values = [to.x, to.y, to.z];
-        (0..3)
-            .all(|axis| self.axes[axis].as_deref() == Some(self.coordinate(values[axis]).as_str()))
+        (0..3).all(|axis| {
+            let text = if self.wrapped && axis == 1 {
+                number(values[axis], 3, true, true)
+            } else {
+                self.coordinate(values[axis])
+            };
+            self.axes[axis].as_deref() == Some(text.as_str())
+        })
     }
 
     /// The motion code (if it changed) and every axis word that changed.
@@ -1157,8 +1409,14 @@ impl<'a> Output<'a> {
             self.motion = Some(code.to_owned());
         }
         let values = [to.x, to.y, to.z];
-        for (axis, letter) in ["X", "Y", "Z"].iter().enumerate() {
-            let text = self.coordinate(values[axis]);
+        let second = if self.wrapped { "A" } else { "Y" };
+        for (axis, letter) in ["X", second, "Z"].iter().enumerate() {
+            // Degrees are the same in any units.
+            let text = if self.wrapped && axis == 1 {
+                number(values[axis], 3, true, true)
+            } else {
+                self.coordinate(values[axis])
+            };
             let force = arc && axis < 2;
             if force || self.axes[axis].as_deref() != Some(text.as_str()) {
                 words.push(format!("{letter}{text}"));
@@ -1169,6 +1427,10 @@ impl<'a> Output<'a> {
     }
 
     fn feed_word(&mut self, feed: f64) -> Option<String> {
+        // Inverse time is a count per minute, written on every block.
+        if self.wrapped {
+            return Some(format!("F{}", number(feed, 3, true, true)));
+        }
         let text = self.feed_rate(feed);
         if self.feed.as_deref() == Some(text.as_str()) {
             None
@@ -1187,13 +1449,19 @@ impl<'a> Output<'a> {
         let Some(cycles) = self.def.cycles.clone() else {
             return self.expanded_cycle(cycle, start);
         };
+        if matches!(cycle.kind, CycleKind::Tap { .. }) && cycles.tap.is_none() {
+            return Err(String::from(
+                "this post has no rigid tapping cycle; tap these holes by hand or use a post that has one",
+            ));
+        }
+        let tap = cycles.tap.clone().unwrap_or_default();
         if let (CycleKind::Tap { pitch }, true) = (cycle.kind, cycles.tap_each_hole) {
-            return self.tap_each_hole(cycle, start, pitch, &cycles.tap);
+            return self.tap_each_hole(cycle, start, pitch, &tap);
         }
         let (template, peck) = match cycle.kind {
             CycleKind::Drill => (&cycles.drill, None),
             CycleKind::Peck { step } => (&cycles.peck, Some(step)),
-            CycleKind::Tap { .. } => (&cycles.tap, None),
+            CycleKind::Tap { .. } => (&tap, None),
             CycleKind::Ream => (&cycles.ream, None),
         };
         if let (CycleKind::Tap { .. }, Some(prefix)) = (cycle.kind, &cycles.tap_prefix) {
@@ -1345,6 +1613,20 @@ impl<'a> Output<'a> {
                 self.rpm = *rpm;
             }
             Event::SpindleOff => self.block(&codes.spindle_off),
+            Event::CompensationOn { side, register } => {
+                let template = match side {
+                    CompSide::Left => &codes.comp_left,
+                    CompSide::Right => &codes.comp_right,
+                };
+                let (Some(template), Some(_)) = (template, &codes.comp_off) else {
+                    return Err(String::from(
+                        "it has no cutter compensation codes; turn compensation off in the \
+                         operation or use a post that has them",
+                    ));
+                };
+                self.pending_comp = Some(fill(template, &[("tool", &register.to_string())]));
+            }
+            Event::CompensationOff => self.pending_comp.clone_from(&codes.comp_off),
             Event::Coolant { mode } => self.block(match mode {
                 Coolant::Flood => &codes.coolant_flood,
                 Coolant::Mist => &codes.coolant_mist,
@@ -1356,6 +1638,121 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::ToolAxis { direction } => {
+                let (Some(on), Some(_)) = (&codes.tcp_on, &codes.tcp_off) else {
+                    return Err(String::from(
+                        "it cannot lean the tool; use a five-axis post with tool centre point \
+                         control",
+                    ));
+                };
+                let upright = direction[2] > 1.0 - 1e-9;
+                let (a, mut c) = if upright {
+                    (0.0, 0.0)
+                } else {
+                    cndt_geom::trig::table_angles(*direction)
+                };
+                if let Some((_, before, _)) = self.lean {
+                    // The short way round from where C is.
+                    if !upright {
+                        c += ((before - c) / 360.0).round() * 360.0;
+                    }
+                } else {
+                    let tool = self.tool.ok_or("the tool leans before any tool")?;
+                    if self.pending_length_compensation.is_some() {
+                        return Err(String::from(
+                            "the tool must be brought over the part upright before it leans",
+                        ));
+                    }
+                    self.block(&fill(on, &[("tool", &tool.to_string())]));
+                }
+                self.lean = Some((a, c, true));
+            }
+            Event::ToolAxisOff => {
+                if let Some(off) = &codes.tcp_off {
+                    self.block(off);
+                }
+                self.lean = None;
+                self.reset_modal();
+                // Cancelling the control cancels the length offset too.
+                if codes.tool_length_compensation.is_some() {
+                    self.pending_length_compensation = self.tool;
+                }
+            }
+            Event::WrapOn { .. } => {
+                let Some(line) = &codes.wrap_on else {
+                    return Err(String::from(
+                        "it cannot wrap round a fourth axis; use a post that can",
+                    ));
+                };
+                self.block(line);
+                self.wrapped = true;
+                self.axes[1] = None;
+                self.feed = None;
+                self.motion = None;
+            }
+            Event::WrapOff => {
+                if let Some(line) = &codes.wrap_off {
+                    self.block(line);
+                }
+                self.wrapped = false;
+                self.axes[1] = None;
+                self.feed = None;
+                self.motion = None;
+            }
+            Event::WireThread | Event::WireCut | Event::WireUpper { .. } => {
+                return Err(String::from(
+                    "it is a milling post; a wire EDM program needs a wire post",
+                ));
+            }
+            Event::ThreadOn { .. }
+            | Event::ThreadOff
+            | Event::CAxis { .. }
+            | Event::LiveSpindle { .. } => {
+                return Err(String::from(
+                    "it is a milling post; a lathe program needs a lathe post",
+                ));
+            }
+            Event::ProbeOn | Event::ProbeOff => {
+                let Some(probe) = self.def.probe.clone() else {
+                    return Err(String::from(
+                        "it has no probing cycles; use a post that has them or remove the probing",
+                    ));
+                };
+                let on = matches!(event, Event::ProbeOn);
+                for line in if on { &probe.on } else { &probe.off } {
+                    self.block(line);
+                }
+                self.probing = on;
+                // The macros move the tool and change modal codes.
+                self.reset_modal();
+            }
+            Event::Probe {
+                feature, action, ..
+            } => {
+                let Some(probe) = self.def.probe.clone() else {
+                    return Err(String::from("it has no probing cycles"));
+                };
+                let action = match *action {
+                    ProbeAction::SetOffset { offset } => {
+                        fill(&probe.set, &[("offset", &offset.to_string())])
+                    }
+                    ProbeAction::Check { tolerance } => {
+                        fill(&probe.check, &[("tolerance", &self.coordinate(tolerance))])
+                    }
+                };
+                let (template, key, value) = match *feature {
+                    ProbeFeature::SurfaceX { at } => (&probe.surface_x, "at", at),
+                    ProbeFeature::SurfaceY { at } => (&probe.surface_y, "at", at),
+                    ProbeFeature::SurfaceZ { at } => (&probe.surface_z, "at", at),
+                    ProbeFeature::Bore { diameter } => (&probe.bore, "diameter", diameter),
+                };
+                let line = fill(
+                    template,
+                    &[(key, &self.coordinate(value)), ("action", &action)],
+                );
+                self.block(&line);
+                self.reset_modal();
+            }
         }
         Ok(())
     }

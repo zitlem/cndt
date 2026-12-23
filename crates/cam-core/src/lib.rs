@@ -125,6 +125,60 @@ pub enum Coolant {
     Off,
 }
 
+/// Which side of the programmed path the tool is shifted to, seen along the
+/// direction of travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompSide {
+    /// Left of travel (G41): climb milling with a clockwise spindle.
+    Left,
+    /// Right of travel (G42).
+    Right,
+}
+
+/// What a touch probe measures (decision 0071). Values are nominal and
+/// absolute, in program coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProbeFeature {
+    /// A face square to X, at this X.
+    SurfaceX {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A face square to Y, at this Y.
+    SurfaceY {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A face square to Z, at this height.
+    SurfaceZ {
+        /// Millimetres.
+        at: f64,
+    },
+    /// A round hole, probed from where the tool stands on its axis.
+    Bore {
+        /// Millimetres.
+        diameter: f64,
+    },
+}
+
+/// What the control does with a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProbeAction {
+    /// Writes it into a work offset: 1 is G54.
+    SetOffset {
+        /// The offset.
+        offset: u8,
+    },
+    /// Stops the program if it is further than this from nominal.
+    Check {
+        /// Millimetres.
+        tolerance: f64,
+    },
+}
+
 /// Anything in a toolpath that is not a motion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -172,6 +226,79 @@ pub enum Event {
         /// The angle in degrees.
         angle: f64,
     },
+    /// The straight moves that follow cut a thread of this pitch, geared to
+    /// the spindle.
+    ThreadOn {
+        /// Millimetres per turn.
+        pitch: f64,
+    },
+    /// Threading moves are over.
+    ThreadOff,
+    /// Turn a lathe's main spindle as a positioning axis, for a live tool.
+    CAxis {
+        /// Degrees.
+        angle: f64,
+    },
+    /// A live tool's own spindle: its speed, or 0 to stop it.
+    LiveSpindle {
+        /// Revolutions per minute.
+        rpm: f64,
+    },
+    /// Lean the tool: the moves that follow are of its tip, with its axis
+    /// along this unit vector from the tip towards the spindle.
+    ToolAxis {
+        /// In program coordinates.
+        direction: [f64; 3],
+    },
+    /// The tool stands along Z again.
+    ToolAxisOff,
+    /// The moves that follow wrap round a cylinder of this radius about the
+    /// A axis: their Y is the distance round its surface.
+    WrapOn {
+        /// Millimetres.
+        radius: f64,
+    },
+    /// Y is Y again.
+    WrapOff,
+    /// Thread the wire and start cutting.
+    WireThread,
+    /// Cut the wire at the end of a cut.
+    WireCut,
+    /// Where the upper guide goes during the next move of a tapered cut.
+    WireUpper {
+        /// Its end.
+        to: Point3,
+        /// The centre of its arc, when it is one.
+        center: Option<Point3>,
+    },
+    /// Switch the touch probe on. Until it is off, cutting moves are
+    /// protected positioning moves that stop if the probe touches, and the
+    /// spindle stays still.
+    ProbeOn,
+    /// Measure from where the tool stands, coming back to it.
+    Probe {
+        /// What is measured.
+        feature: ProbeFeature,
+        /// What is done with it.
+        action: ProbeAction,
+        /// Where the tool's tip goes to touch, for checking the approach;
+        /// not posted.
+        touch: Vec<Point3>,
+    },
+    /// Switch the touch probe off.
+    ProbeOff,
+    /// Turn cutter compensation on (decision 0058). The next move is a
+    /// straight lead-in across which the control shifts the tool by the
+    /// value in its compensation register. The path stays the tool's centre
+    /// path, so the register holds only wear: 0 cuts the path as written.
+    CompensationOn {
+        /// Which way the tool is shifted.
+        side: CompSide,
+        /// The compensation register, such as the tool's number.
+        register: u32,
+    },
+    /// Turn cutter compensation off. The next move is a straight lead-out.
+    CompensationOff,
     /// Change the work offset: 1 is G54 through 6 for G59. The position is
     /// unknown afterwards, so the next motion must be a rapid.
     WorkOffset {
@@ -255,6 +382,10 @@ pub enum ToolpathError {
     SpindleRunning(Location),
     /// A rotary axis turns while the tool is not home.
     NotHome(Location),
+    /// Cutter compensation is used where a control cannot; says how.
+    BadCompensation(Location, &'static str),
+    /// A probing step is out of place; says how.
+    BadProbe(Location, &'static str),
 }
 
 impl fmt::Display for ToolpathError {
@@ -275,7 +406,11 @@ impl fmt::Display for ToolpathError {
             }
             Self::NoTool(at) => write!(f, "{at}: cutting before any tool is loaded"),
             Self::SpindleOff(at) => write!(f, "{at}: cutting with the spindle off"),
-            Self::BadCycle(at, reason) => write!(f, "{at}: {reason}"),
+            Self::BadCycle(at, reason)
+            | Self::BadCompensation(at, reason)
+            | Self::BadProbe(at, reason) => {
+                write!(f, "{at}: {reason}")
+            }
             Self::SpindleRunning(at) => write!(
                 f,
                 "{at}: the spindle must be stopped before the tool goes home or the table turns"
@@ -334,6 +469,17 @@ impl Program {
                 "a prove-out lift must be above 0 and at most {MAX_PROVE_OUT} mm, not {lift}"
             ));
         }
+        let probes = self
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .any(|s| matches!(s, Step::Event(Event::ProbeOn)));
+        if probes {
+            return Err(String::from(
+                "a program that probes cannot be proved out in the air: the probe would find \
+                 nothing to touch",
+            ));
+        }
         let up = |p: &Point3| Point3::new(p.x, p.y, p.z + lift);
         let mut lifted = self.clone();
         for operation in &mut lifted.operations {
@@ -376,14 +522,73 @@ impl Program {
         let mut rpm_now = 0.0_f64;
         let mut home = false;
 
+        let mut compensation = Compensation::Off;
+        let mut probing = false;
+        let mut wire = false;
+        let mut live = false;
+
         for operation in &self.operations {
             for (index, step) in operation.steps.iter().enumerate() {
                 let at = || Location {
                     operation: operation.name.clone(),
                     step: index + 1,
                 };
+                compensation = compensation
+                    .step(step, position, spindle_on)
+                    .map_err(|reason| ToolpathError::BadCompensation(at(), reason))?;
                 if matches!(step, Step::Move(_)) {
                     home = false;
+                }
+                let misplaced = |why| Err(ToolpathError::BadProbe(at(), why));
+                match step {
+                    Step::Event(Event::ProbeOn) => {
+                        if probing || spindle_on || !tool_loaded {
+                            return misplaced(
+                                "the probe is switched on only once, with its tool loaded and \
+                                 the spindle stopped",
+                            );
+                        }
+                        probing = true;
+                        continue;
+                    }
+                    Step::Event(Event::ProbeOff) => {
+                        if !probing {
+                            return misplaced("the probe is switched off without being on");
+                        }
+                        probing = false;
+                        continue;
+                    }
+                    Step::Event(Event::Probe { touch, .. }) => {
+                        if !probing || position.is_none() {
+                            return misplaced("a measurement needs the probe on and in place");
+                        }
+                        for point in touch {
+                            check_point(point, &at)?;
+                        }
+                        continue;
+                    }
+                    Step::Event(
+                        Event::SpindleOn { .. } | Event::ToolChange { .. } | Event::Home,
+                    ) if probing => {
+                        return misplaced("switch the probe off first");
+                    }
+                    Step::Move(Move::Linear { to, feed }) if probing => {
+                        if !(feed.is_finite() && *feed > 0.0) {
+                            return Err(ToolpathError::BadFeed(at()));
+                        }
+                        if position.is_none() {
+                            return Err(ToolpathError::UnknownStart(at()));
+                        }
+                        check_point(to, &at)?;
+                        position = Some(*to);
+                        continue;
+                    }
+                    Step::Move(_) if probing => {
+                        return misplaced(
+                            "with the probe on, only protected straight moves are made",
+                        );
+                    }
+                    _ => {}
                 }
                 match step {
                     Step::Event(Event::Home) => {
@@ -426,6 +631,39 @@ impl Program {
                         rpm_now = *rpm;
                     }
                     Step::Event(Event::SpindleOff) => spindle_on = false,
+                    Step::Event(Event::ToolAxis { direction }) => {
+                        let [x, y, z] = *direction;
+                        let length = (x * x + y * y + z * z).sqrt();
+                        if !((length - 1.0).abs() < 1e-6 && z > 0.0) {
+                            return Err(ToolpathError::NotFinite(at()));
+                        }
+                    }
+                    // A wire cuts with no tool and no spindle.
+                    Step::Event(Event::WireThread) => wire = true,
+                    Step::Event(Event::WireCut) => wire = false,
+                    Step::Event(Event::WireUpper { to, center }) => {
+                        check_point(to, &at)?;
+                        if let Some(center) = center {
+                            check_point(center, &at)?;
+                        }
+                    }
+                    Step::Event(Event::LiveSpindle { rpm }) => {
+                        if !(rpm.is_finite() && *rpm >= 0.0) {
+                            return Err(ToolpathError::BadSpindleSpeed(at()));
+                        }
+                        if *rpm > 0.0 && spindle_on {
+                            return Err(ToolpathError::BadSpindleSpeed(at()));
+                        }
+                        live = *rpm > 0.0;
+                    }
+                    Step::Event(Event::CAxis { angle }) => {
+                        if !angle.is_finite() {
+                            return Err(ToolpathError::NotFinite(at()));
+                        }
+                        if spindle_on {
+                            return Err(ToolpathError::SpindleRunning(at()));
+                        }
+                    }
                     Step::Event(_) => {}
                     Step::Move(Move::Dwell { seconds }) => {
                         if !seconds.is_finite() {
@@ -440,18 +678,31 @@ impl Program {
                         position = Some(*to);
                     }
                     Step::Move(Move::Cycle(cycle)) => {
-                        let start = check_cut(cycle.feed, position, tool_loaded, spindle_on, &at)?;
+                        let start =
+                            check_cut(cycle.feed, position, tool_loaded, spindle_on || live, &at)?;
                         position = Some(check_cycle(cycle, start, rpm_now, &at)?);
                     }
                     Step::Move(Move::Linear { to, feed }) => {
-                        check_cut(*feed, position, tool_loaded, spindle_on, &at)?;
+                        check_cut(
+                            *feed,
+                            position,
+                            tool_loaded || wire,
+                            spindle_on || live || wire,
+                            &at,
+                        )?;
                         check_point(to, &at)?;
                         position = Some(*to);
                     }
                     Step::Move(Move::Arc {
                         to, center, feed, ..
                     }) => {
-                        let start = check_cut(*feed, position, tool_loaded, spindle_on, &at)?;
+                        let start = check_cut(
+                            *feed,
+                            position,
+                            tool_loaded || wire,
+                            spindle_on || live || wire,
+                            &at,
+                        )?;
                         check_point(to, &at)?;
                         check_point(center, &at)?;
                         let start_radius = (start.x - center.x).hypot(start.y - center.y);
@@ -465,8 +716,90 @@ impl Program {
                     }
                 }
             }
+            if probing {
+                return Err(ToolpathError::BadProbe(
+                    Location {
+                        operation: operation.name.clone(),
+                        step: operation.steps.len(),
+                    },
+                    "the operation ends with the probe on",
+                ));
+            }
+            if compensation != Compensation::Off {
+                return Err(ToolpathError::BadCompensation(
+                    Location {
+                        operation: operation.name.clone(),
+                        step: operation.steps.len(),
+                    },
+                    "the operation ends with cutter compensation on",
+                ));
+            }
         }
         Ok(())
+    }
+}
+
+/// Where a program is in switching cutter compensation (decision 0058).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compensation {
+    Off,
+    /// Switched on; the lead-in has not moved yet.
+    Entering,
+    On,
+    /// Switched off; the lead-out has not moved yet.
+    Leaving,
+}
+
+impl Compensation {
+    /// The state after `step`, taken from `position` with the spindle as
+    /// given, or why a control could not follow it.
+    fn step(
+        self,
+        step: &Step,
+        position: Option<Point3>,
+        spindle_on: bool,
+    ) -> Result<Self, &'static str> {
+        let moves_in_plane = |to: &Point3| {
+            position.is_some_and(|from| (to.x - from.x).hypot(to.y - from.y) > ARC_TOLERANCE)
+        };
+        match (self, step) {
+            (Self::Off, Step::Event(Event::CompensationOn { register, .. })) => {
+                if *register == 0 {
+                    Err("cutter compensation needs a register above 0")
+                } else if spindle_on {
+                    Ok(Self::Entering)
+                } else {
+                    Err("cutter compensation is switched on with the spindle off")
+                }
+            }
+            (_, Step::Event(Event::CompensationOn { .. })) => {
+                Err("cutter compensation is switched on twice")
+            }
+            (Self::On, Step::Event(Event::CompensationOff)) => Ok(Self::Leaving),
+            (_, Step::Event(Event::CompensationOff)) => {
+                Err("cutter compensation is switched off without being on")
+            }
+            (Self::Off, _) | (_, Step::Event(Event::Comment { .. } | Event::Coolant { .. })) => {
+                Ok(self)
+            }
+            (Self::Entering, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => {
+                Ok(Self::On)
+            }
+            (Self::Leaving, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => {
+                Ok(Self::Off)
+            }
+            (Self::Entering, _) => {
+                Err("cutter compensation must start over a straight cutting move in X and Y")
+            }
+            (Self::Leaving, _) => {
+                Err("cutter compensation must end over a straight cutting move in X and Y")
+            }
+            (Self::On, Step::Move(Move::Linear { to, .. })) if moves_in_plane(to) => Ok(self),
+            (Self::On, Step::Move(Move::Arc { .. })) => Ok(self),
+            (Self::On, _) => {
+                Err("with cutter compensation on, only cutting moves in X and Y are possible")
+            }
+        }
     }
 }
 
@@ -593,6 +926,62 @@ mod tests {
             bottom: -10.0,
             feed,
         }))
+    }
+
+    #[test]
+    fn compensation_needs_a_lead_in_and_a_lead_out() {
+        let cut = |x: f64, y: f64| {
+            Step::Move(Move::Linear {
+                to: p(x, y, -1.0),
+                feed: 100.0,
+            })
+        };
+        let on = Step::Event(Event::CompensationOn {
+            side: CompSide::Left,
+            register: 3,
+        });
+        let off = Step::Event(Event::CompensationOff);
+        let start = vec![
+            Step::Event(Event::ToolChange {
+                number: 3,
+                description: String::new(),
+            }),
+            Step::Event(Event::SpindleOn {
+                rpm: 1000.0,
+                direction: SpindleDirection::Clockwise,
+            }),
+            Step::Move(Move::Rapid {
+                to: p(0.0, 0.0, 5.0),
+            }),
+        ];
+        let check = |tail: Vec<Step>| {
+            let mut steps = start.clone();
+            steps.extend(tail);
+            program(steps).validate()
+        };
+        let why = |tail| match check(tail) {
+            Err(ToolpathError::BadCompensation(_, why)) => why,
+            other => format!("{other:?}").leak(),
+        };
+        assert_eq!(
+            check(vec![
+                on.clone(),
+                cut(5.0, 0.0),
+                cut(5.0, 5.0),
+                off.clone(),
+                cut(0.0, 5.0)
+            ]),
+            Ok(())
+        );
+        assert!(why(vec![on.clone(), cut(0.0, 0.0)]).contains("start over"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0)]).contains("ends with"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0), cut(5.0, 0.0)]).contains("only cutting"));
+        assert!(why(vec![off]).contains("without being on"));
+        assert!(why(vec![on.clone(), cut(5.0, 0.0), on.clone()]).contains("twice"));
+        let rapid = Step::Move(Move::Rapid {
+            to: p(9.0, 0.0, 5.0),
+        });
+        assert!(why(vec![on, cut(5.0, 0.0), rapid]).contains("only cutting"));
     }
 
     #[test]

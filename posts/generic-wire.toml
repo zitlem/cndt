@@ -1,0 +1,37 @@
+# A plain two- and four-axis wire EDM post for CNDT.
+#
+# UNVERIFIED: this post has not been run on a real controller. Wire machines
+# differ far more than mills: threading, cutting conditions, offsets and the
+# meaning of U and V all depend on the maker. Treat this as a starting point
+# and check every code against your machine's programming manual.
+#
+# X Y: the path at the part's bottom. U V (tapered cuts only): the end of the
+# path at the part's top, absolute; K L the upper arc centre from the upper
+# start. The path is already offset for the wire and spark gap.
+
+start = ["G21 G40 G90"]
+end = ["M2"]
+
+[post]
+id = "generic-wire"
+name = "Generic wire EDM"
+version = "0.1.0"
+verified = false
+
+[format]
+decimals = 4
+feed_decimals = 1
+trim_zeros = true
+keep_decimal_point = true
+comment = { open = "(", close = ")", uppercase = true }
+percent_wrapped = true
+program_number_digits = 4
+
+[codes]
+rapid = "G0"
+linear = "G1"
+arc_cw = "G2"
+arc_ccw = "G3"
+thread = "M60"
+cut = "M50"
+stop = "M0"

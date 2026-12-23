@@ -1,0 +1,35 @@
+# A vertical machining centre with a tilting rotary table (A, with C on it).
+# Not any particular machine.
+#
+# UNVERIFIED: round, cautious figures. Copy this file, enter your machine's
+# own values, then set `verified = true` and say who checked and when.
+
+[machine]
+id = "generic-trunnion"
+name = "Generic 5-axis trunnion"
+layout = "vertical"
+post = "haas-5axis"
+verified = false
+
+[travel]
+x = 500.0
+y = 400.0
+z = 400.0
+
+[spindle]
+max_rpm = 10000.0
+taper = "CAT40"
+rigid_tapping = true
+
+[magazine]
+pockets = 40
+
+[[rotary]]
+axis = "A"
+around = "X"
+index = 0.0
+
+[[rotary]]
+axis = "C"
+around = "Z"
+index = 0.0

@@ -1,0 +1,26 @@
+# A small turning centre. Not any particular machine.
+#
+# UNVERIFIED: round, cautious figures. Copy this file, enter your lathe's
+# own travels, speed and turret from its specification plate or manual, then
+# set `verified = true` and say who checked and when.
+
+[machine]
+id = "generic-lathe"
+name = "Generic turning centre"
+layout = "lathe"
+post = "fanuc-lathe"
+verified = false
+
+[travel]
+# X is measured on the radius.
+x = 150.0
+z = 350.0
+
+[spindle]
+max_rpm = 4000.0
+taper = "A2-6"
+rigid_tapping = false
+
+[magazine]
+# Turret stations; this file's tools are numbered from 31.
+pockets = 40

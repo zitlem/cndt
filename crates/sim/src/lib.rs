@@ -17,6 +17,12 @@
 //! setup can reach. It knows nothing of tool holders or of what other
 //! setups removed; those come later.
 
+mod stress;
+pub use stress::{Case, Elastic, StressResult, solve as solve_stress};
+mod tilted;
+pub use tilted::{Cubes, LeanReport, LeanTool, simulate_leaning};
+mod turn;
+pub use turn::{TurnReport, TurnStock, TurnTool, simulate_turning};
 mod dexel;
 pub use dexel::{Dexels, Placement};
 
@@ -372,6 +378,8 @@ pub enum SimError {
     /// The program turns the table or changes the offset after cutting:
     /// simulate one side at a time.
     SeveralSides,
+    /// The program leans the tool, which a height map cannot follow.
+    LeaningTool,
     /// The run was cancelled through its [`Control`] (decision 0035).
     Cancelled,
 }
@@ -382,6 +390,9 @@ impl fmt::Display for SimError {
             Self::Cancelled => f.write_str("the simulation was cancelled"),
             Self::MissingTool(number) => write!(f, "tool {number} has no shape to simulate"),
             Self::BadInput(what) => write!(f, "cannot simulate: {what}"),
+            Self::LeaningTool => f.write_str(
+                "the program leans the tool: verify it, which checks it with a solid model",
+            ),
             Self::SeveralSides => f.write_str(
                 "the program machines more than one side; simulate each setup on its own",
             ),
@@ -502,6 +513,7 @@ pub fn simulate_controlled(
         tool: None,
         position: None,
         moved: false,
+        probing: false,
         removed: 0.0,
         collisions: Vec::new(),
         gouges: BTreeMap::new(),
@@ -610,6 +622,8 @@ struct Sim<'a> {
     tool: Option<Tool>,
     position: Option<Point3>,
     moved: bool,
+    /// Whether the touch probe is on, so straight moves cut nothing.
+    probing: bool,
     removed: f64,
     collisions: Vec<Finding>,
     /// The deepest gouge of each operation, by its index.
@@ -618,6 +632,10 @@ struct Sim<'a> {
     rapid_length: f64,
     cut_minutes: f64,
 }
+
+/// How far short of contact a probing approach is checked: the grid's cells
+/// cannot say more.
+const PROBE_SHORT: f64 = 0.75;
 
 impl Sim<'_> {
     fn step(
@@ -633,6 +651,26 @@ impl Sim<'_> {
                 self.highest = self.heights.iter().copied().fold(f64::MIN, f64::max);
             }
             Step::Event(Event::Home) => self.position = None,
+            Step::Event(Event::ToolAxis { .. }) => return Err(SimError::LeaningTool),
+            Step::Event(Event::ProbeOn) => self.probing = true,
+            Step::Event(Event::ProbeOff) => self.probing = false,
+            // The approach of each touch, short of contact, and back.
+            Step::Event(Event::Probe { touch, .. }) => {
+                if let Some(from) = self.position {
+                    for &point in touch {
+                        let (dx, dy, dz) = (point.x - from.x, point.y - from.y, point.z - from.z);
+                        let length = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let short = ((length - PROBE_SHORT) / length.max(1e-9)).max(0.0);
+                        let near = Point3::new(
+                            from.x + dx * short,
+                            from.y + dy * short,
+                            from.z + dz * short,
+                        );
+                        self.line(near, Kind::Rapid, None, at);
+                        self.line(from, Kind::Rapid, None, at);
+                    }
+                }
+            }
             Step::Event(Event::Index { .. } | Event::WorkOffset { .. }) => {
                 if self.moved {
                     return Err(SimError::SeveralSides);
@@ -641,6 +679,10 @@ impl Sim<'_> {
             }
             Step::Event(_) | Step::Move(Move::Dwell { .. }) => {}
             Step::Move(Move::Rapid { to }) => self.line(*to, Kind::Rapid, None, at),
+            // A protected positioning move of the probe cuts nothing.
+            Step::Move(Move::Linear { to, .. }) if self.probing => {
+                self.line(*to, Kind::Rapid, None, at);
+            }
             Step::Move(Move::Linear { to, feed }) => self.line(*to, Kind::Cut, Some(*feed), at),
             Step::Move(Move::Arc {
                 to,

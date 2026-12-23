@@ -12,21 +12,96 @@
 //! UNVERIFIED: these operations have not cut a real part (docs/safety.md).
 
 mod adaptive;
+
+mod engrave;
+
+mod lead;
+
+mod lean;
+
+mod patterns;
+
+mod probe;
+
+mod repeat;
 mod surface;
+
+mod tabs;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
-use cndt_model::cam::{FlipAxis, OperationDef, SetupDef, Side};
+use cndt_model::cam::{
+    EntryStyle, FlipAxis, LeadStyle, OperationDef, SetupDef, Side, SurfacePattern, Tabs,
+};
 use cndt_model::{Document, Feature, FeatureId, FrameStatus, HoleDepth, Rebuilt, threads};
 
 pub use cndt_model::cam::{Tool, ToolKind};
+
+pub use repeat::repeated;
+
+/// The program of a wrapped fourth-axis setup (decision 0076): planned flat,
+/// Y being the distance round the cylinder.
+///
+/// # Errors
+///
+/// A reason when an operation is not an engraving or cannot be made.
+pub fn plan_wrap(
+    document: &Document,
+    entry: &cndt_model::cam::SetupEntry,
+) -> Result<Planned, CamError> {
+    let wrap = entry
+        .setup
+        .wrap
+        .ok_or_else(|| CamError::Contour(String::from("that is not a wrapped setup")))?;
+    let library = ToolLibrary {
+        tools: document.cam().tools.clone(),
+    };
+    let mut operations = Vec::new();
+    for op in &entry.setup.operations {
+        let OperationDef::Engrave {
+            sketch,
+            depth,
+            tool,
+        } = op.operation
+        else {
+            return Err(CamError::Contour(String::from(
+                "a wrapped setup takes engravings only",
+            )));
+        };
+        operations.push(engrave::wrapped(
+            document,
+            &library,
+            sketch,
+            depth,
+            tool,
+            wrap.radius,
+        )?);
+    }
+    if operations.is_empty() {
+        return Err(CamError::Nothing);
+    }
+    Ok(Planned {
+        program: Program {
+            name: format!("{} {}", document.name(), entry.setup.name),
+            number: 1000 + entry.id,
+            work_offset: entry.setup.work_offset,
+            operations,
+        },
+        notes: vec![format!(
+            "Hold the {} mm radius cylinder on the A axis centre line. Set Y0 on the axis, Z0 on \
+             the surface and X0 where the sketch's X0 goes; check which way A turns.",
+            wrap.radius
+        )],
+        setup: None,
+    })
+}
 
 mod detect;
 mod holes;
@@ -511,6 +586,11 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup: top,
             operation: OperationDef::Contour {
+                tabs: None,
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
+                compensation: false,
                 face: bottom,
                 tool: None,
                 depth: None,
@@ -835,11 +915,222 @@ mod tests {
     }
 
     fn contour_with(face: String, tool: Option<u32>, depth: Option<f64>) -> OperationDef {
-        OperationDef::Contour { face, tool, depth }
+        OperationDef::Contour {
+            tabs: None,
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
+            compensation: false,
+            face,
+            tool,
+            depth,
+        }
     }
 
     fn contour_error(tool: Option<u32>, depth: Option<f64>) -> CamError {
         plan_one(|f| contour_with(bottom_face(f), tool, depth)).unwrap_err()
+    }
+
+    #[test]
+    fn compensation_wraps_each_contour_level_and_leaves_the_path_alone() {
+        let plan = |compensation: bool| {
+            plan_one(|faces| OperationDef::Contour {
+                tabs: None,
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation,
+            })
+            .unwrap()
+        };
+        let (plain, compensated) = (plan(false), plan(true));
+        compensated.program.validate().unwrap();
+        let moves = |p: &Planned| -> Vec<Step> {
+            p.program.operations[0]
+                .steps
+                .iter()
+                .filter(|s| matches!(s, Step::Move(_)))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(moves(&plain), moves(&compensated));
+        let events = events(&compensated);
+        let on = Event::CompensationOn {
+            side: CompSide::Left,
+            register: 11,
+        };
+        assert_eq!(events.iter().filter(|e| **e == on).count(), 2, "{events:?}");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| **e == Event::CompensationOff)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn pocket_compensation_needs_a_finishing_lap() {
+        let pocket = |finish| {
+            plan_one(|faces| OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
+                floor: bottom_face(faces),
+                tool: None,
+                finish,
+                rest: false,
+                trochoidal: false,
+                adaptive: false,
+                step: None,
+                compensation: true,
+            })
+        };
+        let error = pocket(None).unwrap_err().to_string();
+        assert!(error.contains("finishing allowance"), "{error}");
+    }
+
+    #[test]
+    fn arc_leads_ramps_and_helices_make_valid_toolpaths() {
+        for entry in [
+            EntryStyle::Auto,
+            EntryStyle::Plunge,
+            EntryStyle::Ramp,
+            EntryStyle::Helix,
+        ] {
+            let planned = plan_one(|faces| OperationDef::Contour {
+                tabs: None,
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: true,
+                lead: LeadStyle::Arc,
+                lead_size: Some(4.0),
+                entry,
+            })
+            .unwrap();
+            planned.program.validate().unwrap();
+            let steps = &planned.program.operations[0].steps;
+            let arcs = steps
+                .iter()
+                .filter(|s| matches!(s, Step::Move(Move::Arc { center, .. }) if center.z < 0.0))
+                .count();
+            assert!(arcs >= 4, "{entry:?}: {arcs}");
+        }
+    }
+
+    #[test]
+    fn a_lead_that_starts_inside_the_stock_or_is_too_big_is_refused() {
+        let contour = |lead, size| {
+            plan_one(|faces| OperationDef::Contour {
+                tabs: None,
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: false,
+                lead,
+                lead_size: Some(size),
+                entry: EntryStyle::Auto,
+            })
+            .unwrap_err()
+            .to_string()
+        };
+        assert!(contour(LeadStyle::Line, 1.0).contains("outside the stock"));
+        assert!(contour(LeadStyle::Arc, 900.0).contains("half the side"));
+        assert!(contour(LeadStyle::Arc, -1.0).contains("at least"));
+    }
+
+    #[test]
+    fn a_lead_across_the_path_is_a_gouge() {
+        let square: Vec<Piece> = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+            .windows(2)
+            .map(|w| Piece::Line {
+                start: Point3::new(w[0].0, w[0].1, 0.0),
+                end: Point3::new(w[1].0, w[1].1, 0.0),
+            })
+            .chain([Piece::Line {
+                start: Point3::new(10.0, 0.0, 0.0),
+                end: Point3::new(0.0, 0.0, 0.0),
+            }])
+            .collect();
+        let into = [Piece::Line {
+            start: Point3::new(5.0, 5.0, 0.0),
+            end: Point3::new(5.0, 10.0, 0.0),
+        }];
+        assert!(lead::gouges(&into, &square, true));
+        assert!(!lead::gouges(&into, &square, false));
+    }
+
+    #[test]
+    fn tabs_stop_the_cut_at_their_height_and_only_there() {
+        let planned = |entry| {
+            plan_one(|faces| OperationDef::Contour {
+                face: bottom_face(faces),
+                tool: None,
+                depth: None,
+                compensation: true,
+                lead: LeadStyle::Line,
+                lead_size: None,
+                entry,
+                tabs: Some(Tabs {
+                    count: 4,
+                    width: 6.0,
+                    height: 2.0,
+                }),
+            })
+            .unwrap()
+        };
+        for entry in [EntryStyle::Auto, EntryStyle::Ramp] {
+            let planned = planned(entry);
+            planned.program.validate().unwrap();
+            let steps = &planned.program.operations[0].steps;
+            // The 20 mm contour's last level: four crossings at -18, each
+            // entered and left, and the flat -20 everywhere else.
+            let tops = steps
+                .iter()
+                .filter(|s| {
+                    matches!(s, Step::Move(Move::Linear { to, .. }) if (to.z + 18.0).abs() < 1e-9)
+                })
+                .count();
+            assert!(tops >= 8, "{entry:?}: {tops}");
+        }
+        let error = plan_one(|faces| OperationDef::Contour {
+            face: bottom_face(faces),
+            tool: None,
+            depth: None,
+            compensation: false,
+            lead: LeadStyle::Line,
+            lead_size: None,
+            entry: EntryStyle::Auto,
+            tabs: Some(Tabs {
+                count: 60,
+                width: 30.0,
+                height: 2.0,
+            }),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no room"), "{error}");
+    }
+
+    #[test]
+    fn engraving_needs_a_machined_surface_and_something_to_follow() {
+        let engrave = |sketch, depth| {
+            plan_one(|_| OperationDef::Engrave {
+                sketch,
+                depth,
+                tool: None,
+            })
+            .unwrap_err()
+            .to_string()
+        };
+        assert!(engrave(9, None).contains("no longer exists"));
+        // The block's own sketch is on its bottom, 20 mm below the top.
+        assert!(engrave(0, None).contains("machine down to it first"));
+        assert!(engrave(0, Some(50.0)).contains("half the tool's diameter"));
     }
 
     #[test]
@@ -999,6 +1290,10 @@ mod tests {
         d.edit_cam(CamEdit::AddOperation {
             setup,
             operation: OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
+                compensation: false,
                 floor,
                 tool,
                 finish: None,
@@ -1126,6 +1421,10 @@ mod tests {
     #[test]
     fn a_pocket_of_a_face_that_is_gone_or_has_no_walls_is_refused_with_words() {
         let got = plan_one(|_| OperationDef::Pocket {
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
+            compensation: false,
             floor: String::from("f9/nothing/0"),
             tool: None,
             finish: None,
@@ -1141,6 +1440,10 @@ mod tests {
         );
         // The block's bottom is the outside of the part, not a pocket floor.
         let got = plan_one(|f| OperationDef::Pocket {
+            lead: Default::default(),
+            lead_size: None,
+            entry: Default::default(),
+            compensation: false,
             floor: bottom_face(f),
             tool: None,
             finish: None,

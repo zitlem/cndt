@@ -62,6 +62,36 @@ pub struct Setup {
 /// A rotation matrix, by rows.
 pub type Rows = [[f64; 3]; 3];
 
+/// The rotation a setup's part is turned by before it is planned: its tilt
+/// if it has one (decision 0075), else its side's.
+#[must_use]
+pub fn turn_for(def: &SetupDef) -> Option<Rows> {
+    let Some(tilt) = def.tilt else {
+        return turn_of(def.side, def.angle);
+    };
+    let (sa, ca) = cndt_geom::trig::sin_cos_degrees(tilt.a);
+    let (sc, cc) = cndt_geom::trig::sin_cos_degrees(tilt.c);
+    // About Z first, then about X.
+    Some([
+        [cc, -sc, 0.0],
+        [ca * sc, ca * cc, -sa],
+        [sa * sc, sa * cc, ca],
+    ])
+}
+
+pub use cndt_geom::trig::table_angles as tilt_to;
+
+/// The table turns that put a tilted setup to the spindle.
+pub(super) fn tilt_steps(tilt: cndt_model::cam::Tilt) -> [Step; 2] {
+    let index = |axis: &str, angle: f64| {
+        Step::Event(Event::Index {
+            axis: axis.to_owned(),
+            angle,
+        })
+    };
+    [index("A", tilt.a), index("C", tilt.c)]
+}
+
 /// The rotation that turns `side` of the part to face the spindle, so the
 /// spindle looks down −Z onto it as onto the top. `None` for the top and
 /// the bottom, which keep their own mappings. A turned side (decision 0032)
@@ -280,7 +310,7 @@ impl Setup {
             work_offset: def.work_offset,
             safe_z: 10.0,
             clearance: 2.0,
-            turn: turn_of(def.side, def.angle),
+            turn: turn_for(def),
         })
     }
 

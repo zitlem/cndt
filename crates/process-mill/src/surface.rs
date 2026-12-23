@@ -434,7 +434,7 @@ impl Tops {
 }
 
 /// Drops the points that lie on the line between their neighbours.
-fn straightened(points: &[[f64; 3]]) -> Vec<[f64; 3]> {
+pub(super) fn straightened(points: &[[f64; 3]]) -> Vec<[f64; 3]> {
     let mut out: Vec<[f64; 3]> = Vec::new();
     let mut from = 0;
     while let Some(&a) = points.get(from) {

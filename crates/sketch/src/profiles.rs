@@ -135,9 +135,36 @@ fn samples(sketch: &Sketch, curve: LoopCurve) -> Vec<Point2> {
                 }
             }
         }
+        Some(Geometry::Ellipse {
+            center,
+            major,
+            minor,
+        }) => {
+            if let (Some(c), Some(m)) = (at(*center), at(*major)) {
+                out.extend(ellipse_samples(c, m, *minor, 64));
+            }
+        }
         _ => {}
     }
     out
+}
+
+/// `count` points round an ellipse, counter-clockwise from the end of its
+/// first semi-axis.
+#[must_use]
+pub fn ellipse_samples(center: Point2, major: Point2, minor: f64, count: u32) -> Vec<Point2> {
+    let (ux, uy) = (major.x - center.x, major.y - center.y);
+    let a = ux.hypot(uy);
+    if a < 1e-9 {
+        return Vec::new();
+    }
+    let (vx, vy) = (-uy / a * minor, ux / a * minor);
+    (0..count)
+        .map(|k| {
+            let (s, c) = cndt_geom::trig::sin_cos_degrees(360.0 * f64::from(k) / f64::from(count));
+            Point2::new(center.x + ux * c + vx * s, center.y + uy * c + vy * s)
+        })
+        .collect()
 }
 
 fn polygon(sketch: &Sketch, curves: &[LoopCurve]) -> Vec<Point2> {
@@ -196,7 +223,7 @@ impl Sketch {
                 continue;
             }
             match &entity.geometry {
-                Geometry::Circle { .. } => loops.push(vec![LoopCurve {
+                Geometry::Circle { .. } | Geometry::Ellipse { .. } => loops.push(vec![LoopCurve {
                     entity: id,
                     reversed: false,
                 }]),

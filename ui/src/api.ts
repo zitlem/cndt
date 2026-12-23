@@ -27,7 +27,9 @@ export type Geometry =
   | { type: "line"; start: number; end: number }
   | { type: "circle"; center: number; radius: number }
   | { type: "arc"; center: number; start: number; end: number }
-  | { type: "spline"; through: number[]; closed?: boolean };
+  | { type: "spline"; through: number[]; closed?: boolean }
+  | { type: "ellipse"; center: number; major: number; minor: number }
+  | { type: "text"; at: number; text: string; height: number; angle?: number };
 
 export interface Entity {
   geometry: Geometry;
@@ -129,6 +131,10 @@ export type Feature =
       hash: string;
     }
   | { type: "sweep"; name: string; sketch: number; path: number; operation: "join" | "cut" }
+  | { type: "rib"; name: string; sketch: number; thickness: number; flip?: boolean }
+  | { type: "draft"; name: string; faces: string[]; neutral: string; angle: number }
+  | { type: "sheet_metal"; name: string; sketch: number; sheet: { thickness: number; folds?: unknown[] } }
+  | { type: "surface"; name: string; surface: { type: string } }
   | { type: "loft"; name: string; sketches: number[]; operation: "join" | "cut" }
   | { type: "combine"; name: string; target: number; tools: number[]; operation: "join" | "cut" | "intersect"; keep_tools: boolean }
   | { type: "mirror"; name: string; feature: number; plane: import("./mirrorplanes").MirrorPlane }
@@ -157,16 +163,22 @@ export interface BodyView {
 
 export type CamOperation =
   | { type: "holes" }
+  | { type: "wire"; face: string; hole?: number; lead?: number; taper?: number; top?: string }
+  | { type: "turn"; kind: string; tool?: number; cut_depth?: number; allowance?: number; pitch?: number; face?: string }
+  | { type: "probe"; face: string; set_offset?: boolean; tolerance?: number; tool?: number }
+  | { type: "engrave"; sketch: number; depth?: number; tool?: number }
   | { type: "face"; tool?: number }
   | { type: "waterline"; tool?: number; stepdown?: number }
   | { type: "pencil"; tool?: number }
-  | { type: "surface"; tool?: number; stepover?: number }
+  | { type: "surface"; tool?: number; stepover?: number; tilt?: number }
+  | { type: "swarf"; face: string; tool?: number }
   | { type: "rough"; tool?: number; stepover?: number; stepdown?: number; allowance?: number }
   | { type: "contour"; face: string; tool?: number; depth?: number }
   | { type: "pocket"; floor: string; tool?: number; rest?: boolean; trochoidal?: boolean; adaptive?: boolean }
   | { type: "chamfer"; face: string; width: number; tool?: number };
 
 export interface Cam {
+  material?: string;
   stock?: { side: number; top: number; bottom: number };
   tools?: Record<string, { kind: { type: string }; diameter: number; description: string }>;
   setups?: {
@@ -175,6 +187,12 @@ export interface Cam {
       name: string;
       side: "top" | "bottom" | "front" | "back" | "left" | "right";
       work_offset: number;
+      tilt?: { a: number; c: number; table?: boolean };
+      wire?: { diameter: number; gap: number };
+      wrap?: { radius: number };
+      lathe?: { axis: string; stock_diameter: number; face_stock: number; behind: number };
+      repeat?: number[];
+      repeat_by_tool?: boolean;
       flip_about?: "x" | "y";
       index?: number;
       body?: number;
@@ -196,6 +214,23 @@ export interface DocumentState {
     length_units?: "millimetre" | "inch";
     parameters: Record<string, Parameter>;
     sketches?: Record<string, SketchRecord>;
+    assembly?: {
+      components?: { id: number; name: string; bodies: number[]; translate: number[]; rotate: number[] }[];
+      joints?: { id: number; kind: string; parent: number; child: number; value: number; face?: string }[];
+    };
+    drawing?: {
+      sheet?: string;
+      scale?: number;
+      no_hidden?: boolean;
+      title?: string;
+      number?: string;
+      revision?: string;
+      drawn_by?: string;
+      date?: string;
+      material?: string;
+      section?: { axis: string; at: number };
+      annotations?: { id: number; annotation: { type: string; view?: string; face?: string; text?: string } }[];
+    };
     features?: { id: number; feature: Feature; suppressed?: boolean }[];
     cam?: Cam;
     /** Work planes, axes and points, by id (decision 0029). */
@@ -206,6 +241,10 @@ export interface DocumentState {
   undo: string | null;
   redo: string | null;
   freedom: Record<string, Freedom>;
+  /** The feature that made the first body. */
+  first_body?: number;
+  /** The pen strokes of each sketch's text, by sketch and entity id. */
+  text_strokes?: Record<string, Record<string, [number, number][][]>>;
   feature_status: Record<string, FeatureStatus>;
   sketch_frames: Record<string, FrameStatus>;
   body: BodyView | null;
@@ -336,6 +375,16 @@ export async function stepPreview(path: string): Promise<Mesh> {
 export async function bodyMesh(): Promise<Mesh> {
   try {
     return decodeMesh(await invoke<ArrayBuffer>("body_mesh"));
+  } catch (error) {
+    if (error instanceof ApiFailure) throw error;
+    throw new ApiFailure("kernel", String(error));
+  }
+}
+
+/** Every component of the assembly where it is, as one mesh. */
+export async function assemblyMesh(): Promise<Mesh> {
+  try {
+    return decodeMesh(await invoke<ArrayBuffer>("assembly_mesh"));
   } catch (error) {
     if (error instanceof ApiFailure) throw error;
     throw new ApiFailure("kernel", String(error));

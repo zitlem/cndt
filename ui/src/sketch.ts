@@ -26,7 +26,7 @@ import {
   trimArgs,
   type Result,
 } from "./sketchsel";
-import { pathDistance, splineSamples } from "./splinepath";
+import { ellipseSamples, offAxis, pathDistance, splineSamples } from "./splinepath";
 import { ui as text } from "./strings";
 
 export type Tool =
@@ -38,12 +38,18 @@ export type Tool =
   | "spline"
   | "point"
   | "slot"
+  | "polygon"
+  | "ellipse"
+  | "text"
   | "trim"
   | "offset"
   | "dimension";
 
 /** The number fields beside the sketch tools. */
 export type SketchField =
+  | "polygon-sides"
+  | "text-content"
+  | "text-height"
   | "slot-width"
   | "offset-distance"
   | "pattern-count"
@@ -163,6 +169,7 @@ export class SketchEditor {
   private id: number | null = null;
   private record: SketchRecord | null = null;
   private freedom: Freedom | null = null;
+  private strokes: Record<string, [number, number][][]> = {};
   private scale = 4; // pixels per millimetre
   private origin = { x: 0, y: 0 }; // screen position of sketch (0, 0)
   tool: Tool = "select";
@@ -242,6 +249,7 @@ export class SketchEditor {
     }
     this.record = record;
     this.freedom = state.freedom[String(this.id)] ?? null;
+    this.strokes = state.text_strokes?.[String(this.id)] ?? {};
     this.selection = this.selection.filter((key) => this.exists(key));
     this.draw();
   }
@@ -494,6 +502,12 @@ export class SketchEditor {
   /** The sampled curve of a spline, in sketch coordinates, with whether it is closed. */
   private spline(id: number): { path: XY[]; closed: boolean } | null {
     const g = this.geometry(id);
+    // An ellipse is drawn and picked as a closed curve too.
+    if (g?.type === "ellipse") {
+      const center = this.at(g.center);
+      const major = this.at(g.major);
+      return center && major ? { path: ellipseSamples(center, major, g.minor), closed: true } : null;
+    }
     if (g?.type !== "spline") return null;
     const through: XY[] = [];
     for (const p of g.through) {
@@ -567,6 +581,9 @@ export class SketchEditor {
       }
       const sp = this.spline(id);
       if (sp) d = pathDistance(at, sp.path, sp.closed);
+      for (const stroke of this.strokes[String(id)] ?? []) {
+        d = Math.min(d, pathDistance(at, stroke.map(([x, y]) => ({ x, y })), false));
+      }
       if (d < bestDistance) {
         best = id;
         bestDistance = d;
@@ -794,6 +811,33 @@ export class SketchEditor {
         this.clicks = [];
         await this.apply("sketch.add_slot", slotArgs(a.at, b.at, this.app.field("slot-width")));
         break;
+      case "text":
+        this.clicks = [];
+        await this.run("sketch.add_text", {
+          at: SketchEditor.arg(a),
+          text: this.app.field("text-content"),
+          height: Number(this.app.field("text-height")),
+        });
+        break;
+      case "polygon":
+        if (!b) return;
+        this.clicks = [];
+        await this.run("sketch.add_polygon", {
+          center: SketchEditor.arg(a),
+          corner: b.at,
+          sides: Math.round(Number(this.app.field("polygon-sides"))),
+        });
+        break;
+      case "ellipse": {
+        if (!b || !c) return;
+        this.clicks = [];
+        await this.run("sketch.add_ellipse", {
+          center: SketchEditor.arg(a),
+          major: SketchEditor.arg(b),
+          minor: offAxis(c.at, a.at, b.at),
+        });
+        break;
+      }
       case "spline":
         // Points gather until Enter or a click on the first or last point (finishSpline).
         return;
@@ -1213,7 +1257,12 @@ export class SketchEditor {
           const d = `M${s.x} ${s.y}A${r} ${r} 0 ${sweep > Math.PI ? 1 : 0} 0 ${e.x} ${e.y}`;
           this.shapes.append(svg("path", { d, class: this.classes(id, "curve"), "data-key": `e${id}` }));
         }
-      } else if (g.type === "spline") {
+      } else if (g.type === "text") {
+        const d = (this.strokes[String(id)] ?? [])
+          .map((stroke) => this.pathData(stroke.map(([x, y]) => ({ x, y })), false))
+          .join("");
+        this.shapes.append(svg("path", { d, class: this.classes(id, "curve"), fill: "none", "data-key": `e${id}` }));
+      } else if (g.type === "spline" || g.type === "ellipse") {
         const sp = this.spline(id);
         if (!sp || sp.path.length < 2) continue;
         const d = this.pathData(sp.path, sp.closed);
@@ -1330,6 +1379,26 @@ export class SketchEditor {
       case "circle":
         this.preview.append(svg("circle", { cx: pa.x, cy: pa.y, r: dist(pa, cursor), class: "ghost" }));
         break;
+      case "polygon": {
+        const sides = Math.min(64, Math.max(3, Math.round(Number(this.app.field("polygon-sides"))) || 6));
+        const r = Math.hypot(snap.at.x - a.at.x, snap.at.y - a.at.y);
+        const from = Math.atan2(snap.at.y - a.at.y, snap.at.x - a.at.x);
+        const corners = Array.from({ length: sides }, (_, k) => {
+          const angle = from + (k / sides) * Math.PI * 2;
+          return { x: a.at.x + r * Math.cos(angle), y: a.at.y + r * Math.sin(angle) };
+        });
+        this.preview.append(svg("path", { d: this.pathData(corners, true), class: "ghost", fill: "none" }));
+        break;
+      }
+      case "ellipse": {
+        if (!b) {
+          this.preview.append(svg("line", { x1: pa.x, y1: pa.y, x2: cursor.x, y2: cursor.y, class: "ghost" }));
+          break;
+        }
+        const path = ellipseSamples(a.at, b.at, offAxis(snap.at, a.at, b.at));
+        if (path.length) this.preview.append(svg("path", { d: this.pathData(path, true), class: "ghost", fill: "none" }));
+        break;
+      }
       case "arc": {
         if (!b) {
           this.preview.append(svg("line", { x1: pa.x, y1: pa.y, x2: cursor.x, y2: cursor.y, class: "ghost" }));

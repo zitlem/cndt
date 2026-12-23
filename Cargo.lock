@@ -372,6 +372,7 @@ name = "cndt-api"
 version = "0.0.0"
 dependencies = [
  "cndt-cam-core",
+ "cndt-drawing",
  "cndt-engine",
  "cndt-format",
  "cndt-gcode",
@@ -380,6 +381,8 @@ dependencies = [
  "cndt-model",
  "cndt-post",
  "cndt-process-mill",
+ "cndt-process-turn",
+ "cndt-process-wedm",
  "cndt-sim",
  "serde",
  "serde_json",
@@ -410,6 +413,17 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "cndt-drawing"
+version = "0.0.0"
+dependencies = [
+ "cndt-geom",
+ "cndt-kernel",
+ "cndt-model",
+ "cndt-sketch",
+ "serde",
 ]
 
 [[package]]
@@ -487,6 +501,26 @@ dependencies = [
 
 [[package]]
 name = "cndt-process-mill"
+version = "0.0.0"
+dependencies = [
+ "cndt-cam-core",
+ "cndt-geom",
+ "cndt-kernel",
+ "cndt-model",
+]
+
+[[package]]
+name = "cndt-process-turn"
+version = "0.0.0"
+dependencies = [
+ "cndt-cam-core",
+ "cndt-geom",
+ "cndt-kernel",
+ "cndt-model",
+]
+
+[[package]]
+name = "cndt-process-wedm"
 version = "0.0.0"
 dependencies = [
  "cndt-cam-core",

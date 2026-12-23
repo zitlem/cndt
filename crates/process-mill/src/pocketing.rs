@@ -183,6 +183,10 @@ pub(super) struct PocketOptions {
     pub(super) trochoidal: Option<Option<f64>>,
     /// Adaptive clearing, with the width to take if given (decision 0050).
     pub(super) adaptive: Option<Option<f64>>,
+    /// Wear compensation on the finishing lap (decision 0058).
+    pub(super) compensation: bool,
+    /// Leads and the way down (decision 0059).
+    pub(super) approach: Approach,
 }
 
 /// Default width adaptive clearing takes, as a fraction of the cutter, and
@@ -688,11 +692,30 @@ pub(super) fn pocket(
         after,
         trochoidal,
         adaptive,
+        compensation,
+        approach,
     } = options;
     let bad = |reason: String| CamError::Contour(reason);
     if !(finish.is_finite() && finish >= 0.0) {
         return Err(bad(format!(
             "the finishing allowance must be zero or more, not {finish}"
+        )));
+    }
+    if compensation && finish < COMPENSATION_LEAD {
+        return Err(bad(format!(
+            "cutter compensation works on the finishing lap: set a finishing allowance of at \
+             least {COMPENSATION_LEAD} mm"
+        )));
+    }
+    let lead_size = approach.size()?;
+    if finish <= 0.0 && (!approach.lead.is_line() || lead_size.is_some()) {
+        return Err(bad(String::from(
+            "a pocket's leads are on its finishing lap: set a finishing allowance",
+        )));
+    }
+    if !approach.is_default() && (trochoidal.is_some() || adaptive.is_some() || after.is_some()) {
+        return Err(bad(String::from(
+            "trochoidal, adaptive and rest pockets choose their own leads and entry",
         )));
     }
     let body = rebuilt.body.as_ref().ok_or(CamError::NoPart)?;
@@ -779,6 +802,11 @@ pub(super) fn pocket(
                 .map(|(n, t)| (*n, t)),
         };
         if let Some((number, cutter)) = chosen {
+            if !approach.is_default() || compensation {
+                return Err(bad(String::from(
+                    "a slot as wide as the cutter has no leads or entry to choose",
+                )));
+            }
             let mid = Point3::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, 0.0);
             floor_open(kernel, body, setup, &[a, b, mid], depth)?;
             return Ok(slot_op(number, cutter, setup, a, b, depth, raw_top));
@@ -905,6 +933,13 @@ pub(super) fn pocket(
     let innermost = loops.first().cloned().unwrap_or_default();
     let entry = start(&innermost);
     let lap: f64 = innermost.iter().map(piece_length).sum();
+    let helix = if approach.entry == EntryStyle::Helix {
+        Some(pocket_helix(
+            kernel, body, setup, index, &innermost, r, finish,
+        )?)
+    } else {
+        None
+    };
     let mut steps = vec![
         Step::Event(Event::ToolChange {
             number,
@@ -943,7 +978,21 @@ pub(super) fn pocket(
         }));
         let drop = above - z;
         let per_lap = lap * RAMP_DEGREES.to_radians().tan();
-        if per_lap > 1e-6 {
+        if let Some(center) = helix {
+            steps.extend(lead::helix(
+                entry,
+                center,
+                round3(above),
+                z,
+                RAMP_DEGREES,
+                ramp_feed,
+            ));
+        } else if approach.entry == EntryStyle::Plunge {
+            steps.push(Step::Move(Move::Linear {
+                to: Point3::new(entry.x, entry.y, z),
+                feed: ramp_feed / 2.0,
+            }));
+        } else if per_lap > 1e-6 {
             let laps = (drop / per_lap).ceil().max(1.0) as usize;
             let total = lap * laps as f64;
             let mut travelled = 0.0;
@@ -989,12 +1038,55 @@ pub(super) fn pocket(
             to: Point3::new(entry.x, entry.y, bottom),
             feed: ramp_feed,
         }));
+        // Leads start and end inside the wall path, where roughing has
+        // already cleared.
+        let leads = match wall.first() {
+            Some(first) if compensation || !approach.lead.is_line() || lead_size.is_some() => {
+                let t = tangent_at_start(first);
+                let (radius, length) = match approach.lead {
+                    LeadStyle::Line => (None, lead_size.unwrap_or(finish)),
+                    LeadStyle::Arc => (Some(lead_size.unwrap_or(r / 2.0)), finish),
+                };
+                let lead_in = lead::lead_in(s, t, radius, length);
+                let lead_out = lead::lead_out(s, t, radius, length);
+                let mut both = lead_in.clone();
+                both.extend(lead_out.iter().copied());
+                if lead::gouges(&both, &wall, false) {
+                    return Err(bad(String::from(
+                        "the lead-in or lead-out would cut into the wall; use a smaller lead",
+                    )));
+                }
+                Some((lead_in, lead_out))
+            }
+            _ => None,
+        };
+        let at = |p: Point3| Point3::new(round3(p.x), round3(p.y), bottom);
+        let from = leads
+            .as_ref()
+            .and_then(|(i, _)| i.first())
+            .map_or(s, lead::start_of);
         steps.push(Step::Move(Move::Linear {
-            to: Point3::new(round3(s.x), round3(s.y), bottom),
+            to: at(from),
             feed: cutter.feed,
         }));
+        if let Some((lead_in, _)) = &leads {
+            if compensation {
+                steps.push(compensation_on(number));
+            }
+            for piece in lead_in {
+                steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+            }
+        }
         for piece in &wall {
             steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+        }
+        if let Some((_, lead_out)) = &leads {
+            for (k, piece) in lead_out.iter().enumerate() {
+                if compensation && k + 1 == lead_out.len() {
+                    steps.push(Step::Event(Event::CompensationOff));
+                }
+                steps.push(Step::Move(piece_move(piece, bottom, cutter.feed)));
+            }
         }
         steps.push(Step::Move(Move::Linear {
             to: Point3::new(entry.x, entry.y, bottom),

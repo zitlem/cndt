@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 cndt-cam-core.workspace = true
+cndt-drawing.workspace = true
 cndt-engine.workspace = true
 cndt-format.workspace = true
 cndt-gcode.workspace = true
@@ -15,6 +16,8 @@ cndt-geom.workspace = true
 cndt-kernel.workspace = true
 cndt-model.workspace = true
 cndt-post.workspace = true
+cndt-process-turn.workspace = true
+cndt-process-wedm.workspace = true
 cndt-process-mill.workspace = true
 cndt-sim.workspace = true
 serde.workspace = true

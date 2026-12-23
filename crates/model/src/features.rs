@@ -7,11 +7,13 @@
 //! (decision 0012): the feature and sketch curve that made it, carried
 //! through every later operation by the kernel's face history.
 
+use crate::sheet::SheetSpec;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cndt_geom::{BoundingBox, Point3, TriangleMesh};
-use cndt_kernel::{Blend, Body, BodyProperties, BooleanOp, Curve, Kernel, Made};
+use cndt_kernel::{Blend, Body, BodyProperties, BooleanOp, Curve, Kernel, Made, SurfaceShape};
 use cndt_sketch::{EntityId, Geometry, Loop, ProfileKey, Sketch};
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +65,7 @@ pub fn rebuild_to_with(
     let mut frames = BTreeMap::new();
     let mut tools: BTreeMap<FeatureId, Tool> = BTreeMap::new();
     let mut references = BTreeMap::new();
+    let mut surfaces: BTreeMap<FeatureId, Body> = BTreeMap::new();
     let mut suppressed: BTreeSet<FeatureId> = BTreeSet::new();
     let features = document.features();
     let features = &features[..count.map_or(features.len(), |n| n.min(features.len()))];
@@ -94,6 +97,16 @@ pub fn rebuild_to_with(
                         .map_err(|reason| format!("the mesh cannot be read: {reason}"))?;
                     references.insert(entry.id, mesh);
                     return Ok(part.clone());
+                }
+                if let Feature::Surface { surface, .. } = &entry.feature {
+                    return surface_feature(
+                        document,
+                        kernel,
+                        entry.id,
+                        surface,
+                        part.as_ref(),
+                        &mut surfaces,
+                    );
                 }
                 if let Feature::Import {
                     data,
@@ -151,7 +164,7 @@ pub fn rebuild_to_with(
                 }
                 if matches!(
                     entry.feature,
-                    Feature::PressPull { .. } | Feature::DeleteFaces { .. }
+                    Feature::PressPull { .. } | Feature::DeleteFaces { .. } | Feature::Draft { .. }
                 ) {
                     let (body, names) = part.as_ref().ok_or_else(|| {
                         String::from("there is no body to edit yet; add an extrude first")
@@ -223,6 +236,19 @@ pub fn rebuild_to_with(
                         loft_tool(document, kernel, entry.id, &entry.feature, part.as_ref())?;
                     (tool, names, *operation)
                 }
+                Feature::Rib { .. } => {
+                    let (body, _) = part.as_ref().ok_or_else(|| {
+                        String::from("there is no body to add a rib to; add an extrude first")
+                    })?;
+                    let (tool, names) =
+                        rib_tool(document, kernel, entry.id, &entry.feature, &frame, body)?;
+                    (tool, names, Operation::Join)
+                }
+                Feature::SheetMetal { sheet, .. } => {
+                    let (tool, names) =
+                        sheet_tool(kernel, entry.id, &record.sketch, sheet, &frame)?;
+                    (tool, names, Operation::Join)
+                }
                 Feature::Revolve { operation, .. } => {
                     let (tool, names) =
                         revolve_tool(document, kernel, entry.id, &entry.feature, &frame)?;
@@ -244,7 +270,9 @@ pub fn rebuild_to_with(
                 | Feature::Shell { .. }
                 | Feature::PressPull { .. }
                 | Feature::DeleteFaces { .. }
+                | Feature::Draft { .. }
                 | Feature::Combine { .. }
+                | Feature::Surface { .. }
                 | Feature::Import { .. }
                 | Feature::Reference { .. } => {
                     return Err(String::from("this feature has no sketch"));
@@ -303,6 +331,22 @@ pub fn rebuild_to_with(
                 Err(reason) => FrameStatus::Failed { reason },
             }
         });
+    }
+    // Surfaces left standing are shown as reference meshes are.
+    for (id, body) in &surfaces {
+        match kernel.mesh(body, 0.05).map(shown) {
+            Ok(Some(mesh)) => {
+                references.insert(*id, mesh);
+            }
+            _ => {
+                status.insert(
+                    *id,
+                    FeatureStatus::Failed {
+                        reason: String::from("the surface cannot be drawn"),
+                    },
+                );
+            }
+        }
     }
     let properties = part
         .as_ref()

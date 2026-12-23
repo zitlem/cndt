@@ -17,14 +17,19 @@ CNDT is an open-source CAD/CAM application for designing parts and machining the
 
 ## Status
 
-| Phase | Scope | State |
-| --- | --- | --- |
-| 0 | Foundations: workspace, CI, geometry kernel build, command engine, desktop shell | Done |
-| 1 | CAD core: sketcher, solid features, timeline | Built: sketches with a constraint solver (lines, arcs, circles, slots, fit-point splines with end tangency, trim, offset, mirror, patterns, projected model edges, DXF import and export); extrude, cut, revolve, holes, chamfer, fillet, shell, mirror, linear and circular patterns, imported STEP solids; parameters; work planes, axes and points; suppress and reorder in the timeline; undo. Not yet: combining several bodies (needs a design decision) |
-| 2 | 2.5D milling and first posts | Built: face, contour, pocket, holes (spot, drill, tap, ream, counterbore), bore (in rings for large holes), slot and chamfer milling, feature detection, setups on the part's sides (by hand or on a B table, turned to any angle about the upright axis), machine definitions and a tool library, and Fanuc, Haas, LinuxCNC, Mazak SmoothG and GRBL posts that can extend one another. Unverified until it cuts a real part. Not yet: adaptive clearing, rest machining, 3D milling, turning |
-| 3 | Simulation and verification (v1.0) | Built: stock simulation of every setup with the vise and carried stock; collisions, gouges, rapids through material, material left and machine limits; the posted G-code read back and compared with the plan (material, move kinds and feeds); post gates with a recorded override; prove-out (air cut) output; cancel and progress for long jobs. Not yet: spindle collisions, clamps and fixture plates, travel against the machine's measured coordinates, any post marked verified |
+**Nothing here has been run on a machine.** Every post and machine definition is unverified. "Built" means it has tests; much of the newest work has only been tried through the command line, not clicked in the app (see [docs/parity-report.md](docs/parity-report.md)).
 
-Also in the app: a command palette, stale markers on operations after a design edit, toolpath scrubbing, project thumbnails and crash recovery. Every feature is a command listed by `cndt commands`, and the decisions behind them are [0017 to 0035](docs/decisions/README.md).
+| Area | Built | Not yet |
+| --- | --- | --- |
+| Design | Sketcher with constraints (lines, arcs, circles, ellipses, splines, text); extrude, cut, revolve, sweep, loft, holes, chamfer, fillet, shell, draft, rib, mirror, patterns, combine, direct edit; several bodies; parameters and work geometry; surface bodies; sheet metal with flat pattern to DXF; STEP and IGES in | Editing surfaces; flange on a flange |
+| Assemblies and drawings | Placed components, rigid, revolute and slider joints, interference; drawing sheets with views, dimensions, notes and sections to PDF, DXF and SVG | Mates, linked part files, parts lists |
+| Milling | 2.5D with compensation, leads and tabs; thread milling, rest, adaptive, trochoidal; 3D roughing and finishing patterns; engraving; probing; setups on sides, on a B table or at A/C angles; wrapping round a fourth axis; swarf and fixed-lean surfacing; feeds and speeds by material | Full simultaneous five-axis; tilted work plane codes |
+| Turning | Face, rough, finish, groove, part, drill, thread; live drilling | Boring, constant surface speed, G71/G76 cycles |
+| Wire EDM | Two-axis, taper and four-axis rough cuts | Skim passes, start holes |
+| Posts | Fanuc, Haas, LinuxCNC, Mazak SmoothG, GRBL, Siemens, Mach3, Mach4; Fanuc and Haas A/C; Fanuc and Haas lathe; a generic wire post | Okuma, Heidenhain |
+| Checks | Stock simulation and read-back of posted G-code; separate checks for lathe, wire, wrapped and five-axis work; linear static stress | Machine parts colliding; measured machine geometry |
+
+Every editing feature is a command listed by `cndt commands`. The reasons are in the [decision records](docs/decisions/README.md).
 
 ## Building
 

@@ -90,6 +90,7 @@ fn plausible(kind: &str) -> Value {
         "faces" => json!(["f0/end/4-5-6-7"]),
         "edges" => json!([["f0/side/4", "f0/side/5"]]),
         "operations" => json!([{"type": "face"}]),
+        "definition" => json!({"type": "holes"}),
         "curves" => json!([{"type": "line", "start": [0, 0], "end": [10, 0]}]),
         "points" => json!([{"x": 0, "y": 0}, {"x": 5, "y": 5}, {"x": 9, "y": 2}]),
         "shape" => json!({"type": "line", "start": {"x": 0, "y": 0}, "end": {"x": 1, "y": 0}}),
@@ -121,9 +122,42 @@ fn context(command: &str, argument: &str) -> Value {
         ) => {
             json!({"type": "pocket", "floor": "x"})
         }
-        ("cam.add_operation", "stepover") => json!({"type": "surface"}),
+        ("cam.add_operation", "sketch") => json!({"type": "engrave"}),
+        ("cam.add_operation", "set_offset" | "tolerance") => json!({"type": "probe", "face": "x"}),
+        ("cam.add_operation", "turn" | "cut_depth" | "pitch") => {
+            json!({"type": "turn", "turn": "face"})
+        }
+        ("feature.surface", "sketch" | "distance" | "name") => {
+            json!({"type": "extrude", "sketch": 0, "distance": 1})
+        }
+        ("feature.surface", "angle" | "axis" | "axis_line") => {
+            json!({"type": "revolve", "sketch": 0})
+        }
+        ("feature.surface", "sketches") => json!({"type": "loft"}),
+        ("feature.surface", "surface" | "thickness") => {
+            json!({"type": "thicken", "surface": 0, "thickness": 1})
+        }
+        ("feature.surface", "surfaces") => json!({"type": "stitch"}),
+        ("feature.surface", "keep_inside") => {
+            json!({"type": "trim", "surface": 0, "sketch": 0})
+        }
+        ("cam.add_lathe_setup", _) => json!({"stock_diameter": 30}),
+        ("cam.add_operation", "hole" | "taper" | "top") => json!({"type": "wire", "face": "x"}),
+        ("cam.add_wire_setup", _) => json!({"diameter": 0.25}),
+        ("cam.add_wrap_setup", _) => json!({"radius": 25}),
+        ("cam.add_operation", "stepover" | "pattern" | "curves" | "tilt") => {
+            json!({"type": "surface"})
+        }
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
-        ("cam.add_operation", "depth") => json!({"type": "contour", "face": "x"}),
+        ("cam.add_operation", "tab_width" | "tab_height") => {
+            json!({"type": "contour", "face": "x", "tabs": 2})
+        }
+        (
+            "cam.add_operation",
+            "tabs" | "depth" | "compensation" | "lead" | "lead_size" | "entry",
+        ) => {
+            json!({"type": "contour", "face": "x"})
+        }
         ("cam.add_operation", _) => json!({"type": "holes"}),
         ("cam.add_setup", _) => json!({"side": "top"}),
         ("cam.set_tool", "thread") => json!({"kind": "tap"}),
@@ -135,6 +169,17 @@ fn context(command: &str, argument: &str) -> Value {
             "holder_diameter": 30, "holder_length": 50
         }),
         ("cam.set_tool", _) => json!({"kind": "end_mill"}),
+        ("cam.apply_material", _) => json!({"material": "brass"}),
+        ("drawing.annotate", "from" | "to") => {
+            json!({"type": "distance", "view": "front", "from": "a", "to": "b"})
+        }
+        ("drawing.annotate", "face") => json!({"type": "diameter", "view": "top", "face": "a"}),
+        ("drawing.annotate", "x" | "y" | "text") => {
+            json!({"type": "note", "x": 1, "y": 1, "text": "a"})
+        }
+        ("drawing.annotate", _) => json!({"type": "overall", "view": "front"}),
+        ("drawing.set", "section_at") => json!({"section": "x"}),
+        ("assembly.joint", _) => json!({"type": "rigid", "parent": 0, "child": 1}),
         ("cam.set_vise", _) => json!({"grip": 5}),
         ("feature.chamfer" | "feature.fillet", _) => json!({"faces": ["f0/end/4-5-6-7"]}),
         ("feature.hole" | "feature.edit_hole", "counterbore_diameter" | "counterbore_depth") => {

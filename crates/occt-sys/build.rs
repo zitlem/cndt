@@ -29,6 +29,7 @@ const CORE_LIBS: &[&str] = &[
     "TKShHealing",
     "TKFillet",
     "TKOffset",
+    "TKHLR",
 ];
 
 /// STEP support: one library from 7.8 on, four before.

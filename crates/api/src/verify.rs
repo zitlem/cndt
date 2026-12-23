@@ -107,18 +107,56 @@ impl Api {
         let gcode = posted["gcode"].as_str().unwrap_or_default();
         let (loaded, ..) = post.load().map_err(|e| e.message)?;
         let back = loaded.read_back(gcode).map_err(|e| e.to_string())?;
+        // A setup that repeats is checked part by part: each work offset's
+        // moves must be the one part's plan (decision 0062).
+        let offsets: Vec<u8> = self
+            .session
+            .document()
+            .cam()
+            .setups
+            .iter()
+            .find(|s| s.id == id && !s.setup.repeat.is_empty())
+            .map(|s| {
+                std::iter::once(s.setup.work_offset)
+                    .chain(s.setup.repeat.iter().copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if offsets.is_empty() {
+            return self.check_part(&loaded, &back, sim, planned);
+        }
+        for (offset, part) in offsets
+            .iter()
+            .zip(crate::motion_check::per_offset(&back, &offsets))
+        {
+            if let Some(problem) = self.check_part(&loaded, &part, sim, planned)? {
+                return Ok(Some(format!("at G{}, {problem}", 53 + u32::from(*offset))));
+            }
+        }
+        Ok(None)
+    }
+
+    /// One part's posted moves against its plan and its simulation.
+    fn check_part(
+        &self,
+        loaded: &cndt_post::Post,
+        back: &cndt_cam_core::Program,
+        sim: &crate::simulate::Simulated,
+        planned: Option<&cndt_cam_core::Program>,
+    ) -> Result<Option<String>, String> {
         // Material removed is not all: a wrong feed, a cut posted as a
         // rapid, or a wrong spindle speed, coolant or tool number removes
         // the same stock. Compared first, so a tool number that has no
         // shape to simulate is still a problem, not only "not checked".
         if let Some(planned) = planned.map(|p| loaded.as_posted(p))
-            && let Some(problem) = crate::motion_check::compare(&planned, &back)
-                .or_else(|| crate::motion_check::compare_state(&planned, &back))
-                .or_else(|| crate::motion_check::compare_ends(&planned, &back))
+            && let Some(problem) = crate::motion_check::compare(&planned, back)
+                .or_else(|| crate::motion_check::compare_state(&planned, back))
+                .or_else(|| crate::motion_check::compare_ends(&planned, back))
+                .or_else(|| crate::motion_check::compare_probes(&planned, back))
         {
             return Ok(Some(problem));
         }
-        let report = cndt_sim::simulate_controlled(&back, &sim.tools, &sim.input, &self.control)
+        let report = cndt_sim::simulate_controlled(back, &sim.tools, &sim.input, &self.control)
             .map_err(|e| format!("it could not be simulated: {e}"))?;
         let worst = report
             .heights
@@ -164,8 +202,81 @@ impl Api {
         if ids.is_empty() {
             return Err(ApiError::new("cam", "there are no setups to verify"));
         }
+        let mut ids = ids;
         let mut problems = Vec::new();
         let mut review = Vec::new();
+        let lathes: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && s.setup.lathe.is_some())
+            })
+            .collect();
+        let wraps: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && crate::wrap::alone(&s.setup))
+            })
+            .collect();
+        if let Some(&wrap) = wraps.first() {
+            if ids.len() == 1 {
+                return Ok(self.verify_wrap(post, wrap));
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a wrapped or five-axis setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !wraps.contains(id));
+            review.push(String::from(
+                "Wrapped and five-axis setups are not in this report: verify each on its own.",
+            ));
+        }
+        let wires: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                cam.setups
+                    .iter()
+                    .any(|s| s.id == *id && s.setup.wire.is_some())
+            })
+            .collect();
+        if let Some(&wire) = wires.first() {
+            if ids.len() == 1 {
+                return Ok(self.verify_wire(post, wire));
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a wire setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !wires.contains(id));
+            review.push(String::from(
+                "Wire setups are not in this report: verify each on its own.",
+            ));
+        }
+        if let Some(&lathe) = lathes.first() {
+            if ids.len() == 1 {
+                return self.verify_lathe(post, machine, lathe);
+            }
+            if setups.is_some() {
+                return Err(ApiError::new(
+                    "cam",
+                    "a lathe setup is posted and verified on its own",
+                ));
+            }
+            ids.retain(|id| !lathes.contains(id));
+            review.push(String::from(
+                "Lathe setups are not in this report: verify each on its own.",
+            ));
+        }
         let ignored = self.rebuilt.others.len();
         if ignored > 0 {
             review.push(format!(
@@ -248,8 +359,14 @@ impl Api {
             let name = &entry.setup.name;
             let _ = writeln!(
                 sections,
-                "\n{name} · G{}{}",
+                "\n{name} · G{}{}{}",
                 53 + u32::from(entry.setup.work_offset),
+                entry
+                    .setup
+                    .repeat
+                    .iter()
+                    .map(|o| format!(", G{}", 53 + u32::from(*o)))
+                    .collect::<String>(),
                 entry
                     .setup
                     .index

@@ -1,0 +1,48 @@
+# Fanuc turning post for CNDT.
+#
+# UNVERIFIED: this post has not been run on a real controller. Do not set
+# `verified = true` until its output has cut a test part on the named
+# controller, and record that run as docs/safety.md describes.
+#
+# Fanuc G-code system A as described in public operator manuals: X is a
+# diameter, G97 fixes the spindle speed, G98 makes feeds per minute, and G32
+# cuts threads. Check before the first run: that G28 U0 W0 from the program's
+# safe point clears the chuck and tailstock, and that each turret station's
+# offset is set to the tool's imaginary tip (grooving tools: the corner
+# nearer the chuck).
+
+[post]
+id = "fanuc-lathe"
+name = "Fanuc turning"
+version = "0.1.0"
+verified = false
+
+[format]
+decimals = 3
+feed_decimals = 1
+trim_zeros = true
+keep_decimal_point = true
+line_numbers = { start = 10, step = 10 }
+comment = { open = "(", close = ")", uppercase = true }
+percent_wrapped = true
+program_number_digits = 4
+
+[program]
+first_line = "O{program_number}"
+start = [
+    "{header}",
+    "G18 G21 G40 G97 G98",
+    "{work_offset}",
+]
+end = ["M9", "M5", "M30"]
+
+[codes]
+rapid = "G0"
+linear = "G1"
+thread = "G32"
+spindle_cw = "G97 S{rpm} M3"
+spindle_off = "M5"
+coolant_flood = "M8"
+coolant_off = "M9"
+tool_change = ["T{turret}"]
+home = ["G28 U0. W0."]

@@ -8,6 +8,8 @@ Each `.toml` file here turns CNDT's neutral toolpaths into G-code for one contro
 | `grbl.toml` | GRBL routers and mills | No |
 | `haas-mill.toml` | Haas milling (Fanuc-style, rigid G84 without M29) | No |
 | `linuxcnc-mill.toml` | LinuxCNC milling (rigid tapping with G33.1) | No |
+| `mach3-mill.toml` | Mach3 (no tapping, no cutter compensation) | No |
+| `mach4-mill.toml` | Mach4 (no tapping, no cutter compensation) | No |
 | `mazak-smoothg.toml` | Mazak SmoothG in EIA/ISO mode (G30 tool change position, synchronous tapping with G84.2, B table index) | No |
 
 **Unverified posts have never run on a real controller.** Every program they produce says so in its header. Prove out any program carefully before running it: see [docs/safety.md](../docs/safety.md).
@@ -67,4 +69,4 @@ A post may have a `[cycles]` section with templates for drilling (`drill`, G81),
 
 With `tap_each_hole = true`, tapping is written one hole at a time: a rapid over the hole, a rapid down to the clearance plane, the `tap` line (which may use `{pitch}` and `{rpm}`, such as LinuxCNC's `G33.1 Z{z} K{pitch}`), and a rapid back up.
 
-A post without `[cycles]` gets every cycle written out as G0 and G1 moves, and refuses to tap, since tapping needs a synchronised spindle.
+A `[cycles]` section without `tap` refuses tapping. A post without `[cycles]` gets every cycle written out as G0 and G1 moves, and refuses to tap, since tapping needs a synchronised spindle.

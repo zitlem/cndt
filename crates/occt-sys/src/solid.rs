@@ -107,6 +107,21 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_surface(
+        kind: c_int,
+        curves: *const RawCurve,
+        curve_count: usize,
+        sizes: *const u32,
+        size_count: usize,
+        normals: *const f64,
+        v: *const f64,
+        bodies: *const *const ShapeHandle,
+        body_count: usize,
+        out: *mut *mut ShapeHandle,
+        solid: *mut c_int,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_revolve_profile(
         curves: *const RawCurve,
         curve_count: usize,
@@ -191,6 +206,26 @@ unsafe extern "C" {
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn cndt_occt_solid_at(
+        shape: *const ShapeHandle,
+        point_in: *const f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
+    fn cndt_occt_draft(
+        shape: *const ShapeHandle,
+        list: *const u32,
+        count: usize,
+        point_in: *const f64,
+        pull: *const f64,
+        angle: f64,
+        out: *mut *mut ShapeHandle,
+        history: *mut *mut HistoryHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     fn cndt_occt_defeature(
         shape: *const ShapeHandle,
         list: *const u32,
@@ -221,6 +256,23 @@ unsafe extern "C" {
         point: *const f64,
         normal: *const f64,
         out: *mut *mut ShapeHandle,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
+    fn cndt_occt_face_cylinder(
+        shape: *const ShapeHandle,
+        face: u32,
+        out: *mut f64,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
+    fn cndt_occt_hidden_lines(
+        shape: *const ShapeHandle,
+        toward: *const f64,
+        right: *const f64,
+        deflection: f64,
+        visible: *mut *mut PolylinesHandle,
+        hidden: *mut *mut PolylinesHandle,
         err: *mut c_char,
         err_len: usize,
     ) -> c_int;
@@ -338,6 +390,15 @@ pub enum Curve {
         /// Radius.
         radius: f64,
     },
+    /// A full ellipse in the plane of the profile.
+    Ellipse {
+        /// Centre.
+        center: [f64; 3],
+        /// The end of one semi-axis.
+        major: [f64; 3],
+        /// The length of the other, square to it.
+        minor: f64,
+    },
     /// A smooth curve through three or more points. If `closed` it runs from
     /// the last point back to the first, which is not repeated.
     Spline {
@@ -367,6 +428,11 @@ impl Curve {
             Self::Line { start, end } => plain(0, *start, *end, zero, 0.0),
             Self::Arc { center, start, end } => plain(1, *center, *start, *end, 0.0),
             Self::Circle { center, radius } => plain(2, *center, zero, zero, *radius),
+            Self::Ellipse {
+                center,
+                major,
+                minor,
+            } => plain(4, *center, *major, zero, *minor),
             Self::Spline { points, closed } => RawCurve {
                 points: points.as_ptr().cast::<f64>(),
                 point_count: points.len(),
@@ -627,6 +693,61 @@ pub fn loft(sections: &[(Vec<Curve>, [f64; 3])]) -> Result<Made, OcctError> {
     unsafe { take(shape, history) }
 }
 
+/// Makes a surface body, or a solid from surfaces: see the shim for `kind`
+/// and `values`. Returns the shape and whether it is a solid.
+///
+/// # Errors
+///
+/// [`OcctError::ModelFailed`] with a reason when nothing valid results.
+pub fn surface(
+    kind: i32,
+    loops: &[Vec<Curve>],
+    normals: &[[f64; 3]],
+    values: [f64; 7],
+    bodies: &[&Shape],
+) -> Result<(Shape, bool), OcctError> {
+    let curves: Vec<RawCurve> = loops.iter().flatten().map(|c| c.raw()).collect();
+    let sizes: Vec<u32> = loops
+        .iter()
+        .map(|l| u32::try_from(l.len()).unwrap_or(u32::MAX))
+        .collect();
+    let normals: Vec<f64> = normals.iter().flatten().copied().collect();
+    let handles: Vec<*const ShapeHandle> =
+        bodies.iter().map(|b| b.ptr.as_ptr().cast_const()).collect();
+    let mut shape: *mut ShapeHandle = std::ptr::null_mut();
+    let mut solid: c_int = 0;
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: the arrays are live and of the stated lengths (the caller gives
+    // a normal for each loop it reads), `values` holds seven numbers and the
+    // handles are borrowed from live shapes. The out-pointers are valid
+    // locals and `err` is writable for its length. The shim catches every
+    // C++ exception.
+    let code = unsafe {
+        cndt_occt_surface(
+            kind,
+            curves.as_ptr(),
+            curves.len(),
+            sizes.as_ptr(),
+            sizes.len(),
+            normals.as_ptr(),
+            values.as_ptr(),
+            handles.as_ptr(),
+            handles.len(),
+            &mut shape,
+            &mut solid,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    let ptr = NonNull::new(shape)
+        .ok_or_else(|| OcctError::Kernel(String::from("the kernel returned no shape")))?;
+    Ok((Shape { ptr }, solid != 0))
+}
+
 /// Revolves a planar region about an axis in its plane, through `angle`
 /// degrees (more than 0 up to 360). The loops are as for [`extrude`]: the
 /// first is the outer boundary, the rest are holes, curves in order. The
@@ -885,6 +1006,78 @@ pub fn face_prism(shape: &Shape, face: u32, distance: f64) -> Result<Made, OcctE
     unsafe { take(out, history) }
 }
 
+/// The solid of `shape` with `point` inside it. History source `i` is input
+/// face `i`.
+///
+/// # Errors
+///
+/// "no solid there" when none holds the point.
+pub fn solid_at(shape: &Shape, point: [f64; 3]) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `point` holds three numbers; the out-pointers
+    // are valid locals; `err` is writable for `err.len()` bytes; the shim
+    // catches exceptions.
+    let code = unsafe {
+        cndt_occt_solid_at(
+            shape.ptr.as_ptr(),
+            point.as_ptr(),
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
+/// Slopes `faces` by `angle` radians about the neutral plane through `point`
+/// with unit normal `pull`. History source `i` is input face `i`.
+///
+/// # Errors
+///
+/// The kernel's reason when the faces cannot be drafted.
+pub fn draft(
+    shape: &Shape,
+    faces: &[u32],
+    point: [f64; 3],
+    pull: [f64; 3],
+    angle: f64,
+) -> Result<Made, OcctError> {
+    let mut out: *mut ShapeHandle = std::ptr::null_mut();
+    let mut history: *mut HistoryHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `faces` holds `faces.len()` numbers and
+    // `point` and `pull` three each; the out-pointers are valid locals; `err`
+    // is writable for `err.len()` bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_draft(
+            shape.ptr.as_ptr(),
+            faces.as_ptr(),
+            faces.len(),
+            point.as_ptr(),
+            pull.as_ptr(),
+            angle,
+            &mut out,
+            &mut history,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    unsafe { take(out, history) }
+}
+
 /// Removes `faces` and extends their neighbours over the gap. History source
 /// `i` is input face `i`.
 ///
@@ -1036,6 +1229,17 @@ pub fn edge_polylines(shape: &Shape, deflection: f64) -> Result<Vec<Vec<f32>>, O
     if code != status::OK || out.is_null() {
         return Err(status_error(code, &err));
     }
+    // SAFETY: the call succeeded, so `out` is ours; the lock is held.
+    Ok(unsafe { take_polylines(out) })
+}
+
+/// Copies the polylines out of a handle and frees it.
+///
+/// # Safety
+///
+/// `out` must be a live polylines handle that nothing else frees, and the
+/// OpenCascade lock must be held.
+unsafe fn take_polylines(out: *mut PolylinesHandle) -> Vec<Vec<f32>> {
     let (mut counts, mut counts_len, mut points, mut points_len) =
         (std::ptr::null(), 0_usize, std::ptr::null(), 0_usize);
     // SAFETY: `out` is a live handle; the out-pointers are valid locals.
@@ -1065,7 +1269,76 @@ pub fn edge_polylines(shape: &Shape, deflection: f64) -> Result<Vec<Vec<f32>>, O
         lines.push(points.get(at..end).map(<[f32]>::to_vec).unwrap_or_default());
         at = end;
     }
-    Ok(lines)
+    lines
+}
+
+/// A point on the axis of round face `face`, the axis direction and the
+/// radius.
+///
+/// # Errors
+///
+/// The kernel's reason when the face is not a cylinder.
+pub fn face_cylinder(shape: &Shape, face: u32) -> Result<[f64; 7], OcctError> {
+    let mut out = [0.0; 7];
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `out` is a writable array of seven doubles;
+    // `err` is writable for `err.len()` bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_face_cylinder(
+            shape.ptr.as_ptr(),
+            face,
+            out.as_mut_ptr(),
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK {
+        return Err(status_error(code, &err));
+    }
+    Ok(out)
+}
+
+/// Each line as the points it runs through, three numbers each.
+pub type FlatLines = Vec<Vec<f32>>;
+
+/// The edges of `shape` as seen from `toward` (the direction from the part to
+/// the viewer) with `right` to the right: `(visible, hidden)`, each point
+/// `(right, up, towards)`.
+///
+/// # Errors
+///
+/// The kernel's reason when the view cannot be computed.
+pub fn hidden_lines(
+    shape: &Shape,
+    toward: [f64; 3],
+    right: [f64; 3],
+    deflection: f64,
+) -> Result<(FlatLines, FlatLines), OcctError> {
+    let mut visible: *mut PolylinesHandle = std::ptr::null_mut();
+    let mut hidden: *mut PolylinesHandle = std::ptr::null_mut();
+    let mut err = [0_u8; ERROR_BUFFER];
+    let _guard = lock();
+    // SAFETY: `shape` is live; `toward` and `right` hold three numbers each;
+    // the out-pointers are valid locals; `err` is writable for `err.len()`
+    // bytes; the shim catches exceptions.
+    let code = unsafe {
+        cndt_occt_hidden_lines(
+            shape.ptr.as_ptr(),
+            toward.as_ptr(),
+            right.as_ptr(),
+            deflection,
+            &mut visible,
+            &mut hidden,
+            err.as_mut_ptr().cast::<c_char>(),
+            err.len(),
+        )
+    };
+    if code != status::OK || visible.is_null() || hidden.is_null() {
+        return Err(status_error(code, &err));
+    }
+    // SAFETY: the call succeeded, so both handles are ours; the lock is held.
+    Ok(unsafe { (take_polylines(visible), take_polylines(hidden)) })
 }
 
 /// One piece of an outline, in running order.

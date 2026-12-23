@@ -43,6 +43,8 @@ fn owners(sketch: &crate::Sketch, id: EntityId) -> Vec<EntityId> {
         Some(Geometry::Point { .. }) => vec![id],
         Some(Geometry::Line { start, end }) => vec![*start, *end],
         Some(Geometry::Circle { center, .. }) => vec![*center, id],
+        Some(Geometry::Ellipse { center, major, .. }) => vec![*center, *major, id],
+        Some(Geometry::Text { at, .. }) => vec![*at],
         Some(Geometry::Arc { center, start, end }) => vec![*center, *start, *end],
         Some(Geometry::Spline { through, .. }) => through.clone(),
         None => Vec::new(),
@@ -53,7 +55,7 @@ fn owners(sketch: &crate::Sketch, id: EntityId) -> Vec<EntityId> {
 fn param_count(sketch: &crate::Sketch, owner: EntityId) -> usize {
     match sketch.entity(owner).map(|e| &e.geometry) {
         Some(Geometry::Point { .. }) => 2,
-        Some(Geometry::Circle { .. }) => 1,
+        Some(Geometry::Circle { .. } | Geometry::Ellipse { .. }) => 1,
         _ => 0,
     }
 }
@@ -101,13 +103,17 @@ impl Resolver<'_> {
 
     fn curve(&self, id: EntityId) -> Result<C, SketchError> {
         match self.sketch.entity(id).map(|e| &e.geometry) {
-            Some(Geometry::Circle { center, .. }) => Ok(C::Circle {
-                center: self.point(*center)?,
-                radius: *self
-                    .offsets
-                    .get(&id)
-                    .ok_or(SketchError::UnknownEntity(id))?,
-            }),
+            // Only a radius constraint reaches an ellipse here: it holds
+            // the second semi-axis.
+            Some(Geometry::Circle { center, .. } | Geometry::Ellipse { center, .. }) => {
+                Ok(C::Circle {
+                    center: self.point(*center)?,
+                    radius: *self
+                        .offsets
+                        .get(&id)
+                        .ok_or(SketchError::UnknownEntity(id))?,
+                })
+            }
             Some(Geometry::Arc { center, start, .. }) => Ok(C::Arc {
                 center: self.point(*center)?,
                 start: self.point(*start)?,
@@ -378,7 +384,7 @@ pub(crate) fn components(
                     };
                     weights.extend([w, w]);
                 }
-                Some(Geometry::Circle { radius, .. }) => {
+                Some(Geometry::Circle { radius, .. } | Geometry::Ellipse { minor: radius, .. }) => {
                     x0.push(*radius);
                     weights.push(1.0);
                 }
@@ -557,7 +563,7 @@ impl Component {
                         *at = Point2::new(px, py);
                     }
                 }
-                Geometry::Circle { radius, .. } => {
+                Geometry::Circle { radius, .. } | Geometry::Ellipse { minor: radius, .. } => {
                     if let Some(&r) = x.get(offset) {
                         *radius = r;
                     }

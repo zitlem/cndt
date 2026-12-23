@@ -607,6 +607,10 @@ fn shape(kind: &ToolKind, diameter: f64) -> ToolShape {
             diameter: (diameter - pitch - 0.1).max(diameter / 2.0),
         },
         ToolKind::Reamer | ToolKind::EndMill | ToolKind::FaceMill => ToolShape::Flat { diameter },
-        ToolKind::BallMill => ToolShape::Ball { diameter },
+        ToolKind::BallMill | ToolKind::Probe => ToolShape::Ball { diameter },
+        // Lathe tools never reach the milling simulation.
+        ToolKind::TurningInsert | ToolKind::GroovingInsert | ToolKind::ThreadingInsert => {
+            ToolShape::Flat { diameter }
+        }
     }
 }

@@ -14,6 +14,7 @@ rust-version = "1.99"
 [workspace.dependencies]
 cndt-api = { path = "crates/api" }
 cndt-cam-core = { path = "crates/cam-core" }
+cndt-drawing = { path = "crates/drawing" }
 cndt-engine = { path = "crates/engine" }
 cndt-format = { path = "crates/format" }
 cndt-gcode = { path = "crates/gcode" }
@@ -23,6 +24,8 @@ cndt-model = { path = "crates/model" }
 cndt-occt-sys = { path = "crates/occt-sys" }
 cndt-post = { path = "crates/post" }
 cndt-process-mill = { path = "crates/process-mill" }
+cndt-process-turn = { path = "crates/process-turn" }
+cndt-process-wedm = { path = "crates/process-wedm" }
 cndt-sim = { path = "crates/sim" }
 cndt-sketch = { path = "crates/sketch" }
 

@@ -73,7 +73,7 @@ pub const FORMAT_NAME: &str = "cndt-project";
 /// - 37: thread mills (decision 0045).
 /// - 38: loft features (decision 0046).
 /// - 39: sweep features (decision 0047).
-pub const SCHEMA_VERSION: u32 = 48;
+pub const SCHEMA_VERSION: u32 = 70;
 
 /// The file extension for project files.
 pub const EXTENSION: &str = "cndt";
@@ -357,6 +357,312 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Project, FormatError> {
     if manifest.schema_version < 47 && document.length_units() == cndt_model::LengthUnits::Inch {
         return Err(FormatError::Corrupt(format!(
             "a version {} file cannot be in inches",
+            manifest.schema_version
+        )));
+    }
+    // Version 69 knew nothing of sheet metal.
+    if manifest.schema_version < 70
+        && document
+            .features()
+            .iter()
+            .any(|e| matches!(e.feature, cndt_model::Feature::SheetMetal { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain sheet metal",
+            manifest.schema_version
+        )));
+    }
+    // Version 68 knew nothing of surfaces.
+    if manifest.schema_version < 69
+        && document
+            .features()
+            .iter()
+            .any(|e| matches!(e.feature, cndt_model::Feature::Surface { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain surfaces",
+            manifest.schema_version
+        )));
+    }
+    // Version 67 knew nothing of leaning tools.
+    if manifest.schema_version < 68
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| o.operation.leans())
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain five-axis operations",
+            manifest.schema_version
+        )));
+    }
+    // Version 66 knew nothing of wrapped setups.
+    if manifest.schema_version < 67 && document.cam().setups.iter().any(|s| s.setup.wrap.is_some())
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain wrapped setups",
+            manifest.schema_version
+        )));
+    }
+    // Version 65 knew nothing of tilted setups.
+    if manifest.schema_version < 66 && document.cam().setups.iter().any(|s| s.setup.tilt.is_some())
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain tilted setups",
+            manifest.schema_version
+        )));
+    }
+    // Version 64 knew nothing of wire EDM.
+    if manifest.schema_version < 65 && document.cam().setups.iter().any(|s| s.setup.wire.is_some())
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain wire EDM setups",
+            manifest.schema_version
+        )));
+    }
+    // Version 63 knew nothing of lathes.
+    if manifest.schema_version < 64
+        && (document
+            .cam()
+            .setups
+            .iter()
+            .any(|s| s.setup.lathe.is_some())
+            || document.cam().tools.values().any(|t| {
+                matches!(
+                    t.kind,
+                    cndt_model::cam::ToolKind::TurningInsert
+                        | cndt_model::cam::ToolKind::GroovingInsert
+                        | cndt_model::cam::ToolKind::ThreadingInsert
+                )
+            }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain lathe setups or tools",
+            manifest.schema_version
+        )));
+    }
+    // Version 62 knew nothing of assemblies.
+    if manifest.schema_version < 63 && !document.assembly().is_empty() {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain components or joints",
+            manifest.schema_version
+        )));
+    }
+    // Version 61 knew nothing of probing.
+    if manifest.schema_version < 62
+        && (document
+            .cam()
+            .tools
+            .values()
+            .any(|t| t.kind == cndt_model::cam::ToolKind::Probe)
+            || document
+                .cam()
+                .setups
+                .iter()
+                .flat_map(|s| &s.setup.operations)
+                .any(|o| matches!(o.operation, cndt_model::cam::OperationDef::Probe { .. })))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain probing",
+            manifest.schema_version
+        )));
+    }
+    // Version 60 knew nothing of finishing patterns.
+    if manifest.schema_version < 61
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Surface { pattern, curves, .. }
+                        if !pattern.is_parallel() || curves.is_some()
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain finishing patterns",
+            manifest.schema_version
+        )));
+    }
+    // Version 59 knew nothing of section views or dimensions.
+    if manifest.schema_version < 60
+        && (document.drawing().section.is_some() || !document.drawing().annotations.is_empty())
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain drawing dimensions or sections",
+            manifest.schema_version
+        )));
+    }
+    // Version 58 knew nothing of drawings.
+    if manifest.schema_version < 59 && !document.drawing().is_default() {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain drawing settings",
+            manifest.schema_version
+        )));
+    }
+    // Version 57 knew nothing of ribs.
+    if manifest.schema_version < 58
+        && document
+            .features()
+            .iter()
+            .any(|e| matches!(e.feature, cndt_model::Feature::Rib { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain ribs",
+            manifest.schema_version
+        )));
+    }
+    // Version 56 knew nothing of drafts.
+    if manifest.schema_version < 57
+        && document
+            .features()
+            .iter()
+            .any(|e| matches!(e.feature, cndt_model::Feature::Draft { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain drafted faces",
+            manifest.schema_version
+        )));
+    }
+    // Version 55 knew nothing of engraving.
+    if manifest.schema_version < 56
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| matches!(o.operation, cndt_model::cam::OperationDef::Engrave { .. }))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain engraving",
+            manifest.schema_version
+        )));
+    }
+    // Version 54 knew nothing of sketch text.
+    if manifest.schema_version < 55
+        && document.sketches().iter().any(|(_, record)| {
+            record
+                .sketch
+                .entities()
+                .any(|(_, e)| matches!(e.geometry, cndt_model::sketch::Geometry::Text { .. }))
+        })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain sketch text",
+            manifest.schema_version
+        )));
+    }
+    // Version 53 knew nothing of ellipses.
+    if manifest.schema_version < 54
+        && document.sketches().iter().any(|(_, record)| {
+            record
+                .sketch
+                .entities()
+                .any(|(_, e)| matches!(e.geometry, cndt_model::sketch::Geometry::Ellipse { .. }))
+        })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain ellipses",
+            manifest.schema_version
+        )));
+    }
+    // Version 52 knew nothing of repeated work offsets.
+    if manifest.schema_version < 53
+        && document
+            .cam()
+            .setups
+            .iter()
+            .any(|s| !s.setup.repeat.is_empty() || s.setup.repeat_by_tool)
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain setups repeated at several work offsets",
+            manifest.schema_version
+        )));
+    }
+    // Version 51 knew nothing of materials or flute counts.
+    if manifest.schema_version < 52
+        && (document.cam().material.is_some()
+            || document.cam().tools.values().any(|t| t.flutes.is_some()))
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain a stock material or flute counts",
+            manifest.schema_version
+        )));
+    }
+    // Version 50 knew nothing of holding tabs.
+    if manifest.schema_version < 51
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Contour { tabs: Some(_), .. }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain holding tabs",
+            manifest.schema_version
+        )));
+    }
+    // Version 49 knew nothing of lead styles or entry styles.
+    if manifest.schema_version < 50
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| match o.operation {
+                cndt_model::cam::OperationDef::Contour {
+                    lead,
+                    lead_size,
+                    entry,
+                    ..
+                }
+                | cndt_model::cam::OperationDef::Pocket {
+                    lead,
+                    lead_size,
+                    entry,
+                    ..
+                } => !lead.is_line() || lead_size.is_some() || !entry.is_auto(),
+                _ => false,
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain lead or entry styles",
+            manifest.schema_version
+        )));
+    }
+    // Version 48 knew nothing of cutter compensation.
+    if manifest.schema_version < 49
+        && document
+            .cam()
+            .setups
+            .iter()
+            .flat_map(|s| &s.setup.operations)
+            .any(|o| {
+                matches!(
+                    o.operation,
+                    cndt_model::cam::OperationDef::Contour {
+                        compensation: true,
+                        ..
+                    } | cndt_model::cam::OperationDef::Pocket {
+                        compensation: true,
+                        ..
+                    }
+                )
+            })
+    {
+        return Err(FormatError::Corrupt(format!(
+            "a version {} file cannot contain cutter compensation",
             manifest.schema_version
         )));
     }
@@ -1242,6 +1548,7 @@ mod tests {
             .edit_cam(CamEdit::SetTool {
                 number: 3,
                 tool: Tool {
+                    flutes: None,
                     kind: ToolKind::EndMill,
                     diameter: 10.0,
                     rpm: 8000.0,
@@ -1836,6 +2143,10 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -1852,6 +2163,68 @@ mod tests {
         let v39 = raw_zip(&[(MANIFEST, &manifest(39)), (DOCUMENT, &json)]);
         let error = read(Cursor::new(v39)).unwrap_err();
         assert!(error.to_string().contains("rest machining"), "{error}");
+    }
+
+    #[test]
+    fn a_lathe_setup_needs_version_64() {
+        use cndt_model::cam::{CamEdit, LatheSetup};
+        let mut document = Document::new("Lathe");
+        document
+            .edit_cam(CamEdit::AddLatheSetup {
+                name: String::new(),
+                lathe: LatheSetup {
+                    axis: cndt_model::drawing::Axis::Z,
+                    stock_diameter: 30.0,
+                    face_stock: 1.0,
+                    behind: 10.0,
+                },
+                work_offset: 1,
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v63 = raw_zip(&[(MANIFEST, &manifest(63)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v63)).unwrap_err();
+        assert!(error.to_string().contains("lathe"), "{error}");
+    }
+
+    #[test]
+    fn cutter_compensation_needs_version_49() {
+        use cndt_model::cam::{CamEdit, OperationDef, Side};
+        let mut document = Document::new("Comp");
+        let setup = document
+            .edit_cam(CamEdit::AddSetup {
+                name: String::new(),
+                side: Side::Top,
+                work_offset: 1,
+                flip_about: cndt_model::cam::FlipAxis::X,
+                index: None,
+                angle: None,
+            })
+            .unwrap()
+            .unwrap();
+        document
+            .edit_cam(CamEdit::AddOperation {
+                setup,
+                operation: OperationDef::Contour {
+                    tabs: None,
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    face: String::from("f1/end/e0"),
+                    tool: None,
+                    depth: None,
+                    compensation: true,
+                },
+            })
+            .unwrap();
+        let project = Project::new(document.clone());
+        assert_eq!(read(Cursor::new(to_bytes(&project))).unwrap(), project);
+        let json = serde_json::to_string(&document).unwrap();
+        let v48 = raw_zip(&[(MANIFEST, &manifest(48)), (DOCUMENT, &json)]);
+        let error = read(Cursor::new(v48)).unwrap_err();
+        assert!(error.to_string().contains("cutter compensation"), "{error}");
     }
 
     #[test]
@@ -1873,6 +2246,10 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -1910,6 +2287,10 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: None,
@@ -1965,6 +2346,9 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Surface {
+                    tilt: None,
+                    pattern: Default::default(),
+                    curves: None,
                     tool: None,
                     stepover: None,
                 },
@@ -2060,6 +2444,10 @@ mod tests {
             .edit_cam(CamEdit::AddOperation {
                 setup,
                 operation: OperationDef::Pocket {
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    compensation: false,
                     floor: String::from("f1/end/e0"),
                     tool: None,
                     finish: Some(0.2),

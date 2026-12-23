@@ -1224,6 +1224,242 @@ impl Command for AddDeleteFaces {
     }
 }
 
+/// Adds a rib at the end of the timeline (decision 0067).
+#[derive(Debug, Clone)]
+pub struct AddRib {
+    sketch: SketchId,
+    thickness: f64,
+    flip: bool,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddRib {
+    /// A web `thickness` wide from `sketch`'s chain to the part.
+    #[must_use]
+    pub const fn new(sketch: SketchId, thickness: f64, flip: bool, name: Option<String>) -> Self {
+        Self {
+            sketch,
+            thickness,
+            flip,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddRib {
+    fn name(&self) -> &'static str {
+        "feature.rib"
+    }
+
+    fn label(&self) -> String {
+        String::from("Rib")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("Rib"));
+        self.created = Some(document.add_feature(Feature::Rib {
+            name,
+            sketch: self.sketch,
+            thickness: self.thickness,
+            flip: self.flip,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Changes a rib's thickness and side.
+#[derive(Debug, Clone)]
+pub struct EditRib {
+    id: FeatureId,
+    thickness: f64,
+    flip: bool,
+    previous: Option<Feature>,
+}
+
+impl EditRib {
+    /// Gives rib feature `id` a new thickness and side.
+    #[must_use]
+    pub const fn new(id: FeatureId, thickness: f64, flip: bool) -> Self {
+        Self {
+            id,
+            thickness,
+            flip,
+            previous: None,
+        }
+    }
+}
+
+impl Command for EditRib {
+    fn name(&self) -> &'static str {
+        "feature.edit_rib"
+    }
+
+    fn label(&self) -> String {
+        String::from("Edit rib")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let mut feature = document
+            .feature(self.id)
+            .cloned()
+            .ok_or(ModelError::UnknownFeature(self.id))?;
+        match &mut feature {
+            Feature::Rib {
+                thickness, flip, ..
+            } => (*thickness, *flip) = (self.thickness, self.flip),
+            _ => {
+                return Err(
+                    ModelError::InvalidFeature(String::from("that feature is not a rib")).into(),
+                );
+            }
+        }
+        self.previous = Some(document.replace_feature(self.id, feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.replace_feature(self.id, previous)?;
+        Ok(())
+    }
+}
+
+/// Adds a draft at the end of the timeline (decision 0066).
+#[derive(Debug, Clone)]
+pub struct AddDraft {
+    faces: Vec<String>,
+    neutral: String,
+    angle: f64,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddDraft {
+    /// Slopes `faces` by `angle` degrees about the `neutral` face's plane.
+    #[must_use]
+    pub const fn new(
+        faces: Vec<String>,
+        neutral: String,
+        angle: f64,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            faces,
+            neutral,
+            angle,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddDraft {
+    fn name(&self) -> &'static str {
+        "feature.draft"
+    }
+
+    fn label(&self) -> String {
+        String::from("Draft")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = self
+            .name
+            .clone()
+            .unwrap_or_else(|| document.next_feature_name("Draft"));
+        self.created = Some(document.add_feature(Feature::Draft {
+            name,
+            faces: self.faces.clone(),
+            neutral: self.neutral.clone(),
+            angle: self.angle,
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Changes a draft's angle.
+#[derive(Debug, Clone)]
+pub struct EditDraft {
+    id: FeatureId,
+    angle: f64,
+    previous: Option<Feature>,
+}
+
+impl EditDraft {
+    /// Gives draft feature `id` a new angle.
+    #[must_use]
+    pub const fn new(id: FeatureId, angle: f64) -> Self {
+        Self {
+            id,
+            angle,
+            previous: None,
+        }
+    }
+}
+
+impl Command for EditDraft {
+    fn name(&self) -> &'static str {
+        "feature.edit_draft"
+    }
+
+    fn label(&self) -> String {
+        String::from("Edit draft")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let mut feature = document
+            .feature(self.id)
+            .cloned()
+            .ok_or(ModelError::UnknownFeature(self.id))?;
+        match &mut feature {
+            Feature::Draft { angle, .. } => *angle = self.angle,
+            _ => {
+                return Err(ModelError::InvalidFeature(String::from(
+                    "that feature is not a draft",
+                ))
+                .into());
+            }
+        }
+        self.previous = Some(document.replace_feature(self.id, feature)?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let previous = self.previous.take().ok_or(CommandError::NotApplied)?;
+        document.replace_feature(self.id, previous)?;
+        Ok(())
+    }
+}
+
 /// Changes a press/pull's distance.
 #[derive(Debug, Clone)]
 pub struct EditPressPull {
@@ -2052,12 +2288,19 @@ impl Command for EditCam {
         String::from(match self.edit {
             E::SetStock(_) => "Set stock",
             E::AddSetup { .. } => "Add setup",
+            E::AddLatheSetup { .. } => "Add lathe setup",
+            E::AddWireSetup { .. } => "Add wire setup",
+            E::SetTilt { .. } => "Tilt setup",
+            E::AddWrapSetup { .. } => "Add wrap setup",
             E::RemoveSetup(_) => "Delete setup",
+            E::SetRepeat { .. } => "Repeat setup",
             E::AddOperation { .. } => "Add operation",
             E::AddOperations { .. } => "Add operations",
+            E::SetOperation { .. } => "Change operation",
             E::RemoveOperation { .. } => "Delete operation",
             E::SetTool { .. } => "Set tool",
             E::RemoveTool(_) => "Delete tool",
+            E::ApplyMaterial { .. } => "Set speeds and feeds",
             E::SetBody { .. } => "Choose setup body",
             E::AddFixture { .. } => "Add fixture",
             E::RemoveFixture { .. } => "Delete fixture",
@@ -2076,6 +2319,180 @@ impl Command for EditCam {
     fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
         let before = self.before.take().ok_or(CommandError::NotApplied)?;
         *document = *before;
+        Ok(())
+    }
+}
+
+/// Adds a surface feature (decision 0078).
+#[derive(Debug)]
+pub struct AddSurface {
+    surface: cndt_model::SurfaceOp,
+    name: Option<String>,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+}
+
+impl AddSurface {
+    /// A surface feature, named `SurfaceN` unless a name is given.
+    #[must_use]
+    pub fn new(surface: cndt_model::SurfaceOp, name: Option<String>) -> Self {
+        Self {
+            surface,
+            name,
+            created: None,
+            undone: None,
+        }
+    }
+}
+
+impl Command for AddSurface {
+    fn name(&self) -> &'static str {
+        "feature.surface"
+    }
+
+    fn label(&self) -> String {
+        String::from("Surface")
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        if let Some((index, entry)) = self.undone.take() {
+            document.restore_feature(index, entry);
+            return Ok(());
+        }
+        let name = match &self.name {
+            Some(name) => name.clone(),
+            None => document.next_feature_name("Surface"),
+        };
+        self.created = Some(document.add_feature(Feature::Surface {
+            name,
+            surface: self.surface.clone(),
+        })?);
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        let id = self.created.ok_or(CommandError::NotApplied)?;
+        self.undone = Some(document.remove_feature(id)?);
+        Ok(())
+    }
+}
+
+/// Adds a sheet-metal blank, or a fold to one (decision 0079).
+#[derive(Debug)]
+pub struct SheetMetal {
+    change: SheetChange,
+    created: Option<FeatureId>,
+    undone: Option<(usize, FeatureEntry)>,
+    before: Option<cndt_model::Feature>,
+}
+
+/// What a sheet-metal command does.
+#[derive(Debug, Clone)]
+pub enum SheetChange {
+    /// A new blank from a sketch.
+    Base {
+        /// The blank's sketch.
+        sketch: SketchId,
+        /// Thickness, radius and K-factor.
+        sheet: cndt_model::sheet::SheetSpec,
+    },
+    /// A flange or bend on an existing sheet.
+    Fold {
+        /// The feature that made it.
+        sheet: FeatureId,
+        /// The fold.
+        fold: cndt_model::sheet::Fold,
+    },
+}
+
+impl SheetMetal {
+    /// The command for one change.
+    #[must_use]
+    pub const fn new(change: SheetChange) -> Self {
+        Self {
+            change,
+            created: None,
+            undone: None,
+            before: None,
+        }
+    }
+}
+
+impl Command for SheetMetal {
+    fn name(&self) -> &'static str {
+        match self.change {
+            SheetChange::Base { .. } => "sheet.base",
+            SheetChange::Fold {
+                fold: cndt_model::sheet::Fold::Flange { .. },
+                ..
+            } => "sheet.flange",
+            SheetChange::Fold { .. } => "sheet.bend",
+        }
+    }
+
+    fn label(&self) -> String {
+        String::from(match self.name() {
+            "sheet.base" => "Sheet blank",
+            "sheet.flange" => "Flange",
+            _ => "Bend",
+        })
+    }
+
+    fn apply(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        match &self.change {
+            SheetChange::Base { sketch, sheet } => {
+                if let Some((index, entry)) = self.undone.take() {
+                    document.restore_feature(index, entry);
+                    return Ok(());
+                }
+                let record = document
+                    .sketch(*sketch)
+                    .ok_or(ModelError::UnknownSketch(*sketch))?;
+                cndt_model::sheet::layout(&record.sketch, sheet)
+                    .map_err(ModelError::InvalidFeature)?;
+                let name = document.next_feature_name("Sheet");
+                self.created = Some(document.add_feature(Feature::SheetMetal {
+                    name,
+                    sketch: *sketch,
+                    sheet: sheet.clone(),
+                })?);
+            }
+            SheetChange::Fold { sheet: id, fold } => {
+                let feature = document
+                    .feature(*id)
+                    .ok_or(ModelError::UnknownFeature(*id))?
+                    .clone();
+                let mut changed = feature.clone();
+                let Feature::SheetMetal { sketch, sheet, .. } = &mut changed else {
+                    return Err(ModelError::InvalidFeature(String::from(
+                        "that feature is not a sheet-metal blank",
+                    ))
+                    .into());
+                };
+                sheet.folds.push(*fold);
+                let record = document
+                    .sketch(*sketch)
+                    .ok_or(ModelError::UnknownSketch(*sketch))?;
+                cndt_model::sheet::layout(&record.sketch, sheet)
+                    .map_err(ModelError::InvalidFeature)?;
+                document.replace_feature(*id, changed)?;
+                self.before = Some(feature);
+            }
+        }
+        Ok(())
+    }
+
+    fn undo(&mut self, document: &mut Document) -> Result<(), CommandError> {
+        match &self.change {
+            SheetChange::Base { .. } => {
+                let id = self.created.ok_or(CommandError::NotApplied)?;
+                self.undone = Some(document.remove_feature(id)?);
+            }
+            SheetChange::Fold { sheet, .. } => {
+                let before = self.before.clone().ok_or(CommandError::NotApplied)?;
+                document.replace_feature(*sheet, before)?;
+            }
+        }
         Ok(())
     }
 }

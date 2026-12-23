@@ -6,7 +6,8 @@
 //! or coolant left running.
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, CycleKind, Event, Move, Program, SpindleDirection, Step,
+    ArcDirection, CompSide, Coolant, CycleKind, Event, Move, ProbeAction, ProbeFeature, Program,
+    SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -95,6 +96,90 @@ fn runs(program: &Program) -> Vec<Item> {
         }
     }
     out
+}
+
+/// A program that repeats at several work offsets, split into one program
+/// for each of `offsets`: every step that is not a motion, and the motions
+/// made while that offset is active (decision 0062). Moves at an offset not
+/// listed go to the first, where they will not match the plan.
+#[must_use]
+pub(crate) fn per_offset(back: &Program, offsets: &[u8]) -> Vec<Program> {
+    let mut parts: Vec<Vec<Step>> = offsets.iter().map(|_| Vec::new()).collect();
+    let part_of = |offset: u8| offsets.iter().position(|o| *o == offset).unwrap_or(0);
+    let mut active = part_of(back.work_offset);
+    for step in back.operations.iter().flat_map(|o| &o.steps) {
+        match step {
+            Step::Event(Event::WorkOffset { offset }) => active = part_of(*offset),
+            Step::Move(_) => {
+                if let Some(part) = parts.get_mut(active) {
+                    part.push(step.clone());
+                }
+            }
+            Step::Event(_) => {
+                for part in &mut parts {
+                    part.push(step.clone());
+                }
+            }
+        }
+    }
+    parts
+        .into_iter()
+        .zip(offsets)
+        .map(|(steps, &work_offset)| Program {
+            name: back.name.clone(),
+            number: back.number,
+            work_offset,
+            operations: vec![cndt_cam_core::Operation {
+                name: String::from("read back"),
+                steps,
+            }],
+        })
+        .collect()
+}
+
+/// `None` when the posted program probes what the plan does, the same way
+/// and in the same order.
+#[must_use]
+pub(crate) fn compare_probes(planned: &Program, back: &Program) -> Option<String> {
+    let probes = |program: &Program| {
+        program
+            .operations
+            .iter()
+            .flat_map(|o| &o.steps)
+            .filter_map(|s| match s {
+                Step::Event(Event::Probe {
+                    feature, action, ..
+                }) => Some((*feature, *action)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (probes(planned), probes(back));
+    // Within the posts' rounding.
+    let value = |f: ProbeFeature| match f {
+        ProbeFeature::SurfaceX { at } => (0, at),
+        ProbeFeature::SurfaceY { at } => (1, at),
+        ProbeFeature::SurfaceZ { at } => (2, at),
+        ProbeFeature::Bore { diameter } => (3, diameter),
+    };
+    let action = |a: ProbeAction| match a {
+        ProbeAction::SetOffset { offset } => (0, f64::from(offset)),
+        ProbeAction::Check { tolerance } => (1, tolerance),
+    };
+    let same = a.len() == b.len()
+        && a.iter().zip(&b).all(|(p, q)| {
+            let (k, v) = value(p.0);
+            let (l, w) = value(q.0);
+            let (m, x) = action(p.1);
+            let (n, y) = action(q.1);
+            k == l && m == n && near(v, w) && near(x, y)
+        });
+    (!same).then(|| {
+        String::from(
+            "the posted G-code does not probe what was planned. The post may be wrong; do not \
+             run it.",
+        )
+    })
 }
 
 /// `None` when the posted program's moves are, in order, the planned ones'
@@ -249,7 +334,7 @@ pub(crate) fn compare_ends(planned: &Program, back: &Program) -> Option<String> 
 /// may be left running there, whatever was planned.
 #[must_use]
 pub(crate) fn check_stopped(back: &Program) -> Option<String> {
-    let (mut spindle, mut coolant) = (false, false);
+    let (mut spindle, mut coolant, mut compensated) = (false, false, false);
     let running = |spindle: bool, coolant: bool, place: &str| {
         let what = match (spindle, coolant) {
             (true, true) => "the spindle and the coolant",
@@ -262,6 +347,14 @@ pub(crate) fn check_stopped(back: &Program) -> Option<String> {
         ))
     };
     for step in back.operations.iter().flat_map(|o| &o.steps) {
+        match step {
+            Step::Event(Event::CompensationOn { .. }) => compensated = true,
+            Step::Event(Event::CompensationOff) => compensated = false,
+            Step::Event(Event::ToolChange { .. }) if compensated => {
+                return Some(left_compensated("at a tool change"));
+            }
+            _ => {}
+        }
         let found = match step {
             Step::Event(Event::SpindleOn { .. }) => {
                 spindle = true;
@@ -292,7 +385,17 @@ pub(crate) fn check_stopped(back: &Program) -> Option<String> {
             return found;
         }
     }
+    if compensated {
+        return Some(left_compensated("at the end of the program"));
+    }
     running(spindle, coolant, "at the end of the program")
+}
+
+fn left_compensated(place: &str) -> String {
+    format!(
+        "the posted G-code leaves cutter compensation on {place}. The post may be wrong; \
+         do not run it."
+    )
 }
 
 /// The machine state a cutting move runs in.
@@ -302,12 +405,15 @@ struct State {
     /// Speed and direction; `None` while the spindle is stopped.
     spindle: Option<(f64, SpindleDirection)>,
     coolant: Coolant,
+    /// Cutter compensation's side and register, while on.
+    compensation: Option<(CompSide, u32)>,
 }
 
 impl State {
     fn same(self, other: Self) -> bool {
         self.tool == other.tool
             && self.coolant == other.coolant
+            && self.compensation == other.compensation
             && match (self.spindle, other.spindle) {
                 (None, None) => true,
                 (Some((a, d)), Some((b, e))) => d == e && (a - b).abs() <= FEED_TOLERANCE,
@@ -331,7 +437,12 @@ impl State {
             Coolant::Flood => "flood coolant",
             Coolant::Mist => "mist coolant",
         };
-        format!("{tool}, {spindle}, {coolant}")
+        let compensation = match self.compensation {
+            None => String::new(),
+            Some((CompSide::Left, d)) => format!(", compensated left (D{d})"),
+            Some((CompSide::Right, d)) => format!(", compensated right (D{d})"),
+        };
+        format!("{tool}, {spindle}, {coolant}{compensation}")
     }
 }
 
@@ -341,16 +452,26 @@ fn states(program: &Program) -> Vec<State> {
         tool: None,
         spindle: None,
         coolant: Coolant::Off,
+        compensation: None,
     };
     let mut out: Vec<State> = Vec::new();
+    // A probe's protected moves cut nothing.
+    let mut probing = false;
     for step in program.operations.iter().flat_map(|o| &o.steps) {
         match step {
+            Step::Event(Event::ProbeOn) => probing = true,
+            Step::Event(Event::ProbeOff) => probing = false,
+            Step::Move(_) if probing => {}
             Step::Event(Event::ToolChange { number, .. }) => now.tool = Some(*number),
             Step::Event(Event::SpindleOn { rpm, direction }) => {
                 now.spindle = Some((*rpm, *direction));
             }
             Step::Event(Event::SpindleOff) => now.spindle = None,
             Step::Event(Event::Coolant { mode }) => now.coolant = *mode,
+            Step::Event(Event::CompensationOn { side, register }) => {
+                now.compensation = Some((*side, *register));
+            }
+            Step::Event(Event::CompensationOff) => now.compensation = None,
             Step::Move(Move::Linear { .. } | Move::Arc { .. } | Move::Cycle(_))
                 if !out.last().is_some_and(|last| last.same(now)) =>
             {
@@ -640,6 +761,22 @@ mod tests {
             compare_ends(&a, &circle(4.0, ArcDirection::CounterClockwise)).expect("differs");
         assert!(found.contains("counter-clockwise"), "{found}");
         assert!(compare_ends(&a, &program(vec![rapid(0.0)])).is_some());
+    }
+
+    #[test]
+    fn a_repeated_program_splits_into_its_parts() {
+        let step = |x: f64| Step::Move(rapid(x));
+        let whole = program(vec![rapid(1.0)]);
+        let mut back = whole.clone();
+        back.operations[0].steps = vec![
+            step(1.0),
+            Step::Event(Event::WorkOffset { offset: 2 }),
+            step(2.0),
+        ];
+        let parts = per_offset(&back, &[1, 2]);
+        assert_eq!(parts[0].operations[0].steps, [step(1.0)]);
+        assert_eq!(parts[1].operations[0].steps, [step(2.0)]);
+        assert_eq!(parts[1].work_offset, 2);
     }
 
     #[test]

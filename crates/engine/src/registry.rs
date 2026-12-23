@@ -18,8 +18,9 @@ use crate::{
     PointRef, RemoveParameter, RenameDocument, SetCircularPattern, SetMirror, SetParameter,
     SetPattern, SetUnits, SketchEdit, SuppressFeature,
 };
-use crate::{AddDeleteFaces, AddPressPull, EditPressPull};
+use crate::{AddDeleteFaces, AddDraft, AddPressPull, AddRib, EditDraft, EditPressPull, EditRib};
 use crate::{AddWorkGeometry, DeleteWorkGeometry, ProjectEdge};
+use crate::{AssemblyChange, EditAnnotation, EditAssembly, SetDrawing};
 use cndt_model::sketch::ProfileKey;
 use cndt_model::{Counterbore, EdgeTarget, HoleDepth, HoleSpec, MirrorPlane, Thread};
 use cndt_model::{FeatureId, Operation, RevolveAxis};
@@ -64,6 +65,9 @@ pub enum ArgKind {
     /// A list of CAM operations as the document stores them, such as
     /// `[{"type": "face"}, {"type": "pocket", "floor": "f1/end/e0"}]`.
     Operations,
+    /// One CAM operation as the document stores it, such as
+    /// `{"type": "pocket", "floor": "f1/end/e0"}`.
+    Definition,
     /// A list of curves in sketch coordinates, such as
     /// `[{"type": "line", "start": [0, 0], "end": [10, 0]}]`; arcs have
     /// `center`, `start` and `end` (counter-clockwise), circles `center`
@@ -628,6 +632,140 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "feature.rib",
+                description: "Add a web from a sketch's open chain of lines and arcs to the part, half its thickness each side of the sketch plane.",
+                args: &[
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The sketch holding the chain.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "flip",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Fill to the other side, when both sides could.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next RibN.",
+                    },
+                ],
+                build: |args| {
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddRib::new(
+                        sketch_id(args)?,
+                        number(args, "thickness")?,
+                        args.contains_key("flip") && boolean(args, "flip")?,
+                        name,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.edit_rib",
+                description: "Change a rib's thickness and side.",
+                args: &[
+                    FEATURE,
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "flip",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Fill to the other side.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditRib::new(
+                        FeatureId(id(args, "feature")?),
+                        number(args, "thickness")?,
+                        args.contains_key("flip") && boolean(args, "flip")?,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.draft",
+                description: "Slope faces about a flat neutral face, so a moulded or cast part comes free. A positive angle narrows the part going away from the neutral face.",
+                args: &[
+                    ArgSpec {
+                        name: "faces",
+                        kind: ArgKind::Faces,
+                        required: true,
+                        description: "The faces sloped, by name.",
+                    },
+                    ArgSpec {
+                        name: "neutral",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "The flat face whose plane stays as it is.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees, 0.01 to 45 either way.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next DraftN.",
+                    },
+                ],
+                build: |args| {
+                    let faces: Vec<String> =
+                        serde_json::from_value(args.get("faces").cloned().unwrap_or_default())
+                            .map_err(|_| String::from("\"faces\" must be a list of face names"))?;
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(AddDraft::new(
+                        faces,
+                        text(args, "neutral")?,
+                        number(args, "angle")?,
+                        name,
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.edit_draft",
+                description: "Change a draft's angle.",
+                args: &[
+                    FEATURE,
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditDraft::new(
+                        FeatureId(id(args, "feature")?),
+                        number(args, "angle")?,
+                    )))
+                },
+            },
+            CommandSpec {
                 name: "feature.delete_faces",
                 description: "Delete faces and let their neighbours close the gap, such as to remove a hole or a fillet.",
                 args: &[
@@ -827,6 +965,253 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "sheet.base",
+                description: "Make a sheet-metal blank from a sketch: straight outline, round holes.",
+                args: &[
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The blank's sketch.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Sheet thickness, mm.",
+                    },
+                    ArgSpec {
+                        name: "radius",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Inside bend radius, mm; the thickness by default.",
+                    },
+                    ArgSpec {
+                        name: "k_factor",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Neutral axis, 0 to 1; 0.44 by default.",
+                    },
+                ],
+                build: |args| {
+                    let thickness = number(args, "thickness")?;
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Base {
+                            sketch: SketchId(id(args, "sketch")?),
+                            sheet: cndt_model::sheet::SheetSpec {
+                                thickness,
+                                radius: optional_number(args, "radius")?.unwrap_or(thickness),
+                                k_factor: optional_number(args, "k_factor")?.unwrap_or(0.44),
+                                folds: Vec::new(),
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "sheet.flange",
+                description: "Add a wall on a straight edge of a blank.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The feature that made the blank.",
+                    },
+                    ArgSpec {
+                        name: "edge",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The line of the blank's sketch.",
+                    },
+                    ArgSpec {
+                        name: "length",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The flat wall beyond the bend, mm.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned, 90 by default; negative folds down.",
+                    },
+                ],
+                build: |args| {
+                    let angle = optional_number(args, "angle")?.unwrap_or(90.0);
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Fold {
+                            sheet: FeatureId(id(args, "sheet")?),
+                            fold: cndt_model::sheet::Fold::Flange {
+                                edge: EntityId(id(args, "edge")?),
+                                length: number(args, "length")?,
+                                angle,
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "sheet.bend",
+                description: "Fold a blank along a construction line of its sketch.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The feature that made the blank.",
+                    },
+                    ArgSpec {
+                        name: "line",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The construction line in the middle of the bend.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned, 90 by default; negative folds down.",
+                    },
+                ],
+                build: |args| {
+                    let angle = optional_number(args, "angle")?.unwrap_or(90.0);
+                    Ok(Box::new(crate::feature_commands::SheetMetal::new(
+                        crate::feature_commands::SheetChange::Fold {
+                            sheet: FeatureId(id(args, "sheet")?),
+                            fold: cndt_model::sheet::Fold::Bend {
+                                line: EntityId(id(args, "line")?),
+                                angle,
+                            },
+                        },
+                    )))
+                },
+            },
+            CommandSpec {
+                name: "feature.surface",
+                description: "Make or change a surface body: extrude, revolve, loft, patch, trim, stitch, or thicken into a solid.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "extrude, revolve, loft, patch, trim, stitch or thicken.",
+                    },
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For extrude, revolve, patch and trim.",
+                    },
+                    ArgSpec {
+                        name: "distance",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For extrude: mm along the sketch's normal.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For revolve: degrees; 360 by default.",
+                    },
+                    ArgSpec {
+                        name: "axis",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For revolve: x or y (default) of the sketch.",
+                    },
+                    ArgSpec {
+                        name: "axis_line",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For revolve: a sketch line to turn about.",
+                    },
+                    ArgSpec {
+                        name: "sketches",
+                        kind: ArgKind::Ids,
+                        required: false,
+                        description: "For loft: two or more, in order.",
+                    },
+                    ArgSpec {
+                        name: "surface",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For trim and thicken: the feature that made the surface.",
+                    },
+                    ArgSpec {
+                        name: "surfaces",
+                        kind: ArgKind::Ids,
+                        required: false,
+                        description: "For stitch: the features that made them.",
+                    },
+                    ArgSpec {
+                        name: "keep_inside",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For trim: keep what is inside the outline.",
+                    },
+                    ArgSpec {
+                        name: "thickness",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For thicken: mm; the sign picks the side.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the next SurfaceN.",
+                    },
+                ],
+                build: |args| {
+                    use cndt_model::SurfaceOp;
+                    let sketch = || id(args, "sketch").map(SketchId);
+                    let surface = || id(args, "surface").map(FeatureId);
+                    let op = match text(args, "type")?.as_str() {
+                        "extrude" => SurfaceOp::Extrude {
+                            sketch: sketch()?,
+                            distance: number(args, "distance")?,
+                        },
+                        "revolve" => SurfaceOp::Revolve {
+                            sketch: sketch()?,
+                            axis: revolve_axis(args)?.unwrap_or(RevolveAxis::SketchY),
+                            angle: optional_number(args, "angle")?.unwrap_or(360.0),
+                        },
+                        "loft" => SurfaceOp::Loft {
+                            sketches: ids(args, "sketches")?
+                                .into_iter()
+                                .map(|s| SketchId(s.0))
+                                .collect(),
+                        },
+                        "patch" => SurfaceOp::Patch { sketch: sketch()? },
+                        "trim" => SurfaceOp::Trim {
+                            surface: surface()?,
+                            sketch: sketch()?,
+                            keep_inside: args.contains_key("keep_inside")
+                                && boolean(args, "keep_inside")?,
+                        },
+                        "stitch" => SurfaceOp::Stitch {
+                            surfaces: ids(args, "surfaces")?
+                                .into_iter()
+                                .map(|s| FeatureId(s.0))
+                                .collect(),
+                        },
+                        "thicken" => SurfaceOp::Thicken {
+                            surface: surface()?,
+                            thickness: number(args, "thickness")?,
+                        },
+                        other => return Err(format!("there is no surface type {other}")),
+                    };
+                    let name = if args.contains_key("name") {
+                        Some(text(args, "name")?)
+                    } else {
+                        None
+                    };
+                    Ok(Box::new(crate::feature_commands::AddSurface::new(op, name)))
+                },
+            },
+            CommandSpec {
                 name: "feature.loft",
                 description: "Make a solid through the outlines of two or more sketches, or cut it from the part.",
                 args: &[
@@ -973,6 +1358,432 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "assembly.add",
+                description: "Make a component from bodies of the design, to place and joint.",
+                args: &[
+                    ArgSpec {
+                        name: "bodies",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The features that made the bodies.",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Part N.",
+                    },
+                ],
+                build: |args| {
+                    let bodies = ids(args, "bodies")?
+                        .into_iter()
+                        .map(|id| FeatureId(id.0))
+                        .collect();
+                    let name = if args.contains_key("name") {
+                        text(args, "name")?
+                    } else {
+                        String::new()
+                    };
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Add {
+                        name,
+                        bodies,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.place",
+                description: "Move a component from where it was designed: turned about X, Y and Z, then moved. What is left out is zero.",
+                args: &[
+                    ArgSpec {
+                        name: "component",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component's number.",
+                    },
+                    ArgSpec {
+                        name: "x",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "y",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "z",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Millimetres.",
+                    },
+                    ArgSpec {
+                        name: "rx",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about X.",
+                    },
+                    ArgSpec {
+                        name: "ry",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about Y.",
+                    },
+                    ArgSpec {
+                        name: "rz",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees about Z.",
+                    },
+                ],
+                build: |args| {
+                    let get = |key| optional_number(args, key).map(|v| v.unwrap_or(0.0));
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Place {
+                        component: id(args, "component")?,
+                        translate: [get("x")?, get("y")?, get("z")?],
+                        rotate: [get("rx")?, get("ry")?, get("rz")?],
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.remove",
+                description: "Delete a component and the joints on it.",
+                args: &[ArgSpec {
+                    name: "component",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "The component's number.",
+                }],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Remove {
+                        component: id(args, "component")?,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.joint",
+                description: "Tie a child component to a parent: rigid, revolute about a face's axis, or a slider along it.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "rigid, revolute or slider.",
+                    },
+                    ArgSpec {
+                        name: "parent",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component it hangs from.",
+                    },
+                    ArgSpec {
+                        name: "child",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The component that moves.",
+                    },
+                    ArgSpec {
+                        name: "face",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "A face of the parent: a round one's axis, or a flat one's normal.",
+                    },
+                    ArgSpec {
+                        name: "value",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees turned or mm slid (default 0).",
+                    },
+                    ArgSpec {
+                        name: "min",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The least the value may be.",
+                    },
+                    ArgSpec {
+                        name: "max",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The most.",
+                    },
+                ],
+                build: |args| {
+                    let kind = serde_json::from_value(Value::String(text(args, "type")?))
+                        .map_err(|_| String::from("\"type\" is rigid, revolute or slider"))?;
+                    let face = if args.contains_key("face") {
+                        text(args, "face")?
+                    } else {
+                        String::new()
+                    };
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::Joint(
+                        cndt_model::assembly::Joint {
+                            id: 0,
+                            kind,
+                            parent: id(args, "parent")?,
+                            child: id(args, "child")?,
+                            face,
+                            value: optional_number(args, "value")?.unwrap_or(0.0),
+                            min: optional_number(args, "min")?,
+                            max: optional_number(args, "max")?,
+                        },
+                    ))))
+                },
+            },
+            CommandSpec {
+                name: "assembly.set_joint",
+                description: "Turn or slide a joint.",
+                args: &[
+                    ArgSpec {
+                        name: "joint",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The joint's number.",
+                    },
+                    ArgSpec {
+                        name: "value",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Degrees or mm.",
+                    },
+                ],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::SetJoint {
+                        joint: id(args, "joint")?,
+                        value: number(args, "value")?,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "assembly.remove_joint",
+                description: "Delete a joint.",
+                args: &[ArgSpec {
+                    name: "joint",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "The joint's number.",
+                }],
+                build: |args| {
+                    Ok(Box::new(EditAssembly::new(AssemblyChange::RemoveJoint {
+                        joint: id(args, "joint")?,
+                    })))
+                },
+            },
+            CommandSpec {
+                name: "drawing.set",
+                description: "Set the drawing sheet: paper, scale and title block. What is left out stays as it was.",
+                args: &[
+                    ArgSpec {
+                        name: "sheet",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "a4, a3, letter or tabloid.",
+                    },
+                    ArgSpec {
+                        name: "scale",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Sheet mm per part mm, such as 0.5 for 1:2; 0 chooses one that fits.",
+                    },
+                    ArgSpec {
+                        name: "no_hidden",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Leave out hidden lines.",
+                    },
+                    ArgSpec {
+                        name: "title",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to the document's name.",
+                    },
+                    ArgSpec {
+                        name: "number",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Drawing or part number.",
+                    },
+                    ArgSpec {
+                        name: "revision",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Revision.",
+                    },
+                    ArgSpec {
+                        name: "drawn_by",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Who drew it.",
+                    },
+                    ArgSpec {
+                        name: "date",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "As it should be shown.",
+                    },
+                    ArgSpec {
+                        name: "material",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Material.",
+                    },
+                    ArgSpec {
+                        name: "section",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Axis the section view's cut is square to: x, y or z; none removes it.",
+                    },
+                    ArgSpec {
+                        name: "section_at",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Where the cut is along that axis, in model mm.",
+                    },
+                ],
+                build: |args| {
+                    let mut change = Map::new();
+                    for key in [
+                        "sheet", "title", "number", "revision", "drawn_by", "date", "material",
+                    ] {
+                        if args.contains_key(key) {
+                            change.insert(key.to_owned(), Value::String(text(args, key)?));
+                        }
+                    }
+                    if args.contains_key("no_hidden") {
+                        change.insert(
+                            String::from("no_hidden"),
+                            boolean(args, "no_hidden")?.into(),
+                        );
+                    }
+                    if let Some(scale) = optional_number(args, "scale")? {
+                        change.insert(String::from("scale"), scale.into());
+                    }
+                    if let Some(sheet) = change.get("sheet") {
+                        serde_json::from_value::<cndt_model::drawing::SheetSize>(sheet.clone())
+                            .map_err(|_| String::from("\"sheet\" is a4, a3, letter or tabloid"))?;
+                    }
+                    match args
+                        .get("section")
+                        .map(|_| text(args, "section"))
+                        .transpose()?
+                    {
+                        Some(axis) if axis == "none" => {
+                            change.insert(String::from("section"), Value::Null);
+                        }
+                        Some(axis) => {
+                            let section = serde_json::json!({
+                                "axis": axis,
+                                "at": optional_number(args, "section_at")?.unwrap_or(0.0),
+                            });
+                            serde_json::from_value::<cndt_model::drawing::Section>(section.clone())
+                                .map_err(|_| String::from("\"section\" is x, y, z or none"))?;
+                            change.insert(String::from("section"), section);
+                        }
+                        None => {
+                            if args.contains_key("section_at") {
+                                return Err(String::from("\"section_at\" needs \"section\""));
+                            }
+                        }
+                    }
+                    if change.is_empty() {
+                        return Err(String::from(
+                            "give something to change, such as \"title\" or \"sheet\"",
+                        ));
+                    }
+                    Ok(Box::new(SetDrawing::new(change)))
+                },
+            },
+            CommandSpec {
+                name: "drawing.annotate",
+                description: "Add a dimension, hole callout or note to the drawing.",
+                args: &[
+                    ArgSpec {
+                        name: "type",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "overall, distance, diameter, hole_callout or note.",
+                    },
+                    ArgSpec {
+                        name: "view",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "front, top, right or section.",
+                    },
+                    ArgSpec {
+                        name: "vertical",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For overall: the height instead of the width.",
+                    },
+                    ArgSpec {
+                        name: "from",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For distance: a flat face, by name.",
+                    },
+                    ArgSpec {
+                        name: "to",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For distance: the face parallel to it.",
+                    },
+                    ArgSpec {
+                        name: "face",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For diameter and hole_callout: the round face.",
+                    },
+                    ArgSpec {
+                        name: "x",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For note: sheet mm from the left.",
+                    },
+                    ArgSpec {
+                        name: "y",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For note: sheet mm from the bottom.",
+                    },
+                    ArgSpec {
+                        name: "text",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For note: the words.",
+                    },
+                ],
+                build: |args| {
+                    let mut value = Map::new();
+                    for key in ["type", "view", "from", "to", "face", "text"] {
+                        if args.contains_key(key) {
+                            value.insert(key.to_owned(), Value::String(text(args, key)?));
+                        }
+                    }
+                    if args.contains_key("vertical") {
+                        value.insert(String::from("vertical"), boolean(args, "vertical")?.into());
+                    }
+                    for key in ["x", "y"] {
+                        if let Some(v) = optional_number(args, key)? {
+                            value.insert(key.to_owned(), v.into());
+                        }
+                    }
+                    let annotation = serde_json::from_value(Value::Object(value))
+                        .map_err(|e| format!("annotation: {e}"))?;
+                    Ok(Box::new(EditAnnotation::add(annotation)))
+                },
+            },
+            CommandSpec {
+                name: "drawing.remove",
+                description: "Delete a dimension, callout or note from the drawing.",
+                args: &[ArgSpec {
+                    name: "annotation",
+                    kind: ArgKind::Id,
+                    required: true,
+                    description: "Its number.",
+                }],
+                build: |args| Ok(Box::new(EditAnnotation::remove(id(args, "annotation")?))),
+            },
+            CommandSpec {
                 name: "cam.set_stock",
                 description: "Set the raw stock: the part's box plus allowances.",
                 args: &[
@@ -1078,6 +1889,46 @@ impl Registry {
                             },
                             index: optional_number(args, "index")?,
                             angle: optional_number(args, "angle")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.set_repeat",
+                description: "Run a setup's program at further work offsets too, for identical parts held side by side. The tool goes home between parts. An empty list runs it once.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "offsets",
+                        kind: ArgKind::Ids,
+                        required: true,
+                        description: "The other work offsets, 1 (G54) to 6 (G59), such as [2, 3].",
+                    },
+                    ArgSpec {
+                        name: "by_tool",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "Each tool does every part before the next tool.",
+                    },
+                ],
+                build: |args| {
+                    let offsets = ids(args, "offsets")?
+                        .into_iter()
+                        .map(|id| {
+                            u8::try_from(id.0).map_err(|_| String::from("\"offsets\" are 1 to 6"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    cam(
+                        "cam.set_repeat",
+                        cndt_model::cam::CamEdit::SetRepeat {
+                            setup: id(args, "setup")?,
+                            offsets,
+                            by_tool: args.contains_key("by_tool") && boolean(args, "by_tool")?,
                         },
                     )
                 },
@@ -1258,7 +2109,7 @@ impl Registry {
             },
             CommandSpec {
                 name: "cam.add_operation",
-                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill), waterline (level lines with a ball end mill, for steep walls) and pencil (a ball end mill along inside corners); the last two follow rough or surface.",
+                description: "Add an operation at the end of a setup. Kinds: face (face the stock down to the part), contour (follow a face's outline outside it), pocket (clear down to a floor face), holes (spot, drill, tap and ream every hole facing the spindle), surface (3D finishing with a ball end mill), rough (3D roughing above the part with a flat end mill), waterline (level lines with a ball end mill, for steep walls), pencil (a ball end mill along inside corners; these two follow rough or surface) and engrave (a sketch's lines, curves and text).",
                 args: &[
                     ArgSpec {
                         name: "setup",
@@ -1270,7 +2121,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline or pencil",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe, turn, wire or swarf",
                     },
                     ArgSpec {
                         name: "width",
@@ -1289,6 +2140,120 @@ impl Registry {
                         kind: ArgKind::Number,
                         required: false,
                         description: "For pocket: mm the roughing leaves on the walls, taken off by one full-depth finishing lap.",
+                    },
+                    ArgSpec {
+                        name: "compensation",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For contour, and pocket with a finish allowance: cutter compensation (G41) with a wear offset on the finishing pass.",
+                    },
+                    ArgSpec {
+                        name: "lead",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For contour and a pocket's finishing lap: line (default) or arc lead-in and lead-out.",
+                    },
+                    ArgSpec {
+                        name: "lead_size",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For lead: the arc's radius or the line's length in mm.",
+                    },
+                    ArgSpec {
+                        name: "entry",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For contour and pocket: auto (default), plunge, ramp or helix.",
+                    },
+                    ArgSpec {
+                        name: "tabs",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For contour: how many holding tabs to leave.",
+                    },
+                    ArgSpec {
+                        name: "tab_width",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For tabs: each one's width in mm (default 5).",
+                    },
+                    ArgSpec {
+                        name: "tab_height",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For tabs: their height above the bottom of the cut in mm (default 1.5).",
+                    },
+                    ArgSpec {
+                        name: "sketch",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For engrave: the sketch whose lines, curves and text are followed.",
+                    },
+                    ArgSpec {
+                        name: "pattern",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For surface: parallel (default), spiral, radial, scallop or morph.",
+                    },
+                    ArgSpec {
+                        name: "curves",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For morph: the sketch holding the two curves.",
+                    },
+                    ArgSpec {
+                        name: "set_offset",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "For probe: write what is measured into the setup's work offset.",
+                    },
+                    ArgSpec {
+                        name: "tolerance",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For probe checks: the most it may be out in mm (default 0.05).",
+                    },
+                    ArgSpec {
+                        name: "turn",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For turn: face, rough, finish, groove, part, drill, thread or live_drill.",
+                    },
+                    ArgSpec {
+                        name: "cut_depth",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For turn: the roughing cut's depth, or how deep to drill.",
+                    },
+                    ArgSpec {
+                        name: "pitch",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For turn thread: the pitch in mm.",
+                    },
+                    ArgSpec {
+                        name: "hole",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "For wire: 0 the face's outside (default), 1 onwards its openings.",
+                    },
+                    ArgSpec {
+                        name: "taper",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For wire: degrees of taper, positive larger at the top.",
+                    },
+                    ArgSpec {
+                        name: "top",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "For wire: the face whose outline the upper guide follows.",
+                    },
+                    ArgSpec {
+                        name: "tilt",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For surface: degrees the ball mill leans towards +Y (five axis).",
                     },
                     ArgSpec {
                         name: "rest",
@@ -1348,13 +2313,20 @@ impl Registry {
                         name: "depth",
                         kind: ArgKind::Number,
                         required: false,
-                        description: "For contour: millimetres below Z0; by default the face's depth.",
+                        description: "For contour: millimetres below Z0 (default the face's depth); for engrave: below the sketch (default 0.2).",
                     },
                 ],
                 build: |args| {
                     let operation = match text(args, "type")?.as_str() {
                         "holes" => cndt_model::cam::OperationDef::Holes,
                         "surface" => cndt_model::cam::OperationDef::Surface {
+                            pattern: choice(args, "pattern")?,
+                            tilt: optional_number(args, "tilt")?,
+                            curves: if args.contains_key("curves") {
+                                Some(id(args, "curves")?)
+                            } else {
+                                None
+                            },
                             tool: if args.contains_key("tool") {
                                 Some(id(args, "tool")?)
                             } else {
@@ -1409,8 +2381,14 @@ impl Registry {
                                 && boolean(args, "trochoidal")?,
                             adaptive: args.contains_key("adaptive") && boolean(args, "adaptive")?,
                             step: optional_number(args, "step")?,
+                            compensation: args.contains_key("compensation")
+                                && boolean(args, "compensation")?,
+                            lead: choice(args, "lead")?,
+                            lead_size: optional_number(args, "lead_size")?,
+                            entry: choice(args, "entry")?,
                         },
                         "contour" => cndt_model::cam::OperationDef::Contour {
+                            tabs: tabs(args)?,
                             face: text(args, "face")?,
                             tool: if args.contains_key("tool") {
                                 Some(id(args, "tool")?)
@@ -1418,6 +2396,77 @@ impl Registry {
                                 None
                             },
                             depth: optional_number(args, "depth")?,
+                            compensation: args.contains_key("compensation")
+                                && boolean(args, "compensation")?,
+                            lead: choice(args, "lead")?,
+                            lead_size: optional_number(args, "lead_size")?,
+                            entry: choice(args, "entry")?,
+                        },
+                        "engrave" => cndt_model::cam::OperationDef::Engrave {
+                            sketch: id(args, "sketch")?,
+                            depth: optional_number(args, "depth")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "turn" => cndt_model::cam::OperationDef::Turn {
+                            kind: serde_json::from_value(
+                                args.get("turn").cloned().unwrap_or_default(),
+                            )
+                            .map_err(|_| {
+                                String::from(
+                                    "\"turn\" is face, rough, finish, groove, part, drill, thread or live_drill",
+                                )
+                            })?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            cut_depth: optional_number(args, "cut_depth")?,
+                            allowance: optional_number(args, "allowance")?,
+                            pitch: optional_number(args, "pitch")?,
+                            face: if args.contains_key("face") {
+                                Some(text(args, "face")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "swarf" => cndt_model::cam::OperationDef::Swarf {
+                            face: text(args, "face")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "wire" => cndt_model::cam::OperationDef::Wire {
+                            face: text(args, "face")?,
+                            hole: if args.contains_key("hole") {
+                                id(args, "hole")?
+                            } else {
+                                0
+                            },
+                            lead: optional_number(args, "lead_size")?,
+                            taper: optional_number(args, "taper")?,
+                            top: if args.contains_key("top") {
+                                Some(text(args, "top")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "probe" => cndt_model::cam::OperationDef::Probe {
+                            face: text(args, "face")?,
+                            set_offset: args.contains_key("set_offset")
+                                && boolean(args, "set_offset")?,
+                            tolerance: optional_number(args, "tolerance")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
                         },
                         "face" => cndt_model::cam::OperationDef::Face {
                             tool: if args.contains_key("tool") {
@@ -1477,6 +2526,266 @@ impl Registry {
                 },
             },
             CommandSpec {
+                name: "cam.set_operation",
+                description: "Change an operation's settings, such as compensation or the finishing allowance. It keeps its place in the setup.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "operation",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The operation's id.",
+                    },
+                    ArgSpec {
+                        name: "definition",
+                        kind: ArgKind::Definition,
+                        required: true,
+                        description: "The whole operation as the document stores it.",
+                    },
+                ],
+                build: |args| {
+                    let definition = args
+                        .get("definition")
+                        .cloned()
+                        .ok_or_else(|| String::from("missing argument definition"))
+                        .and_then(|value| {
+                            serde_json::from_value::<cndt_model::cam::OperationDef>(value)
+                                .map_err(|e| format!("definition: {e}"))
+                        })?;
+                    cam(
+                        "cam.set_operation",
+                        cndt_model::cam::CamEdit::SetOperation {
+                            setup: id(args, "setup")?,
+                            operation: id(args, "operation")?,
+                            definition,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.add_lathe_setup",
+                description: "Add a lathe setup: the part turns about a model axis through the origin. The first brings in lathe tools.",
+                args: &[
+                    ArgSpec {
+                        name: "stock_diameter",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The bar's diameter in mm.",
+                    },
+                    ArgSpec {
+                        name: "axis",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "x, y or z (default): the model axis the spindle turns about.",
+                    },
+                    ArgSpec {
+                        name: "face_stock",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Stock ahead of the front end (default 1).",
+                    },
+                    ArgSpec {
+                        name: "behind",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Bar between the part and the chuck (default 10).",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (lathe).",
+                    },
+                ],
+                build: |args| {
+                    let axis = args
+                        .get("axis")
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(String::from("z")));
+                    let axis = serde_json::from_value(axis)
+                        .map_err(|_| String::from("\"axis\" is x, y or z"))?;
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_lathe_setup",
+                        cndt_model::cam::CamEdit::AddLatheSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            lathe: cndt_model::cam::LatheSetup {
+                                axis,
+                                stock_diameter: number(args, "stock_diameter")?,
+                                face_stock: optional_number(args, "face_stock")?.unwrap_or(1.0),
+                                behind: optional_number(args, "behind")?.unwrap_or(10.0),
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.add_wire_setup",
+                description: "Add a wire EDM setup: the wire runs along Z through the part.",
+                args: &[
+                    ArgSpec {
+                        name: "diameter",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The wire's diameter in mm, such as 0.25.",
+                    },
+                    ArgSpec {
+                        name: "gap",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The spark gap on one side in mm (default 0.02).",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (wire).",
+                    },
+                ],
+                build: |args| {
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_wire_setup",
+                        cndt_model::cam::CamEdit::AddWireSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            wire: cndt_model::cam::WireSetup {
+                                diameter: number(args, "diameter")?,
+                                gap: optional_number(args, "gap")?.unwrap_or(0.02),
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.add_wrap_setup",
+                description: "Add a fourth-axis setup: a sketch engraved round a cylinder turned by the A axis.",
+                args: &[
+                    ArgSpec {
+                        name: "radius",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The cylinder's radius in mm.",
+                    },
+                    ArgSpec {
+                        name: "work_offset",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "1 (G54, the default) to 6 (G59).",
+                    },
+                    ArgSpec {
+                        name: "name",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "Defaults to Setup N (wrap).",
+                    },
+                ],
+                build: |args| {
+                    let work_offset = if args.contains_key("work_offset") {
+                        u8::try_from(id(args, "work_offset")?)
+                            .map_err(|_| String::from("\"work_offset\" is 1 to 6"))?
+                    } else {
+                        1
+                    };
+                    cam(
+                        "cam.add_wrap_setup",
+                        cndt_model::cam::CamEdit::AddWrapSetup {
+                            name: if args.contains_key("name") {
+                                text(args, "name")?
+                            } else {
+                                String::new()
+                            },
+                            wrap: cndt_model::cam::WrapSetup {
+                                radius: number(args, "radius")?,
+                            },
+                            work_offset,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.set_tilt",
+                description: "Turn a setup to any angle on a tilting rotary table: C about Z, then A about X. With neither, the tilt is removed.",
+                args: &[
+                    ArgSpec {
+                        name: "setup",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "The setup's id.",
+                    },
+                    ArgSpec {
+                        name: "a",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "A axis in degrees, -120 to 120.",
+                    },
+                    ArgSpec {
+                        name: "c",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "C axis in degrees, 0 up to 360.",
+                    },
+                    ArgSpec {
+                        name: "table",
+                        kind: ArgKind::Boolean,
+                        required: false,
+                        description: "The program turns the table there; otherwise the operator holds the part so.",
+                    },
+                ],
+                build: |args| {
+                    let (a, c) = (optional_number(args, "a")?, optional_number(args, "c")?);
+                    let table = args.contains_key("table") && boolean(args, "table")?;
+                    let tilt = (a.is_some() || c.is_some()).then(|| cndt_model::cam::Tilt {
+                        a: a.unwrap_or(0.0),
+                        c: c.unwrap_or(0.0),
+                        table,
+                    });
+                    cam(
+                        "cam.set_tilt",
+                        cndt_model::cam::CamEdit::SetTilt {
+                            setup: id(args, "setup")?,
+                            tilt,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
                 name: "cam.remove_operation",
                 description: "Delete an operation from a setup.",
                 args: &[
@@ -1517,7 +2826,7 @@ impl Registry {
                         name: "kind",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill or chamfer_mill.",
+                        description: "spot_drill, drill, tap, thread_mill, reamer, end_mill, ball_mill, face_mill, chamfer_mill, probe, turning, grooving or threading.",
                     },
                     ArgSpec {
                         name: "thread",
@@ -1554,6 +2863,12 @@ impl Registry {
                         kind: ArgKind::Text,
                         required: false,
                         description: "Shown in the program.",
+                    },
+                    ArgSpec {
+                        name: "flutes",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "Cutting teeth, for working out feeds; by default the usual number for the kind.",
                     },
                     ArgSpec {
                         name: "flute_length",
@@ -1623,12 +2938,66 @@ impl Registry {
                             String::new()
                         },
                         assembly,
+                        flutes: if args.contains_key("flutes") {
+                            let teeth = id(args, "flutes")?;
+                            if !(1..=64).contains(&teeth) {
+                                return Err(String::from("\"flutes\" must be 1 to 64"));
+                            }
+                            Some(teeth)
+                        } else {
+                            None
+                        },
                     };
                     cam(
                         "cam.set_tool",
                         cndt_model::cam::CamEdit::SetTool {
                             number: id(args, "number")?,
                             tool,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "cam.apply_material",
+                description: "Set spindle speeds and feeds from the stock material's cutting speed and chip load. Cautious starting values: check them against the tool maker's data.",
+                args: &[
+                    ArgSpec {
+                        name: "material",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "aluminium, brass, mild_steel, stainless, tool_steel, cast_iron, titanium, acetal or wood.",
+                    },
+                    ArgSpec {
+                        name: "tooling",
+                        kind: ArgKind::Text,
+                        required: false,
+                        description: "carbide (default) or hss.",
+                    },
+                    ArgSpec {
+                        name: "tool",
+                        kind: ArgKind::Id,
+                        required: false,
+                        description: "One tool number; by default every tool.",
+                    },
+                    ArgSpec {
+                        name: "max_rpm",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "The spindle's top speed (default 10000).",
+                    },
+                ],
+                build: |args| {
+                    cam(
+                        "cam.apply_material",
+                        cndt_model::cam::CamEdit::ApplyMaterial {
+                            material: text(args, "material")?,
+                            tooling: choice(args, "tooling")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
+                            } else {
+                                None
+                            },
+                            max_rpm: optional_number(args, "max_rpm")?.unwrap_or(10_000.0),
                         },
                     )
                 },
@@ -2122,6 +3491,118 @@ impl Registry {
                             from,
                             to,
                             width: number(args, "width")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "sketch.add_polygon",
+                description: "Add a regular polygon from its centre and first corner. Its corners stay on a construction circle and its sides stay equal.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "center",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "corner",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Where the first corner is, in millimetres.",
+                    },
+                    ArgSpec {
+                        name: "sides",
+                        kind: ArgKind::Id,
+                        required: true,
+                        description: "3 to 64.",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddPolygon {
+                            center: point_ref(args, "center")?,
+                            corner: position(args, "corner")?,
+                            sides: id(args, "sides")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "sketch.add_ellipse",
+                description: "Add an ellipse: a centre, the end of one semi-axis, and the length of the other.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "center",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "major",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "The end of the first semi-axis: position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "minor",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "The other semi-axis in millimetres.",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddEllipse {
+                            center: point_ref(args, "center")?,
+                            major: point_ref(args, "major")?,
+                            minor: number(args, "minor")?,
+                        },
+                    )
+                },
+            },
+            CommandSpec {
+                name: "sketch.add_text",
+                description: "Add text in a single-line font, for engraving. It is never part of a profile.",
+                args: &[
+                    SKETCH,
+                    ArgSpec {
+                        name: "at",
+                        kind: ArgKind::Point,
+                        required: true,
+                        description: "Where the baseline starts: position, or existing point id.",
+                    },
+                    ArgSpec {
+                        name: "text",
+                        kind: ArgKind::Text,
+                        required: true,
+                        description: "ASCII; a new line starts a second line.",
+                    },
+                    ArgSpec {
+                        name: "height",
+                        kind: ArgKind::Number,
+                        required: true,
+                        description: "Height of a capital in millimetres.",
+                    },
+                    ArgSpec {
+                        name: "angle",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "Degrees anticlockwise (default 0).",
+                    },
+                ],
+                build: |args| {
+                    edit(
+                        args,
+                        SketchEdit::AddText {
+                            at: point_ref(args, "at")?,
+                            text: text(args, "text")?,
+                            height: number(args, "height")?,
+                            angle: optional_number(args, "angle")?.unwrap_or(0.0),
                         },
                     )
                 },
@@ -2706,6 +4187,41 @@ fn number_or_expression(
     }
 }
 
+/// The holding tabs asked for, if any.
+fn tabs(args: &Map<String, Value>) -> Result<Option<cndt_model::cam::Tabs>, String> {
+    let width = optional_number(args, "tab_width")?;
+    let height = optional_number(args, "tab_height")?;
+    if !args.contains_key("tabs") {
+        return if width.is_none() && height.is_none() {
+            Ok(None)
+        } else {
+            Err(String::from("tab_width and tab_height need tabs"))
+        };
+    }
+    let mut value = serde_json::json!({"count": id(args, "tabs")?});
+    if let (Some(width), Some(map)) = (width, value.as_object_mut()) {
+        map.insert(String::from("width"), width.into());
+    }
+    if let (Some(height), Some(map)) = (height, value.as_object_mut()) {
+        map.insert(String::from("height"), height.into());
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|e| format!("tabs: {e}"))
+}
+
+/// An optional argument naming one of a type's choices; left out, the
+/// default.
+fn choice<T: serde::de::DeserializeOwned + Default>(
+    args: &Map<String, Value>,
+    key: &str,
+) -> Result<T, String> {
+    match args.get(key) {
+        None => Ok(T::default()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|e| format!("{key:?}: {e}")),
+    }
+}
+
 fn optional_number(args: &Map<String, Value>, key: &str) -> Result<Option<f64>, String> {
     if args.contains_key(key) {
         number(args, key).map(Some)
@@ -2983,6 +4499,10 @@ fn tool_kind(args: &Map<String, Value>) -> Result<cndt_model::cam::ToolKind, Str
         "end_mill" => K::EndMill,
         "ball_mill" => K::BallMill,
         "face_mill" => K::FaceMill,
+        "probe" => cndt_model::cam::ToolKind::Probe,
+        "turning" => cndt_model::cam::ToolKind::TurningInsert,
+        "grooving" => cndt_model::cam::ToolKind::GroovingInsert,
+        "threading" => cndt_model::cam::ToolKind::ThreadingInsert,
         "chamfer_mill" => K::ChamferMill,
         other => {
             return Err(format!(
@@ -3257,7 +4777,7 @@ mod tests {
             ("cam.add_setup", json!({"side": "upside"}), "unknown side"),
             (
                 "cam.add_operation",
-                json!({"setup": 0, "type": "engrave"}),
+                json!({"setup": 0, "type": "polish"}),
                 "unknown operation",
             ),
             (
@@ -3388,15 +4908,28 @@ mod tests {
                 json!({"setup": 0, "name": "clamp", "shape": "cylinder", "x": 0, "y": 0, "top": 5, "diameter": 10}),
             ),
             ("cam.remove_fixture", json!({"setup": 0, "name": "clamp"})),
+            ("cam.add_lathe_setup", json!({"stock_diameter": 30})),
+            ("cam.add_wire_setup", json!({"diameter": 0.25})),
+            ("cam.add_wrap_setup", json!({"radius": 25})),
+            ("cam.set_tilt", json!({"setup": 0, "a": 30, "c": 90})),
+            ("cam.set_repeat", json!({"setup": 0, "offsets": [2, 3]})),
             ("cam.remove_setup", json!({"setup": 0})),
             (
                 "cam.add_operation",
                 json!({"setup": 0, "type": "contour", "face": "f0/start/4-5-6-7", "tool": 11, "depth": 20}),
             ),
+            (
+                "cam.set_operation",
+                json!({"setup": 0, "operation": 0, "definition": {"type": "pocket", "floor": "f1/end/e0"}}),
+            ),
             ("cam.remove_operation", json!({"setup": 0, "operation": 0})),
             (
                 "cam.set_tool",
                 json!({"number": 20, "kind": "tap", "thread": "M5x0.8", "diameter": 5, "rpm": 500, "feed": 400}),
+            ),
+            (
+                "cam.apply_material",
+                json!({"material": "brass", "tool": 20}),
             ),
             ("cam.remove_tool", json!({"number": 20})),
             (
@@ -3416,6 +4949,13 @@ mod tests {
                 json!({"feature": 2, "count": 4, "angle": 90}),
             ),
             ("feature.loft", json!({"sketches": [0, 1]})),
+            ("sheet.base", json!({"sketch": 0, "thickness": 1})),
+            ("sheet.flange", json!({"sheet": 0, "edge": 4, "length": 10})),
+            ("sheet.bend", json!({"sheet": 0, "line": 4})),
+            (
+                "feature.surface",
+                json!({"type": "extrude", "sketch": 0, "distance": 5}),
+            ),
             ("feature.sweep", json!({"sketch": 0, "path": 1})),
             (
                 "feature.combine",
@@ -3458,6 +4998,28 @@ mod tests {
                 "feature.edit_press_pull",
                 json!({"feature": 4, "distance": 3}),
             ),
+            (
+                "feature.draft",
+                json!({"faces": ["f0/side/e1"], "neutral": "f0/start/1", "angle": 2}),
+            ),
+            ("feature.edit_draft", json!({"feature": 0, "angle": 3})),
+            ("assembly.add", json!({"bodies": [0]})),
+            ("assembly.place", json!({"component": 0, "x": 5})),
+            ("assembly.remove", json!({"component": 0})),
+            (
+                "assembly.joint",
+                json!({"type": "rigid", "parent": 0, "child": 1}),
+            ),
+            ("assembly.set_joint", json!({"joint": 0, "value": 5})),
+            ("assembly.remove_joint", json!({"joint": 0})),
+            ("drawing.set", json!({"sheet": "a3", "title": "Bracket"})),
+            (
+                "drawing.annotate",
+                json!({"type": "overall", "view": "front"}),
+            ),
+            ("drawing.remove", json!({"annotation": 0})),
+            ("feature.rib", json!({"sketch": 0, "thickness": 3})),
+            ("feature.edit_rib", json!({"feature": 0, "thickness": 4})),
             ("feature.delete_faces", json!({"faces": ["f0/end/4-5-6-7"]})),
             (
                 "cam.set_vise",
@@ -3504,6 +5066,18 @@ mod tests {
             (
                 "sketch.add_rectangle",
                 json!({"sketch": 0, "from": {"x": 0, "y": 0}, "to": {"x": 96, "y": 56}}),
+            ),
+            (
+                "sketch.add_text",
+                json!({"sketch": 0, "at": {"x": 0, "y": 0}, "text": "A1", "height": 5}),
+            ),
+            (
+                "sketch.add_polygon",
+                json!({"sketch": 0, "center": {"x": 0, "y": 0}, "corner": {"x": 9, "y": 0}, "sides": 6}),
+            ),
+            (
+                "sketch.add_ellipse",
+                json!({"sketch": 0, "center": {"x": 0, "y": 0}, "major": {"x": 9, "y": 0}, "minor": 4}),
             ),
             (
                 "sketch.add_slot",

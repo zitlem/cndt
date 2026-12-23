@@ -19,7 +19,7 @@ let host: Host;
 
 export const toolDialog = element<HTMLFormElement>("tool-dialog");
 
-const toolField = (id: string) => element<HTMLInputElement>(id);
+export const toolField = (id: string) => element<HTMLInputElement>(id);
 
 const ASSEMBLY_FIELDS = [
   ["tool-flute", "flute_length"],
@@ -59,6 +59,7 @@ export function openTool(number: number | null): void {
   toolField("tool-rpm").value = String(tool?.["rpm"] ?? 8000);
   toolField("tool-feed").value = tool ? String(shown(Number(tool["feed"]))) : inInches() ? "40" : "1000";
   toolField("tool-description").value = String(tool?.["description"] ?? "");
+  toolField("tool-flutes").value = String(tool?.["flutes"] ?? "");
   // The assembly the checks use now: measured, or typical for the kind.
   const assembly = number === null ? undefined : current.tool_assemblies?.[String(number)];
   toolField("tool-measured").checked = assembly?.measured ?? false;
@@ -118,6 +119,8 @@ export function initToolEditor(app: Host): void {
         description: toolField("tool-description").value,
       };
       if (kind === "tap") args["thread"] = element<HTMLSelectElement>("tool-thread").value;
+      const flutes = toolField("tool-flutes").value.trim();
+      if (flutes !== "") args["flutes"] = Number(flutes);
       if (toolField("tool-measured").checked) {
         for (const [id, key] of ASSEMBLY_FIELDS) args[key] = fieldMm(toolField(id).value);
       }

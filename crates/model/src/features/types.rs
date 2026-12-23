@@ -71,10 +71,129 @@ pub enum BodyChoice {
     },
 }
 
+/// What a surface feature does (decision 0078). Surfaces are drawn and
+/// measured but are not part of the solid until thickened or closed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SurfaceOp {
+    /// A sketch's chain or outline swept along its plane's normal.
+    Extrude {
+        /// The sketch.
+        sketch: SketchId,
+        /// Millimetres; negative goes the other way.
+        distance: f64,
+    },
+    /// A sketch's chain or outline turned about an axis.
+    Revolve {
+        /// The sketch.
+        sketch: SketchId,
+        /// What it turns about.
+        axis: RevolveAxis,
+        /// Degrees.
+        angle: f64,
+    },
+    /// A skin through the chains or outlines of sketches, in order.
+    Loft {
+        /// Two or more.
+        sketches: Vec<SketchId>,
+    },
+    /// The flat face a sketch's closed outline bounds.
+    Patch {
+        /// The sketch.
+        sketch: SketchId,
+    },
+    /// Cuts a surface with a sketch's outline, seen along its normal.
+    Trim {
+        /// The surface, by the feature that made it.
+        surface: FeatureId,
+        /// The sketch with the outline.
+        sketch: SketchId,
+        /// Keep the inside rather than the outside.
+        #[serde(default)]
+        keep_inside: bool,
+    },
+    /// Sews surfaces together; a closed result joins the part as a solid.
+    Stitch {
+        /// The surfaces, by the features that made them.
+        surfaces: Vec<FeatureId>,
+    },
+    /// Gives a surface a thickness and joins it to the part.
+    Thicken {
+        /// The surface, by the feature that made it.
+        surface: FeatureId,
+        /// Millimetres; the sign picks the side.
+        thickness: f64,
+    },
+}
+
+impl SurfaceOp {
+    /// The sketches it draws from.
+    fn sketches(&self) -> Vec<SketchId> {
+        match self {
+            Self::Extrude { sketch, .. }
+            | Self::Revolve { sketch, .. }
+            | Self::Patch { sketch }
+            | Self::Trim { sketch, .. } => vec![*sketch],
+            Self::Loft { sketches } => sketches.clone(),
+            Self::Stitch { .. } | Self::Thicken { .. } => Vec::new(),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let size = |v: f64, what: &str| {
+            if v.is_finite() && v != 0.0 {
+                Ok(())
+            } else {
+                Err(format!("the {what} must be a non-zero number, not {v}"))
+            }
+        };
+        match self {
+            Self::Extrude { distance, .. } => size(*distance, "distance"),
+            Self::Thicken { thickness, .. } => size(*thickness, "thickness"),
+            Self::Revolve { angle, .. } if !(*angle > 0.0 && *angle <= 360.0) => Err(format!(
+                "a surface turns more than 0 up to 360 degrees, not {angle}"
+            )),
+            Self::Loft { sketches }
+                if sketches.len() < 2
+                    || sketches.iter().collect::<BTreeSet<_>>().len() != sketches.len() =>
+            {
+                Err(String::from(
+                    "a loft goes through two or more different sketches",
+                ))
+            }
+            Self::Stitch { surfaces }
+                if surfaces.len() < 2
+                    || surfaces.iter().collect::<BTreeSet<_>>().len() != surfaces.len() =>
+            {
+                Err(String::from(
+                    "stitching takes two or more different surfaces",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// A solid feature.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Feature {
+    /// A sheet-metal part: a flat blank and its folds (decision 0079).
+    SheetMetal {
+        /// Shown in the timeline, such as `Sheet1`.
+        name: String,
+        /// The sketch of the blank.
+        sketch: SketchId,
+        /// Thickness, bend radius and folds.
+        sheet: SheetSpec,
+    },
+    /// Makes or changes a surface body (decision 0078).
+    Surface {
+        /// Shown in the timeline, such as `Surface1`.
+        name: String,
+        /// What it does.
+        surface: SurfaceOp,
+    },
     /// Turns sketch profiles about an axis in their plane (decision 0020).
     Revolve {
         /// Shown in the timeline, such as `Revolve1`.
@@ -239,6 +358,31 @@ pub enum Feature {
         face: String,
         /// Millimetres along the face's outward normal; negative is inward.
         distance: f64,
+    },
+    /// A web from an open chain of lines and arcs to the part, `thickness`
+    /// wide about the sketch's plane (decision 0067).
+    Rib {
+        /// Shown in the timeline, such as `Rib1`.
+        name: String,
+        /// The sketch holding the chain.
+        sketch: SketchId,
+        /// Millimetres, half each side of the sketch's plane.
+        thickness: f64,
+        /// Fill to the other side of the chain, when both sides could.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+    },
+    /// Slopes faces so a moulded or cast part comes free (decision 0066).
+    Draft {
+        /// Shown in the timeline, such as `Draft1`.
+        name: String,
+        /// The faces sloped, by name.
+        faces: Vec<String>,
+        /// The flat face whose plane stays as it is, by name.
+        neutral: String,
+        /// Degrees: positive narrows the part going away from the neutral
+        /// face.
+        angle: f64,
     },
     /// Removes faces and lets their neighbours close the gap (decision 0051).
     DeleteFaces {
@@ -497,6 +641,8 @@ impl Feature {
         match self {
             Self::Extrude { name, .. }
             | Self::Revolve { name, .. }
+            | Self::Surface { name, .. }
+            | Self::SheetMetal { name, .. }
             | Self::Loft { name, .. }
             | Self::Sweep { name, .. }
             | Self::Combine { name, .. }
@@ -508,6 +654,8 @@ impl Feature {
             | Self::Shell { name, .. }
             | Self::PressPull { name, .. }
             | Self::DeleteFaces { name, .. }
+            | Self::Draft { name, .. }
+            | Self::Rib { name, .. }
             | Self::Fillet { name, .. }
             | Self::Import { name, .. }
             | Self::Reference { name, .. } => name,
@@ -545,9 +693,13 @@ impl Feature {
             Self::Extrude { sketch, .. }
             | Self::Revolve { sketch, .. }
             | Self::Hole { sketch, .. }
-            | Self::Sweep { sketch, .. } => Some(*sketch),
+            | Self::Sweep { sketch, .. }
+            | Self::Rib { sketch, .. }
+            | Self::SheetMetal { sketch, .. } => Some(*sketch),
             Self::Loft { sketches, .. } => sketches.first().copied(),
-            Self::Chamfer { .. }
+            // Surfaces place their own sketches.
+            Self::Surface { .. }
+            | Self::Chamfer { .. }
             | Self::Fillet { .. }
             | Self::Pattern { .. }
             | Self::CircularPattern { .. }
@@ -555,6 +707,7 @@ impl Feature {
             | Self::Shell { .. }
             | Self::PressPull { .. }
             | Self::DeleteFaces { .. }
+            | Self::Draft { .. }
             | Self::Combine { .. }
             | Self::Import { .. }
             | Self::Reference { .. } => None,
@@ -566,6 +719,7 @@ impl Feature {
     pub fn sketches(&self) -> Vec<SketchId> {
         match self {
             Self::Loft { sketches, .. } => sketches.clone(),
+            Self::Surface { surface, .. } => surface.sketches(),
             Self::Sweep { sketch, path, .. } => vec![*sketch, *path],
             _ => self.sketch().into_iter().collect(),
         }
@@ -574,6 +728,8 @@ impl Feature {
     /// Checks the values the editing commands must keep.
     pub(crate) fn check(&self) -> Result<(), String> {
         match self {
+            Self::Surface { surface, .. } => surface.check(),
+            Self::SheetMetal { sheet, .. } => sheet.check(),
             Self::Import {
                 source,
                 bytes,
@@ -765,6 +921,37 @@ impl Feature {
                 }
                 if face.is_empty() || face.len() > 200 || face.chars().any(char::is_control) {
                     return Err(String::from("a face is named by a damaged face name"));
+                }
+                Ok(())
+            }
+            Self::Rib { thickness, .. } => {
+                if !(thickness.is_finite() && *thickness >= 0.01) {
+                    return Err(format!(
+                        "a rib's thickness must be at least 0.01 mm, not {thickness}"
+                    ));
+                }
+                Ok(())
+            }
+            Self::Draft {
+                faces,
+                neutral,
+                angle,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(String::from("pick at least one face to draft"));
+                }
+                if faces
+                    .iter()
+                    .chain([neutral])
+                    .any(|t| t.is_empty() || t.len() > 200 || t.chars().any(char::is_control))
+                {
+                    return Err(String::from("a face is named by a damaged face name"));
+                }
+                if !(angle.is_finite() && angle.abs() >= 0.01 && angle.abs() <= 45.0) {
+                    return Err(format!(
+                        "a draft angle is from 0.01 to 45 degrees either way, not {angle}"
+                    ));
                 }
                 Ok(())
             }

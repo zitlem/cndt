@@ -56,11 +56,21 @@ fn kind_name(kind: &ToolKind) -> String {
         ToolKind::BallMill => String::from("ball end mill"),
         ToolKind::FaceMill => String::from("face mill"),
         ToolKind::ChamferMill => String::from("chamfer mill"),
+        ToolKind::Probe => String::from("touch probe"),
+        ToolKind::TurningInsert => String::from("turning tool"),
+        ToolKind::GroovingInsert => String::from("grooving tool"),
+        ToolKind::ThreadingInsert => String::from("threading tool"),
     }
 }
 
 /// How the side is reached, in words an operator can follow.
-fn reach(side: Side, index: Option<f64>, flip_y: bool, angle: Option<f64>) -> String {
+fn reach(
+    side: Side,
+    index: Option<f64>,
+    flip_y: bool,
+    angle: Option<f64>,
+    tilted: Option<(f64, f64)>,
+) -> String {
     let which = match side {
         Side::Top => String::from("top face to the spindle, as modelled"),
         Side::Bottom => format!(
@@ -71,6 +81,10 @@ fn reach(side: Side, index: Option<f64>, flip_y: bool, angle: Option<f64>) -> St
         Side::Back => String::from("back face (model +Y) to the spindle"),
         Side::Left => String::from("left face (model -X) to the spindle"),
         Side::Right => String::from("right face (model +X) to the spindle"),
+        Side::Turned if tilted.is_some() => {
+            let (a, c) = tilted.unwrap_or_default();
+            format!("part turned C{c} then tilted A{a}")
+        }
         Side::Turned => format!(
             "the face {}° round from the top about model Y to the spindle",
             num(angle.unwrap_or(0.0))
@@ -107,8 +121,24 @@ impl Api {
         let cam = document.cam();
         let ids: Vec<u32> = match setups {
             Some(ids) => ids.to_vec(),
-            None => cam.setups.iter().map(|s| s.id).collect(),
+            None => cam
+                .setups
+                .iter()
+                .filter(|s| {
+                    s.setup.lathe.is_none() && s.setup.wire.is_none() && s.setup.wrap.is_none()
+                })
+                .map(|s| s.id)
+                .collect(),
         };
+        if ids
+            .iter()
+            .any(|id| self.is_lathe(Some(*id)).is_some() || self.is_wire(Some(*id)).is_some())
+        {
+            return Err(ApiError::new(
+                "cam",
+                "there is no setup sheet for a lathe or wire setup yet",
+            ));
+        }
         if ids.is_empty() {
             return Err(ApiError::new(
                 "cam",
@@ -141,9 +171,13 @@ impl Api {
             .map_err(cam_error)?;
             let _ = write!(
                 body,
-                "<section class=\"setup\">\n<h2>{} <span>G{} work offset</span></h2>\n<table class=\"facts\">\n",
+                "<section class=\"setup\">\n<h2>{} <span>G{} work offset{}</span></h2>\n<table class=\"facts\">\n",
                 esc(&def.name),
-                53 + u32::from(def.work_offset)
+                53 + u32::from(def.work_offset),
+                def.repeat
+                    .iter()
+                    .map(|o| format!(", again at G{}", 53 + u32::from(*o)))
+                    .collect::<String>()
             );
             let fact = |body: &mut String, label: &str, value: &str| {
                 let _ = writeln!(
@@ -161,6 +195,7 @@ impl Api {
                     def.index,
                     def.flip_about == cndt_model::cam::FlipAxis::Y,
                     def.angle,
+                    def.tilt.map(|t| (t.a, t.c)),
                 ),
             );
             fact(

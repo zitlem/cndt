@@ -5,11 +5,13 @@
 // core, not from here.
 
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
+import { sheetChoices, type SheetSketches } from "./sheet";
+import { LOOKS, lookFor, type LookName } from "./looks";
 import { element } from "./dom";
 import { initTheme } from "./theme";
 import { chooseRecent, previewProject, recentProjects, rememberProject } from "./openproject";
 import { activeTab, initLayout, popup, showTab, workspace } from "./layout";
-import { closeTool, initToolEditor, openTool, toolDialog } from "./tooleditor";
+import { closeTool, initToolEditor, openTool, toolDialog, toolField } from "./tooleditor";
 import { initCommandPalette } from "./commandpalette";
 import { iconButton } from "./widgets/iconButton";
 import { timelineOrder } from "./timelineorder";
@@ -18,37 +20,24 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import {
-  ApiFailure,
-  bodyEdges,
-  bodyMesh,
-  referenceMesh,
-  type DocumentState,
-  planeLabel,
-  toolpathPreview,
-  backplotToolpath,
-  postedPreview,
-  type CamOperation,
-  execute,
-  type Parameter,
-  otherBodyMesh,
-  request,
-  state,
-  type StepInfo,
-  stepPreview,
-  simulationMesh,
-  jobCancel,
-  jobProgress,
-} from "./api";
+import { ApiFailure, bodyEdges, bodyMesh, referenceMesh, type DocumentState, planeLabel, toolpathPreview, backplotToolpath, postedPreview, type CamOperation, execute, type Parameter, otherBodyMesh, request, state, type StepInfo, stepPreview, simulationMesh, jobCancel, jobProgress, assemblyMesh } from "./api";
 import { progressFraction, progressPercent } from "./job";
 import { mirrorPlanes } from "./mirrorplanes";
 import { type WorkKind, workCommand } from "./workform";
+
+import { type Sheet, sheetPaths } from "./drawing";
+
+import { placeArgs } from "./assembly";
+
+import { type OpDefinition, type OpField, opDefinition, opFields, repeatArgs, repeatFields } from "./opform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
 import { convertField, fieldMm, inInches, inShownUnits, parseLength, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
 import { edgePairName } from "./edgepick";
 import { sideFromNormal } from "./sidepick";
+
+import { surfaceTakes, surfaceTypes } from "./surfacefields";
 import { SketchEditor, type Tool } from "./sketch";
 import { page, ui as text } from "./strings";
 import { Viewer } from "./viewer";
@@ -167,7 +156,7 @@ const editor = new SketchEditor(element("viewport"), {
   changed: () => updateSketchUi(),
   field: (name) => {
     const value = element<HTMLInputElement>(`sketch-${name}`).value;
-    return ["slot-width", "offset-distance", "pattern-dx", "pattern-dy", "pattern-x", "pattern-y"].includes(name)
+    return ["text-height", "slot-width", "offset-distance", "pattern-dx", "pattern-dy", "pattern-x", "pattern-y"].includes(name)
       ? textToMm(value)
       : value;
   },
@@ -271,6 +260,7 @@ function formatNumber(value: number): string {
 const ASSEMBLY_IDS = ["tool-flute", "tool-stickout", "tool-shank", "tool-holder-diameter", "tool-holder-length"];
 const LENGTH_FIELDS = [
   "sketch-slot-width",
+  "sketch-text-height",
   "sketch-offset-distance",
   "sketch-pattern-dx",
   "sketch-pattern-dy",
@@ -316,6 +306,7 @@ function usualStock(): { side: number; top: number; bottom: number } {
  * millimetre ones converted to odd figures. */
 const INCH_DEFAULTS: Record<string, string> = {
   "sketch-slot-width": "0.375",
+  "sketch-text-height": "0.25",
   "sketch-offset-distance": "0.1",
   "sketch-pattern-dx": "0.5",
   "work-offset": "0.5",
@@ -661,12 +652,18 @@ async function showBody(state: DocumentState): Promise<void> {
     return;
   }
   try {
-    const [mesh, edges] = await Promise.all([bodyMesh(), bodyEdges()]);
+    // The assembly, where it is shown, takes the design's place.
+    const assembled = assemblyShown && (state.document.assembly?.components?.length ?? 0) > 0;
+    const [mesh, edges] = await Promise.all(
+      assembled ? [assemblyMesh(), Promise.resolve([] as Float32Array[])] : [bodyMesh(), bodyEdges()],
+    );
     bodyTriangles = { mesh };
     viewer.setEdges(edges);
     // Keep the camera where it is once a part is on screen.
     viewer.show(mesh, bodyShown);
-    viewer.setOtherBodies(await Promise.all((state.bodies ?? []).slice(1).map((b) => otherBodyMesh(b.feature))));
+    viewer.setOtherBodies(
+      assembled ? [] : await Promise.all((state.bodies ?? []).slice(1).map((b) => otherBodyMesh(b.feature))),
+    );
     simulatedSetup = null;
     bodyShown = true;
     // A drawn toolpath follows the part.
@@ -740,6 +737,8 @@ function renderFeatures(state: DocumentState): void {
   ui.shellButton.disabled = !state.body;
   ui.pressButton.disabled = !state.body;
   ui.deleteFacesButton.disabled = !state.body;
+  element<HTMLButtonElement>("draft").disabled = !state.body;
+  element<HTMLButtonElement>("rib").disabled = !state.body;
   ui.combineButton.disabled = (state.bodies?.length ?? 0) < 2;
   const built = state.rollback ?? features.length;
   const order = timelineOrder(
@@ -823,7 +822,7 @@ function renderFeatures(state: DocumentState): void {
       guarded(async () => render(await execute("feature.suppress", { feature: id, suppressed: !suppressed })))();
     } });
     item.addEventListener("click", () => {
-      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
+      if (feature.type === "import" || feature.type === "reference" || feature.type === "combine" || feature.type === "loft" || feature.type === "sweep" || feature.type === "surface" || feature.type === "sheet_metal" || feature.type === "delete_faces") return; // nothing to edit: re-import to change it
       // While a mirror is being added, a click picks what it mirrors.
       const picking = !ui.mirrorDialog.hidden && editingMirror === null;
       if (picking && mirrorPlanes(feature.type).length > 0) {
@@ -835,6 +834,7 @@ function renderFeatures(state: DocumentState): void {
       else if (feature.type === "hole") openHole(id);
       else if (feature.type === "extrude") openExtrude(id);
       else if (feature.type === "revolve") openRevolve(id);
+      else if (feature.type === "rib") openRib(id);
       else openBlend(feature.type === "press_pull" ? "press" : feature.type, id);
     });
     item.addEventListener("keydown", (event) => {
@@ -912,6 +912,7 @@ interface SimReport {
   gouges: Finding[];
   left: number;
   cut_minutes: number;
+  lathe?: boolean;
 }
 
 /** What a stock simulation found, in a sentence or two. */
@@ -921,7 +922,7 @@ function simulationText(report: SimReport): string {
   const parts = [
     report.collisions.length === 0 ? text.noRapidTouches : text.rapidsIntoStock(list(report.collisions)),
     report.gouges.length === 0 ? text.nothingCutsBelow : text.cutsBelowModel(list(report.gouges)),
-    report.left > 0.05 ? text.materialLeft(mm(report.left)) : text.machinedToSize,
+    report.left > 0.05 ? (report.lathe ? text.materialLeftLathe : text.materialLeft)(mm(report.left)) : text.machinedToSize,
     text.cuttingTime(formatNumber(Math.round(report.cut_minutes * 10) / 10)),
   ];
   return text.simulated(parts.join(" "));
@@ -938,8 +939,11 @@ async function simulateSetup(setup: number | null): Promise<void> {
       if (current) renderSetups(current);
       return;
     }
-    viewer.setStock(await simulationMesh(setup));
-    simulatedSetup = setup;
+    // A lathe's simulation is its report: there is no stock to draw.
+    if (!report.lathe) {
+      viewer.setStock(await simulationMesh(setup));
+      simulatedSetup = setup;
+    }
     showError(new Error(simulationText(report)));
   }
   if (current) renderSetups(current);
@@ -957,8 +961,18 @@ function operationText(op: CamOperation): string {
       return op.rest ? text.opRestPocket : text.opPocket;
     case "holes":
       return text.opHoles;
+    case "turn":
+      return text.turns[op.kind] ?? op.kind;
+    case "wire":
+      return text.wireOutline;
+    case "probe":
+      return op.set_offset ? text.opProbeSet : text.opProbeCheck;
+    case "engrave":
+      return text.opEngrave(current?.document.sketches?.[String(op.sketch)]?.name ?? String(op.sketch));
     case "surface":
       return text.opSurface;
+    case "swarf":
+      return text.opSwarf;
     case "rough":
       return text.opRough;
     case "waterline":
@@ -970,6 +984,334 @@ function operationText(op: CamOperation): string {
   }
 }
 
+/** What the settings form does on OK. */
+let applyForm: (() => Promise<void>) | null = null;
+
+function openOperation(setup: number, operation: number, definition: OpDefinition): void {
+  const fields = opFields(definition);
+  openForm(text.operationSettings, fields, async () => {
+    const result = opDefinition(definition, fields);
+    if (!result.ok) throw new Error(text.opBadNumber(text.opField[result.key] ?? result.key));
+    render(await execute("cam.set_operation", { setup, operation, definition: result.definition }));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
+// A wire EDM setup with a 0.25 mm wire.
+element("cam-add-wire").addEventListener(
+  "click",
+  guarded(async () => {
+    render(await execute("cam.add_wire_setup", { diameter: 0.25 }));
+    const post = TARGETS.find((t) => t.key === "generic-wire");
+    if (post) chosenTarget = post;
+    if (current) renderSetups(current);
+  }),
+);
+
+// Stress (decision 0081): click the face held, then the face pushed.
+element("stress").addEventListener("click", () => {
+  closePanels();
+  stressPick = {};
+  viewer.canvas.style.cursor = "pointer";
+  ui.viewportHint.textContent = text.pickFixed;
+  ui.viewportHint.hidden = false;
+});
+
+/** The force and material, then the answer. */
+function askForce(fixed: string, loaded: string): void {
+  const number = (key: string, value: string): OpField & { kind: "number" } => ({ key, kind: "number", value, length: false });
+  const forces = [number("fx", "0"), number("fy", "0"), number("fz", "-100")];
+  const material: OpField = {
+    key: "st_material",
+    kind: "choice",
+    value: "aluminium",
+    choices: Object.keys(text.strengths),
+    labels: Object.values(text.strengths),
+  };
+  openForm(text.stressSettings, [...forces, material], async () => {
+    const result = await request<{ von_mises: number; displacement: number; factor: number | null; elements: number }>({
+      method: "stress",
+      fixed: [fixed],
+      loads: [{ face: loaded, force: forces.map((f) => Number(f.value)) }],
+      material: material.value,
+    });
+    showError(new Error(text.stressResult(result.von_mises.toFixed(1), text.mm(len(result.displacement)), result.factor?.toFixed(1) ?? null, result.elements)));
+  });
+}
+
+// Sheet metal (decision 0079): one form for the blank, folds and flat pattern.
+element("sheet").addEventListener("click", () => {
+  const choices = sheetChoices(
+    current?.document.features ?? [],
+    (current?.document.sketches ?? {}) as unknown as SheetSketches,
+    text.sheetChoice,
+    len,
+  );
+  const first = choices[0]?.[0];
+  if (first === undefined) return showError(new Error(text.sheetNoSketch));
+  const target: OpField = {
+    key: "sm_target",
+    kind: "choice",
+    value: first,
+    choices: choices.map(([value]) => value),
+    labels: choices.map(([, label]) => label),
+  };
+  const number = (key: string, length: boolean, value = ""): OpField & { kind: "number" } => ({ key, kind: "number", value, length });
+  const thickness = number("sm_thickness", true, "1");
+  const radius = number("sm_radius", true);
+  const factor = number("sm_k_factor", false);
+  const length = number("sm_length", true, "20");
+  const angle = number("sm_angle", false);
+  openForm(text.sheetSettings, [target, thickness, radius, factor, length, angle], async () => {
+    const [what, id, line] = target.value.split(":");
+    const given = (field: { value: string }, key: string) =>
+      field.value === "" ? {} : { [key]: Number(field.value) };
+    if (what === "flat") {
+      const path = await save({
+        title: text.sheetSettings,
+        defaultPath: `${current?.document.name ?? text.untitled} flat.dxf`,
+        filters: [{ name: text.drawingFiles, extensions: ["dxf"] }],
+      });
+      if (!path) return;
+      await request({ method: "flat_pattern", feature: Number(id), path });
+      showError(new Error(text.wroteDrawing(path)));
+    } else if (what === "blank") {
+      render(await execute("sheet.base", { sketch: Number(id), ...given(thickness, "thickness"), ...given(radius, "radius"), ...given(factor, "k_factor") }));
+    } else if (what === "flange") {
+      render(await execute("sheet.flange", { sheet: Number(id), edge: Number(line), ...given(length, "length"), ...given(angle, "angle") }));
+    } else {
+      render(await execute("sheet.bend", { sheet: Number(id), line: Number(line), ...given(angle, "angle") }));
+    }
+  });
+});
+
+// Surface bodies (decision 0078): one form, taking what the choice needs.
+element("surface").addEventListener("click", () => {
+  const type: OpField = { key: "surf_type", kind: "choice", value: "extrude", choices: surfaceTypes };
+  const number = (key: string, length = false): OpField & { kind: "number" } => ({ key, kind: "number", value: "", length });
+  const keep: OpField = { key: "surf_keep_inside", kind: "flag", value: false };
+  const fields = [
+    number("surf_sketch"),
+    number("surf_sketches"),
+    number("surf_surface"),
+    number("surf_surfaces"),
+    number("surf_distance", true),
+    number("surf_angle"),
+    number("surf_thickness", true),
+  ];
+  openForm(text.surfaceSettings, [type, ...fields, keep], async () => {
+    const args: Record<string, unknown> = { type: type.value };
+    for (const field of fields) {
+      const key = field.key.replace("surf_", "");
+      if (field.value === "" || !surfaceTakes(String(type.value), key)) continue;
+      const list = key === "sketches" || key === "surfaces";
+      args[key] = list ? String(field.value).split(",").map(Number) : Number(field.value);
+    }
+    if (keep.value && surfaceTakes(String(type.value), "keep_inside")) args["keep_inside"] = true;
+    render(await execute("feature.surface", args));
+  });
+  // Only the chosen kind's fields; the rows are in the order of the fields.
+  const rows = [...element("op-fields").children] as HTMLElement[];
+  const showOwn = (): void => {
+    [...fields, keep].forEach((field, i) => {
+      const row = rows[i + 1];
+      if (row) row.hidden = !surfaceTakes(String(type.value), field.key.replace("surf_", ""));
+    });
+  };
+  rows[0]?.querySelector("select")?.addEventListener("change", showOwn);
+  showOwn();
+});
+
+// A fourth-axis setup round a cylinder, asking its radius.
+element("cam-add-wrap").addEventListener("click", () => {
+  const radius: OpField = { key: "radius", kind: "number", length: true, value: "25" };
+  openForm(text.wrapSettings, [radius], async () => {
+    render(await execute("cam.add_wrap_setup", { radius: Number(radius.value) }));
+    const post = TARGETS.find((t) => t.key === "haas-5axis");
+    if (post) chosenTarget = post;
+    if (current) renderSetups(current);
+  });
+});
+
+/** Adds a lathe operation, asking for what it cannot do without. */
+async function addTurn(setup: number, turn: string): Promise<void> {
+  const add = async (more: Record<string, unknown>): Promise<void> => {
+    render(await execute("cam.add_operation", { setup, type: "turn", turn, ...more }));
+    if (shownSetup === setup) await showToolpath(setup);
+  };
+  if (turn === "drill") {
+    const depth: OpField = { key: "cut_depth", kind: "number", length: true, value: "10" };
+    openForm(text.turns["drill"] ?? turn, [depth], () => add({ cut_depth: Number(depth.value) }));
+    return;
+  }
+  if (turn === "thread" || turn === "live_drill") {
+    const faces = (current?.body?.faces ?? [])
+      .map((names) => names[0])
+      .filter((name): name is string => name !== undefined);
+    const face: OpField = { key: "face", kind: "choice", choices: faces, value: faces[0] ?? "" };
+    const fields: OpField[] = [face];
+    const pitch: OpField = { key: "pitch", kind: "number", length: true, value: "1.5" };
+    if (turn === "thread") fields.push(pitch);
+    openForm(text.turns[turn] ?? turn, fields, () =>
+      add(turn === "thread" ? { face: face.value, pitch: Number(pitch.value) } : { face: face.value }),
+    );
+    return;
+  }
+  await add({});
+}
+
+// A lathe setup about the model's Z axis, on a bar just over the part.
+element("cam-add-lathe").addEventListener(
+  "click",
+  guarded(async () => {
+    const bounds = current?.body?.bounds;
+    if (!bounds) throw new Error(text.noPartToTurn);
+    const across = Math.max(...[bounds.min.x, bounds.max.x, bounds.min.y, bounds.max.y].map(Math.abs));
+    render(await execute("cam.add_lathe_setup", { stock_diameter: Math.ceil(2 * across + 2) }));
+    const lathePost = TARGETS.find((t) => t.key === "fanuc-lathe");
+    if (lathePost) chosenTarget = lathePost;
+    if (current) renderSetups(current);
+  }),
+);
+
+/** Asks which sketch to engrave. */
+function openEngrave(setup: number): void {
+  const sketches = Object.entries(current?.document.sketches ?? {});
+  const last = sketches[sketches.length - 1];
+  if (!last) {
+    showError(new Error(text.noSketchToEngrave));
+    return;
+  }
+  const field: OpField = {
+    key: "sketch",
+    kind: "choice",
+    choices: sketches.map(([key]) => key),
+    labels: sketches.map(([, record]) => record.name),
+    value: last[0],
+  };
+  openForm(text.addEngrave, [field], async () => {
+    render(await execute("cam.add_operation", { setup, type: "engrave", sketch: Number(field.value) }));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
+/** The rib form: which sketch, how thick, and which side. */
+function openRib(editing: number | null): void {
+  const feature = current?.document.features?.find((f) => f.id === editing)?.feature;
+  const rib = feature?.type === "rib" ? feature : null;
+  const sketches = Object.entries(current?.document.sketches ?? {});
+  const last = sketches[sketches.length - 1];
+  if (!last) {
+    showError(new Error(text.noSketchForRib));
+    return;
+  }
+  const fields: OpField[] = [
+    { key: "thickness", kind: "number", length: true, value: String(rib?.thickness ?? (inInches() ? toMm(0.125) : 3)) },
+    { key: "flip", kind: "flag", value: rib?.flip ?? false },
+  ];
+  if (!rib) {
+    fields.unshift({
+      key: "rib_sketch",
+      kind: "choice",
+      choices: sketches.map(([key]) => key),
+      labels: sketches.map(([, record]) => record.name),
+      value: last[0],
+    });
+  }
+  openForm(text.rib, fields, async () => {
+    const value = (key: string) => fields.find((f) => f.key === key)?.value;
+    const args = { thickness: Number(value("thickness")), flip: value("flip") === true };
+    render(
+      rib
+        ? await execute("feature.edit_rib", { feature: editing, ...args })
+        : await execute("feature.rib", { sketch: Number(value("rib_sketch")), ...args }),
+    );
+  });
+}
+
+/** A setup's table orientation: typed angles, or a face to turn to the spindle. */
+function openTilt(setup: number, tilt: { a: number; c: number; table?: boolean } | undefined): void {
+  const faces = (current?.body?.faces ?? [])
+    .map((names) => names[0])
+    .filter((name): name is string => name !== undefined);
+  const face: OpField = {
+    key: "tilt_face",
+    kind: "choice",
+    choices: ["", ...faces],
+    labels: [text.useAngles, ...faces],
+    value: "",
+  };
+  const a: OpField = { key: "a", kind: "number", length: false, value: tilt ? String(tilt.a) : "" };
+  const c: OpField = { key: "c", kind: "number", length: false, value: tilt ? String(tilt.c) : "" };
+  const table: OpField = { key: "table", kind: "flag", value: tilt?.table ?? false };
+  openForm(text.tiltSettings, [face, a, c, table], async () => {
+    const args: Record<string, unknown> = { setup, table: table.value === true };
+    if (face.value !== "") {
+      const angles = await request<{ a: number; c: number }>({ method: "face_angles", face: face.value });
+      args["a"] = angles.a;
+      args["c"] = angles.c;
+    } else {
+      // Both empty takes the tilt away.
+      if (a.value.trim() !== "") args["a"] = Number(a.value);
+      if (c.value.trim() !== "") args["c"] = Number(c.value);
+    }
+    render(await execute("cam.set_tilt", args));
+    if (shownSetup === setup) await showToolpath(setup);
+  });
+}
+
+function openRepeat(setup: number, own: number, repeat: number[], byTool: boolean): void {
+  const fields = repeatFields(own, repeat, byTool);
+  openForm(text.repeatSettings, fields, async () => {
+    render(await execute("cam.set_repeat", { setup, ...repeatArgs(fields) }));
+  });
+}
+
+function openForm(title: string, fields: OpField[], apply: () => Promise<void>): void {
+  applyForm = apply;
+  element("op-title").textContent = title;
+  const rows = fields.map((field) => {
+    const label = globalThis.document.createElement("label");
+    const name = text.opField[field.key] ?? field.key;
+    if (field.kind === "flag") {
+      const box = globalThis.document.createElement("input");
+      box.type = "checkbox";
+      box.checked = field.value;
+      box.addEventListener("change", () => (field.value = box.checked));
+      label.className = "check";
+      label.append(box, " ", name);
+    } else if (field.kind === "choice") {
+      const select = globalThis.document.createElement("select");
+      for (const [i, choice] of field.choices.entries())
+        select.add(new Option(field.labels?.[i] ?? text.opChoice[choice] ?? choice, choice));
+      select.value = field.value;
+      select.addEventListener("change", () => (field.value = select.value));
+      label.append(name, select);
+    } else {
+      // Lengths are typed in the project's units and kept in millimetres.
+      const input = globalThis.document.createElement("input");
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.value = field.length && field.value !== "" ? len(Number(field.value)) : field.value;
+      input.addEventListener("input", () => {
+        const typed = input.value.trim();
+        // What cannot be read stays as typed, and is refused on OK.
+        const mm = field.length && typed !== "" ? parseLength(typed) : null;
+        field.value = mm === null ? typed : String(mm);
+      });
+      label.append(name, input);
+    }
+    return label;
+  });
+  element("op-fields").replaceChildren(...rows);
+  element("op-dialog").hidden = false;
+}
+
+function closeOperation(): void {
+  applyForm = null;
+  element("op-dialog").hidden = true;
+}
+
 /** Faces for CAM operations are picked on the part: what to say while picking. */
 const pickPrompts: Record<string, string> = {
   contour: text.pickContour,
@@ -978,7 +1320,13 @@ const pickPrompts: Record<string, string> = {
   trochoidal: text.pickTrochoidal,
   adaptive: text.pickAdaptive,
   chamfer: text.pickChamfer,
+  probe: text.pickProbe,
+  wire: text.pickWire,
+  swarf: text.pickSwarf,
 };
+
+/** A stress case waiting for its faces to be picked. */
+let stressPick: { fixed?: string } | null = null;
 
 /** A CAM operation waiting for its face to be picked. */
 let camPick: { setup: number; type: string } | null = null;
@@ -1050,10 +1398,17 @@ const TARGETS: Target[] = [
   MAZAK_HCN_5000,
   { key: "fanuc-mill", label: text.targetNames["fanuc-mill"], post: "fanuc-mill" },
   { key: "haas-mill", label: text.targetNames["haas-mill"], post: "haas-mill" },
+  { key: "fanuc-5axis", label: text.targetNames["fanuc-5axis"], post: "fanuc-5axis" },
+  { key: "haas-5axis", label: text.targetNames["haas-5axis"], post: "haas-5axis" },
+  { key: "mach3-mill", label: text.targetNames["mach3-mill"], post: "mach3-mill" },
+  { key: "mach4-mill", label: text.targetNames["mach4-mill"], post: "mach4-mill" },
   { key: "linuxcnc-mill", label: text.targetNames["linuxcnc-mill"], post: "linuxcnc-mill" },
   { key: "siemens-mill", label: text.targetNames["siemens-mill"], post: "siemens-mill" },
   { key: "mazak-smoothg", label: text.targetNames["mazak-smoothg"], post: "mazak-smoothg" },
   { key: "grbl", label: text.targetNames.grbl, post: "grbl" },
+  { key: "fanuc-lathe", label: text.targetNames["fanuc-lathe"], post: "fanuc-lathe" },
+  { key: "haas-lathe", label: text.targetNames["haas-lathe"], post: "haas-lathe" },
+  { key: "generic-wire", label: text.targetNames["generic-wire"], post: "generic-wire" },
 ];
 let chosenTarget = MAZAK_HCN_5000;
 
@@ -1234,7 +1589,25 @@ function renderSetups(state: DocumentState): void {
         render(await execute("cam.remove_setup", { setup: id }));
       }),
     );
-    head.append(name, show, controller, post, remove);
+    const repeat = globalThis.document.createElement("button");
+    repeat.type = "button";
+    repeat.className = "secondary";
+    repeat.textContent = text.repeatMark;
+    repeat.title = text.repeatSettings;
+    repeat.addEventListener("click", () =>
+      openRepeat(id, setup.work_offset, setup.repeat ?? [], setup.repeat_by_tool ?? false),
+    );
+    head.append(name, show, controller, post, repeat);
+    if (setup.lathe === undefined && setup.wire === undefined) {
+      const tilt = globalThis.document.createElement("button");
+      tilt.type = "button";
+      tilt.className = "secondary";
+      tilt.textContent = text.tiltMark;
+      tilt.title = text.tiltSettings;
+      tilt.addEventListener("click", () => openTilt(id, setup.tilt));
+      head.append(tilt);
+    }
+    head.append(remove);
     const ops = globalThis.document.createElement("ol");
     ops.className = "ops";
     for (const op of setup.operations) {
@@ -1252,12 +1625,24 @@ function renderSetups(state: DocumentState): void {
         "dblclick",
         guarded(async () => render(await execute("cam.remove_operation", { setup: id, operation: op.id }))),
       );
+      if (opFields(op.operation as OpDefinition).length > 0) {
+        const edit = globalThis.document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary op-edit";
+        edit.textContent = text.editOperation;
+        edit.addEventListener("click", () => openOperation(id, op.id, op.operation as OpDefinition));
+        // Two quick clicks on the button must not delete the operation.
+        edit.addEventListener("dblclick", (event) => event.stopPropagation());
+        li.append(" ", edit);
+      }
       ops.append(li);
     }
     const row = globalThis.document.createElement("div");
     row.className = "row";
     const kind = globalThis.document.createElement("select");
-    for (const [value, label] of [
+    const lathe = setup.lathe !== undefined;
+    const wire = setup.wire !== undefined;
+    const milling: [string, string][] = [
       ["face", text.addFace],
       ["rough", text.addRough],
       ["surface", text.addSurface],
@@ -1270,7 +1655,15 @@ function renderSetups(state: DocumentState): void {
       ["adaptive", text.addAdaptive],
       ["holes", text.addHoles],
       ["chamfer", text.addChamfer],
-    ]) {
+      ["engrave", text.addEngrave],
+      ["probe", text.addProbe],
+      ["swarf", text.addSwarf],
+    ];
+    const turning: [string, string][] = Object.entries(text.turns).map(([turn, label]) => [`turn:${turn}`, label]);
+    const cuts: [string, string][] = [["wire", text.wireOutline]];
+    const round: [string, string][] = [["engrave", text.addEngrave]];
+    const offered = setup.wrap !== undefined ? round : wire ? cuts : lathe ? turning : milling;
+    for (const [value, label] of offered) {
       const option = globalThis.document.createElement("option");
       option.value = value ?? "";
       option.textContent = label ?? "";
@@ -1284,6 +1677,14 @@ function renderSetups(state: DocumentState): void {
       "click",
       guarded(async () => {
         const type = kind.value;
+        if (type.startsWith("turn:")) {
+          await addTurn(id, type.slice(5));
+          return;
+        }
+        if (type === "engrave") {
+          openEngrave(id);
+          return;
+        }
         const prompt = pickPrompts[type];
         if (prompt) {
           closePanels();
@@ -1423,6 +1824,9 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
     return text.revolveDetail(fx, feature.operation === "cut", formatNumber(feature.angle));
   }
   if (feature.type === "sweep") return text.sweepDetail(feature.operation === "cut");
+  if (feature.type === "sheet_metal")
+    return text.sheetDetail(len(feature.sheet.thickness), feature.sheet.folds?.length ?? 0);
+  if (feature.type === "surface") return text.surfaceDetail(feature.surface.type);
   if (feature.type === "loft") return text.loftDetail(feature.operation === "cut", feature.sketches.length);
   if (feature.type === "combine") return text.combineDetail(feature.operation, feature.tools.length);
   if (feature.type === "chamfer") return text.chamferDetail(len(feature.distance));
@@ -1440,6 +1844,8 @@ function featureDetail(feature: import("./api").Feature, id?: number): string {
   }
   if (feature.type === "fillet") return text.filletDetail(len(feature.radius));
   if (feature.type === "press_pull") return text.pressDetail(len(feature.distance));
+  if (feature.type === "rib") return text.ribDetail(len(feature.thickness));
+  if (feature.type === "draft") return text.draftDetail(feature.angle, feature.faces.length);
   if (feature.type === "delete_faces") return text.deleteFacesDetail(feature.faces.length);
   if (feature.type === "shell") return text.shellDetail(len(feature.thickness), feature.faces.length);
   if (feature.type === "reference") {
@@ -1469,6 +1875,8 @@ function freePoints(id: string, state: DocumentState): number[] {
     if (g.type === "circle") used.add(g.center);
     if (g.type === "arc") [g.center, g.start, g.end].forEach((p) => used.add(p));
     if (g.type === "spline") g.through.forEach((p) => used.add(p));
+    if (g.type === "ellipse") [g.center, g.major].forEach((p) => used.add(p));
+    if (g.type === "text") used.add(g.at);
   }
   return Object.entries(entities)
     .filter(([key, e]) => e.geometry.type === "point" && !e.construction && !used.has(Number(key)))
@@ -1626,7 +2034,7 @@ function openCircular(feature: number | null): void {
 
 /** The chamfer or fillet being set up: which kind, the picked faces, and
  * the feature being edited (then no picking). */
-type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete";
+type BlendKindUi = "chamfer" | "fillet" | "shell" | "press" | "delete" | "draft";
 let blending: { kind: BlendKindUi; faces: number[]; edges: number[]; editing: number | null } | null =
   null;
 
@@ -1727,18 +2135,21 @@ function syncBlend(): void {
     .filter(Boolean)
     .join(text.and);
   // Shells, press/pull and deletion pick faces only.
-  const facesOnly = blending.kind === "shell" || blending.kind === "press" || blending.kind === "delete";
+  const facesOnly = ["shell", "press", "delete", "draft"].includes(blending.kind);
   const ask: Record<BlendKindUi, string> = {
     chamfer: text.pickEdges,
     fillet: text.pickEdges,
     shell: text.pickShellFaces,
     press: text.pickPressFace,
     delete: text.pickDeleteFaces,
+    draft: text.pickDraftFaces,
   };
   ui.blendPicked.textContent =
     blending.editing !== null
       ? facesOnly
-        ? text.facesStay
+        ? blending.kind === "draft"
+          ? text.draftFacesStay
+          : text.facesStay
         : text.edgesStay
       : picked === ""
         ? ask[blending.kind]
@@ -1760,6 +2171,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
     shell: text.shell,
     press: text.pressPull,
     delete: text.deleteFaces,
+    draft: text.draft,
   };
   const sizes: Record<BlendKindUi, string> = {
     chamfer: text.distanceMm,
@@ -1767,6 +2179,7 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
     shell: text.wallThicknessMm,
     press: text.pressDistanceMm,
     delete: "",
+    draft: text.draftAngle,
   };
   ui.blendTitle.textContent = existing ? text.edit(existing.name) : labels[kind];
   ui.blendSizeLabel.textContent = sizes[kind];
@@ -1778,6 +2191,9 @@ function openBlend(kind: BlendKindUi, feature: number | null): void {
   else if (existing?.type === "fillet") ui.blendSize.value = String(shown(existing.radius));
   else if (existing?.type === "shell") ui.blendSize.value = String(shown(existing.thickness));
   else if (existing?.type === "press_pull") ui.blendSize.value = String(shown(existing.distance));
+  else if (existing?.type === "draft") ui.blendSize.value = String(existing.angle);
+  // An angle is the same in any units.
+  else if (kind === "draft") ui.blendSize.value = "3";
   else {
     const [metric, inch] = kind === "chamfer" ? ["0.5", "0.02"] : kind === "press" ? ["5", "0.25"] : ["2", "0.0625"];
     ui.blendSize.value = inInches() ? inch! : metric!;
@@ -2784,6 +3200,10 @@ ui.chamferButton.addEventListener("click", () => openBlend("chamfer", null));
 ui.shellButton.addEventListener("click", () => openBlend("shell", null));
 ui.pressButton.addEventListener("click", () => openBlend("press", null));
 ui.deleteFacesButton.addEventListener("click", () => openBlend("delete", null));
+
+element("draft").addEventListener("click", () => openBlend("draft", null));
+
+element("rib").addEventListener("click", () => openRib(null));
 element("cam-add-top").addEventListener(
   "click",
   guarded(async () => {
@@ -3038,7 +3458,40 @@ element("cam-post-all").addEventListener(
   }),
 );
 viewer.canvas.addEventListener("pointermove", (event) => {
-  if (camPick) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+  if (camPick || stressPick) viewer.highlightFace(viewer.faceAt(event.clientX, event.clientY));
+});
+
+// The two faces of a stress case, held then pushed.
+viewer.canvas.addEventListener("click", (event) => {
+  if (!stressPick) return;
+  const face = viewer.faceAt(event.clientX, event.clientY);
+  if (face === null) return;
+  const name = uniqueFaceName(face);
+  if (!name) return showError(new Error(text.faceNoName));
+  if (stressPick.fixed === undefined) {
+    stressPick.fixed = name;
+    ui.viewportHint.textContent = text.pickLoaded;
+    return;
+  }
+  const fixed = stressPick.fixed;
+  // A face held still cannot also be pushed: keep asking.
+  if (name === fixed) {
+    ui.viewportHint.textContent = text.pickLoadedOther;
+    return;
+  }
+  stressPick = null;
+  viewer.canvas.style.cursor = "";
+  viewer.highlightFace(null);
+  ui.viewportHint.hidden = true;
+  askForce(fixed, name);
+});
+
+window.addEventListener("keydown", (event) => {
+  if (!stressPick || event.key !== "Escape") return;
+  stressPick = null;
+  viewer.canvas.style.cursor = "";
+  viewer.highlightFace(null);
+  ui.viewportHint.hidden = true;
 });
 viewer.canvas.addEventListener("click", (event) => {
   if (!camPick) return;
@@ -3076,6 +3529,22 @@ window.addEventListener("keydown", (event) => {
     viewer.highlightFace(null);
     ui.viewportHint.hidden = true;
   }
+});
+
+element("op-cancel").addEventListener("click", closeOperation);
+
+element("op-dialog").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeOperation();
+});
+
+element<HTMLFormElement>("op-dialog").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const apply = applyForm;
+  if (!apply) return;
+  guarded(async () => {
+    await apply();
+    closeOperation();
+  })();
 });
 ui.patternButton.addEventListener("click", () => openPattern(null));
 element("pattern-cancel").addEventListener("click", closePattern);
@@ -3199,7 +3668,16 @@ ui.blendDialog.addEventListener("submit", (event) => {
     }
     const size = fieldMm(ui.blendSize.value);
     let next: DocumentState;
-    if (blending.kind === "press" || blending.kind === "delete") {
+    if (blending.kind === "draft") {
+      const angle = Number(ui.blendSize.value);
+      if (blending.editing !== null) {
+        next = await execute("feature.edit_draft", { feature: blending.editing, angle });
+      } else {
+        const [neutral, ...faces] = pickedFaces();
+        if (!neutral || faces.length === 0) throw new Error(text.pickDraftFaces);
+        next = await execute("feature.draft", { neutral, faces, angle });
+      }
+    } else if (blending.kind === "press" || blending.kind === "delete") {
       if (blending.editing !== null) {
         next = await execute("feature.edit_press_pull", { feature: blending.editing, distance: size });
       } else {
@@ -3497,6 +3975,23 @@ state()
   .then(openRequested)
   .catch(showError);
 
+// The rendered view (decision 0080): appearance only, kept in this window.
+const looks = element<HTMLSelectElement>("nav-look");
+
+looks.add(new Option(text.lookOff, ""));
+
+looks.add(new Option(text.lookStock, "stock"));
+
+for (const [value, label] of Object.entries(text.looks)) looks.add(new Option(label, value));
+
+const applyLook = () => {
+  const chosen = looks.value;
+  const name = chosen === "stock" ? lookFor(current?.document.cam?.material) : (chosen as LookName);
+  viewer.setRendered(chosen === "" ? null : LOOKS[name]);
+};
+
+looks.addEventListener("change", applyLook);
+
 initLayout(viewer);
 
 // The timeline's playback buttons move the history marker.
@@ -3567,6 +4062,20 @@ function renderTools(state: DocumentState): void {
     list.append(item);
   }
 }
+
+for (const [value, label] of Object.entries(text.materials))
+  element<HTMLSelectElement>("material").add(new Option(label, value));
+for (const [value, label] of Object.entries(text.toolings))
+  element<HTMLSelectElement>("tooling").add(new Option(label, value));
+element("material-apply").addEventListener(
+  "click",
+  guarded(async () => {
+    const material = element<HTMLSelectElement>("material").value;
+    const tooling = element<HTMLSelectElement>("tooling").value;
+    render(await execute("cam.apply_material", { material, tooling }));
+    if (shownSetup !== null) await showToolpath(shownSetup);
+  }),
+);
 
 initToolEditor({ current: () => current, render, guarded, len });
 
@@ -3704,6 +4213,276 @@ element("export").addEventListener(
   }),
 );
 
+// Components, joints and interference (decision 0072).
+let assemblyShown = false;
+
+function renderAssembly(): void {
+  const assembly = current?.document.assembly;
+  const components = assembly?.components ?? [];
+  const nameOf = (id: number): string => components.find((c) => c.id === id)?.name ?? String(id);
+  const button = (label: string, action: () => Promise<void>): HTMLButtonElement => {
+    const made = globalThis.document.createElement("button");
+    made.type = "button";
+    made.className = "secondary";
+    made.textContent = label;
+    made.addEventListener("click", guarded(action));
+    return made;
+  };
+  const change = async (command: string, args: Record<string, unknown>): Promise<void> => {
+    render(await execute(command, args));
+    renderAssembly();
+  };
+  element("assembly-components").replaceChildren(
+    ...components.map((component) => {
+      const row = globalThis.document.createElement("li");
+      row.append(component.name);
+      const inputs = [...component.translate, ...component.rotate].map((value, i) => {
+        const input = globalThis.document.createElement("input");
+        input.type = "text";
+        input.inputMode = "decimal";
+        input.value = String(value);
+        const label = globalThis.document.createElement("label");
+        label.append(text.placeAxes[i] ?? "", input);
+        row.append(label);
+        return input;
+      });
+      row.append(
+        button(text.componentMove, async () => {
+          const args = placeArgs(component.id, inputs.map((input) => input.value));
+          if (!args) throw new Error(text.componentBad);
+          await change("assembly.place", args);
+        }),
+        button(text.deleteAnnotation, () => change("assembly.remove", { component: component.id })),
+      );
+      return row;
+    }),
+  );
+  element("assembly-joints").replaceChildren(
+    ...(assembly?.joints ?? []).map((joint) => {
+      const row = globalThis.document.createElement("li");
+      row.append(text.jointText(joint.kind, nameOf(joint.parent), nameOf(joint.child)));
+      if (joint.kind !== "rigid") {
+        const input = globalThis.document.createElement("input");
+        input.type = "number";
+        input.step = "any";
+        input.value = String(joint.value);
+        input.addEventListener(
+          "change",
+          guarded(() => change("assembly.set_joint", { joint: joint.id, value: Number(input.value) })),
+        );
+        row.append(input);
+      }
+      row.append(button(text.deleteAnnotation, () => change("assembly.remove_joint", { joint: joint.id })));
+      return row;
+    }),
+  );
+  const fill = (id: string, options: [string, string][]): void => {
+    const select = element<HTMLSelectElement>(id);
+    const kept = select.value;
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+    if (options.some(([value]) => value === kept)) select.value = kept;
+  };
+  const bodies: [string, string][] = (current?.bodies ?? []).map((b) => [String(b.feature), b.name]);
+  if (bodies.length === 0 && current?.first_body !== undefined) {
+    const feature = current.document.features?.find((f) => f.id === current?.first_body);
+    bodies.push([String(current.first_body), feature?.feature.name ?? String(current.first_body)]);
+  }
+  fill("assembly-body", bodies);
+  const parts: [string, string][] = components.map((c) => [String(c.id), c.name]);
+  fill("joint-parent", parts);
+  fill("joint-child", parts);
+  const faces: [string, string][] = (current?.body?.faces ?? [])
+    .map((names) => names[0])
+    .filter((name): name is string => name !== undefined)
+    .map((name) => [name, name]);
+  fill("joint-face", [["", text.noFace], ...faces]);
+  element<HTMLInputElement>("assembly-show").checked = assemblyShown;
+}
+
+element("assembly").addEventListener("click", () => {
+  element("assembly-result").textContent = "";
+  renderAssembly();
+  element("assembly-dialog").hidden = false;
+});
+
+element("assembly-close").addEventListener("click", () => (element("assembly-dialog").hidden = true));
+
+element("assembly-show").addEventListener(
+  "change",
+  guarded(async () => {
+    assemblyShown = element<HTMLInputElement>("assembly-show").checked;
+    if (current) render(current);
+  }),
+);
+
+element("assembly-add").addEventListener(
+  "click",
+  guarded(async () => {
+    const body = element<HTMLSelectElement>("assembly-body").value;
+    if (body === "") return;
+    render(await execute("assembly.add", { bodies: [Number(body)] }));
+    renderAssembly();
+  }),
+);
+
+element("joint-add").addEventListener(
+  "click",
+  guarded(async () => {
+    const value = (id: string): string => element<HTMLSelectElement>(id).value;
+    const args: Record<string, unknown> = {
+      type: value("joint-type"),
+      parent: Number(value("joint-parent")),
+      child: Number(value("joint-child")),
+    };
+    if (value("joint-face") !== "") args["face"] = value("joint-face");
+    render(await execute("assembly.joint", args));
+    renderAssembly();
+  }),
+);
+
+element("assembly-check").addEventListener(
+  "click",
+  guarded(async () => {
+    const { clashes } = await request<{ clashes: { first: number; second: number; volume: number }[] }>({
+      method: "interference",
+    });
+    const components = current?.document.assembly?.components ?? [];
+    const nameOf = (id: number): string => components.find((c) => c.id === id)?.name ?? String(id);
+    element("assembly-result").textContent =
+      clashes.length === 0
+        ? text.noClash
+        : clashes.map((c) => text.clash(nameOf(c.first), nameOf(c.second), c.volume.toFixed(1))).join(" ");
+  }),
+);
+
+// The drawing sheet (decision 0068).
+const drawingFields = ["title", "number", "revision", "drawn_by", "date", "material"] as const;
+
+async function showDrawing(): Promise<void> {
+  const sheet = await request<Sheet>({ method: "drawing" });
+  const view = element<HTMLElement>("drawing-sheet") as unknown as SVGSVGElement;
+  view.setAttribute("viewBox", `0 0 ${sheet.width} ${sheet.height}`);
+  view.replaceChildren(
+    ...sheetPaths(sheet).map(({ style, d }) => {
+      const path = globalThis.document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("class", style);
+      path.setAttribute("d", d);
+      return path;
+    }),
+  );
+  element("drawing-notes").textContent = sheet.notes.join(" ");
+  const rows = (current?.document.drawing?.annotations ?? []).map(({ id, annotation }) => {
+    const row = globalThis.document.createElement("li");
+    const kind = text.annotation[annotation.type] ?? annotation.type;
+    row.textContent = `${id}. ${kind} ${annotation.text ?? text.annotationOn(annotation.view ?? "")} `;
+    const remove = globalThis.document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary";
+    remove.textContent = text.deleteAnnotation;
+    remove.addEventListener(
+      "click",
+      guarded(async () => {
+        render(await execute("drawing.remove", { annotation: id }));
+        await showDrawing();
+      }),
+    );
+    row.append(remove);
+    return row;
+  });
+  element("drawing-annotations").replaceChildren(...rows);
+}
+
+/** Overall sizes of the front and top views, and a callout for each hole. */
+async function dimensionDrawing(): Promise<void> {
+  const key = (a: Record<string, unknown>): string =>
+    [a["type"], a["view"], a["vertical"] === true, a["face"] ?? ""].join(" ");
+  const have = new Set((current?.document.drawing?.annotations ?? []).map((a) => key(a.annotation)));
+  const wanted: Record<string, unknown>[] = [
+    { type: "overall", view: "front" },
+    { type: "overall", view: "front", vertical: true },
+    { type: "overall", view: "top", vertical: true },
+  ];
+  // One wall face of each hole feature.
+  const seen = new Set<string>();
+  for (const names of current?.body?.faces ?? []) {
+    const face = names.find((n) => /^f\d+\/hole\/e\d+\/wall$/.test(n));
+    const feature = face?.split("/")[0];
+    if (!face || !feature || seen.has(feature)) continue;
+    seen.add(feature);
+    wanted.push({ type: "hole_callout", view: "top", face });
+  }
+  for (const args of wanted) {
+    if (have.has(key(args))) continue;
+    render(await execute("drawing.annotate", args));
+  }
+  await showDrawing();
+}
+
+function fillDrawingForm(): void {
+  const settings = current?.document.drawing ?? {};
+  for (const key of drawingFields) toolField(`drawing-${key}`).value = settings[key] ?? "";
+  element<HTMLSelectElement>("drawing-sheet-size").value = settings.sheet ?? "a4";
+  toolField("drawing-scale").value = settings.scale === undefined ? "" : String(settings.scale);
+  toolField("drawing-hidden").checked = !settings.no_hidden;
+  element<HTMLSelectElement>("drawing-section").value = settings.section?.axis ?? "none";
+  toolField("drawing-section_at").value = settings.section ? len(settings.section.at) : "";
+  toolField("drawing-note").value = "";
+}
+
+element("drawing-dimension").addEventListener("click", guarded(dimensionDrawing));
+
+element("drawing").addEventListener(
+  "click",
+  guarded(async () => {
+    fillDrawingForm();
+    await showDrawing();
+    element("drawing-dialog").hidden = false;
+  }),
+);
+
+element("drawing-close").addEventListener("click", () => (element("drawing-dialog").hidden = true));
+
+element<HTMLFormElement>("drawing-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const typed = toolField("drawing-scale").value.trim();
+    const scale = typed === "" ? 0 : Number(typed);
+    if (!Number.isFinite(scale)) throw new Error(text.badScale);
+    const args: Record<string, unknown> = {
+      sheet: element<HTMLSelectElement>("drawing-sheet-size").value,
+      scale,
+      no_hidden: !toolField("drawing-hidden").checked,
+    };
+    for (const key of drawingFields) args[key] = toolField(`drawing-${key}`).value;
+    const axis = element<HTMLSelectElement>("drawing-section").value;
+    args["section"] = axis;
+    if (axis !== "none") args["section_at"] = fieldMm(toolField("drawing-section_at").value) || 0;
+    render(await execute("drawing.set", args));
+    const note = toolField("drawing-note").value.trim();
+    if (note !== "") {
+      // Above the bottom left corner, each new one above the last.
+      const notes = (current?.document.drawing?.annotations ?? []).filter((a) => a.annotation.type === "note").length;
+      render(await execute("drawing.annotate", { type: "note", x: 15, y: 16 + 6 * notes, text: note }));
+      toolField("drawing-note").value = "";
+    }
+    await showDrawing();
+  })();
+});
+
+element("drawing-export").addEventListener(
+  "click",
+  guarded(async () => {
+    const path = await save({
+      title: text.exportDrawing,
+      defaultPath: `${current?.document.name ?? text.untitled}.pdf`,
+      filters: [{ name: text.drawingFiles, extensions: ["pdf", "dxf", "svg"] }],
+    });
+    if (!path) return;
+    await request({ method: "export_drawing", path });
+    showError(new Error(text.wroteDrawing(path)));
+  }),
+);
+
 // DXF of a sketch, or of the part's top or bottom face, for 2D cutting.
 element("export-dxf").addEventListener("click", () => {
   const exportDxf = async (choice: { sketch?: number; section?: number }, name: string) => {
@@ -3789,9 +4568,12 @@ const PANELS: [HTMLElement, () => void][] = [
   [ui.circularDialog, () => (ui.circularDialog.hidden = true)],
   [ui.mirrorDialog, () => (ui.mirrorDialog.hidden = true)],
   [toolDialog, closeTool],
+  [element("op-dialog"), closeOperation],
   [editorPanel, () => (editorPanel.hidden = true)],
   [element("report-dialog"), () => (element("report-dialog").hidden = true)],
   [element("backplot-panel"), closeBackplot],
+  [element("drawing-dialog"), () => (element("drawing-dialog").hidden = true)],
+  [element("assembly-dialog"), () => (element("assembly-dialog").hidden = true)],
 ];
 
 /** Closes every open panel but `keep`, and any face a CAM command waits for. */

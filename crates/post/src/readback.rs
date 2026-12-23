@@ -7,8 +7,8 @@
 //! a program it cannot read is reported as not read back.
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, ProbeAction,
+    ProbeFeature, Program, SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 
@@ -59,6 +59,15 @@ struct Reader {
     /// Whether a tool number has been read: a cut before one cannot be
     /// simulated with the right tool.
     tool: bool,
+    /// The last tool number read, the compensation register of a control
+    /// that takes it from the tool (Siemens writes no D).
+    tool_number: u32,
+    /// Whether cutter compensation is on.
+    compensated: bool,
+    /// The table angles while tool centre point control is on.
+    lean: Option<(f64, f64)>,
+    /// Whether feed is in inverse time, so A is a coordinate (wrapping).
+    wrapped: bool,
     /// Whether the program end (M2 or M30) has been read.
     ended: bool,
     /// The text around the tool number in a post's request to load a tool.
@@ -94,6 +103,10 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
         cycle: None,
         peck: None,
         tool: false,
+        tool_number: 0,
+        compensated: false,
+        lean: None,
+        wrapped: false,
         ended: false,
         prompt,
         asked: None,
@@ -138,6 +151,11 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
 #[must_use]
 pub fn check_clear(gcode: &str) -> Option<String> {
     let mut incremental = false;
+    // Under inverse-time feed (G93) A is a coordinate of the cut, wrapped
+    // round a cylinder, not a table turning (decision 0076).
+    let mut wrapping = false;
+    // Under tool centre point control A and C move with the cut (0077).
+    let mut leaning = false;
     // Whether Z has gone home and nothing has moved it since.
     let mut clear = false;
     for (number, raw) in gcode.lines().enumerate() {
@@ -184,7 +202,23 @@ pub fn check_clear(gcode: &str) -> Option<String> {
         if m(6.0) && !clear {
             return wrong("changes the tool before Z has gone home");
         }
-        if has(&['A', 'B', 'C']) && !clear {
+        if g("93") {
+            wrapping = true;
+        }
+        if g("94") {
+            wrapping = false;
+        }
+        if g("43.4") || g("234") {
+            leaning = true;
+        }
+        if g("49") {
+            leaning = false;
+        }
+        if has(&['A', 'B', 'C'])
+            && !clear
+            && !(wrapping && !has(&['B', 'C']))
+            && !(leaning && !has(&['B']))
+        {
             return wrong("turns the table before Z has gone home");
         }
         if m(2.0) || m(30.0) {
@@ -201,7 +235,7 @@ fn number_is(value: &str, expected: f64) -> bool {
 
 /// The words of a line, comments, line numbers and blocks such as `%`
 /// left out.
-fn words(raw: &str) -> Result<Vec<(char, String)>, String> {
+pub(crate) fn words(raw: &str) -> Result<Vec<(char, String)>, String> {
     let mut text = String::new();
     let mut depth = 0_u32;
     for c in raw.chars() {
@@ -284,15 +318,55 @@ impl Reader {
             }
             self.finish_cycle();
             self.tool = true;
+            self.tool_number = number;
             self.steps.push(Step::Event(Event::ToolChange {
                 number,
                 description: String::new(),
             }));
             return Ok(());
         }
+        let tcp_on = words
+            .iter()
+            .any(|(l, v)| *l == 'G' && matches!(trim_code(v), "43.4" | "234"));
+        if tcp_on {
+            self.finish_cycle();
+            self.lean = Some((0.0, 0.0));
+            return Ok(());
+        }
+        if self.lean.is_some() && words.iter().any(|(l, v)| *l == 'G' && trim_code(v) == "49") {
+            self.lean = None;
+            self.steps.push(Step::Event(Event::ToolAxisOff));
+            self.at = [None; 3];
+            self.mode = Mode::None;
+            return Ok(());
+        }
+        // Under tool centre point control A and C are coordinates.
+        let mut words = words;
+        if let Some((mut a, mut c)) = self.lean
+            && words.iter().any(|(l, _)| matches!(l, 'A' | 'C'))
+        {
+            for (letter, value) in &words {
+                match letter {
+                    'A' => a = number(value)?,
+                    'C' => c = number(value)?,
+                    _ => {}
+                }
+            }
+            words.retain(|(l, _)| !matches!(l, 'A' | 'C'));
+            self.lean = Some((a, c));
+            self.steps.push(Step::Event(Event::ToolAxis {
+                direction: cndt_geom::trig::table_direction(a, c),
+            }));
+        }
+        if words
+            .iter()
+            .any(|(letter, value)| *letter == 'G' && trim_code(value) == "65")
+        {
+            return self.macro_call(&words);
+        }
         let mut axes: [Option<f64>; 3] = [None; 3];
         let (mut i, mut j) = (None, None);
-        let (mut r, mut q, mut k, mut h) = (None, None, None, None);
+        let (mut r, mut q, mut k, mut d) = (None, None, None, None);
         let mut f = None;
         let mut s = None;
         let mut t = None;
@@ -315,15 +389,17 @@ impl Reader {
                 'F' => f = Some(v()? * self.scale()),
                 'S' => s = Some(v()?),
                 'T' => t = Some(v()?),
-                'H' | 'D' | 'P' => h = Some(v()?),
+                // H (length offset) and P (dwell) change no position.
+                'H' | 'P' => {
+                    v()?;
+                }
+                'D' => d = Some(v()?),
+                'A' if self.wrapped => axes[1] = Some(v()?),
                 'A' | 'B' | 'C' => rotary = Some((*letter, v()?)),
                 other => return Err(format!("unknown word {other}")),
             }
         }
         let g = |code: &str| gs.iter().any(|x| trim_code(x) == code);
-        // H (length offset), D and P (dwell) change no position.
-        let _ = h;
-
         // Machine coordinates, homing and incremental returns: the tool
         // goes to a safe place and its position is unknown.
         if g("53") || g("28") || g("30") {
@@ -340,7 +416,25 @@ impl Reader {
                 // Plane, cutter and length compensation, feed mode, path
                 // blending (LinuxCNC G64 P), cancel, return and absolute:
                 // none moves the tool.
-                "17" | "40" | "49" | "94" | "43" | "80" | "98" | "90" | "64" | "61" => {}
+                "93" => {
+                    self.wrapped = true;
+                    self.steps.push(Step::Event(Event::WrapOn { radius: 1.0 }));
+                }
+                "94" if self.wrapped => {
+                    self.wrapped = false;
+                    self.steps.push(Step::Event(Event::WrapOff));
+                }
+                // G91.1 sets arc centres relative to the start, which is
+                // how they are written and read.
+                "17" | "49" | "94" | "43" | "80" | "98" | "90" | "91.1" | "64" | "61" => {}
+                "40" => {
+                    if std::mem::take(&mut self.compensated) {
+                        self.finish_cycle();
+                        self.steps.push(Step::Event(Event::CompensationOff));
+                    }
+                }
+                // Switched on below, once any tool change of this line is read.
+                "41" | "42" => {}
                 code @ ("0" | "1" | "2" | "3") => {
                     self.finish_cycle();
                     self.mode = match code {
@@ -402,8 +496,11 @@ impl Reader {
             self.finish_cycle();
             self.tool = true;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                self.tool_number = t as u32;
+            }
             self.steps.push(Step::Event(Event::ToolChange {
-                number: t as u32,
+                number: self.tool_number,
                 description: String::new(),
             }));
         }
@@ -411,7 +508,12 @@ impl Reader {
         if let Some(feed) = f
             && !(g("4") && axes.iter().all(Option::is_none))
         {
-            self.feed = Some(feed);
+            // Inverse time counts moves a minute: no length to scale.
+            self.feed = Some(if self.wrapped {
+                feed / self.scale()
+            } else {
+                feed
+            });
         }
         if let Some(rpm) = s {
             self.rpm = Some(rpm);
@@ -431,6 +533,20 @@ impl Reader {
         // start before a move written with them.
         self.spindle_and_coolant(&ms, s)?;
 
+        let side = match (g("41"), g("42")) {
+            (true, true) => return Err(String::from("G41 and G42 in one block")),
+            (true, false) => Some(CompSide::Left),
+            (false, true) => Some(CompSide::Right),
+            (false, false) => None,
+        };
+        if let Some(side) = side {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let register = d.map_or(self.tool_number, |d| d as u32);
+            self.finish_cycle();
+            self.compensated = true;
+            self.steps
+                .push(Step::Event(Event::CompensationOn { side, register }));
+        }
         let cuts = g("33.1")
             || (axes.iter().any(Option::is_some)
                 && matches!(self.mode, Mode::Linear | Mode::Arc(_) | Mode::Cycle));
@@ -473,6 +589,76 @@ impl Reader {
                 Mode::Cycle => self.hole(axes, r, q)?,
             }
         }
+        Ok(())
+    }
+
+    /// A probing macro call (decision 0071); any other macro is not read.
+    fn macro_call(&mut self, words: &[(char, String)]) -> Result<(), String> {
+        let find = |letter: char| -> Result<Option<f64>, String> {
+            words
+                .iter()
+                .find(|(l, _)| *l == letter)
+                .map(|(_, v)| number(v))
+                .transpose()
+        };
+        let unknown = words
+            .iter()
+            .any(|(l, _)| !matches!(l, 'G' | 'P' | 'X' | 'Y' | 'Z' | 'D' | 'S' | 'H' | 'F'));
+        if unknown {
+            return Err(String::from(
+                "a macro call with words that are not read back",
+            ));
+        }
+        let scale = self.scale();
+        let length =
+            |letter: char| -> Result<Option<f64>, String> { Ok(find(letter)?.map(|v| v * scale)) };
+        let program = find('P')?.ok_or("a macro call with no program number")?;
+        self.finish_cycle();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        match program.round() as u32 {
+            9832 => self.steps.push(Step::Event(Event::ProbeOn)),
+            9833 => self.steps.push(Step::Event(Event::ProbeOff)),
+            9810 => {
+                let axes = [length('X')?, length('Y')?, length('Z')?];
+                let to = self.target(axes, false)?;
+                let feed = length('F')?.ok_or("a protected move with no feed rate")?;
+                self.steps.push(Step::Move(Move::Linear { to, feed }));
+            }
+            code @ (9811 | 9814) => {
+                let feature = if code == 9814 {
+                    ProbeFeature::Bore {
+                        diameter: length('D')?.ok_or("a bore with no diameter")?,
+                    }
+                } else {
+                    match (length('X')?, length('Y')?, length('Z')?) {
+                        (Some(at), None, None) => ProbeFeature::SurfaceX { at },
+                        (None, Some(at), None) => ProbeFeature::SurfaceY { at },
+                        (None, None, Some(at)) => ProbeFeature::SurfaceZ { at },
+                        _ => return Err(String::from("a surface is measured along one axis")),
+                    }
+                };
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let action = match (find('S')?, length('H')?) {
+                    (Some(offset), None) => ProbeAction::SetOffset {
+                        offset: offset as u8,
+                    },
+                    (None, Some(tolerance)) => ProbeAction::Check { tolerance },
+                    _ => {
+                        return Err(String::from(
+                            "a measurement must set an offset or check a tolerance",
+                        ));
+                    }
+                };
+                self.steps.push(Step::Event(Event::Probe {
+                    feature,
+                    action,
+                    touch: Vec::new(),
+                }));
+            }
+            other => return Err(format!("unknown macro P{other}")),
+        }
+        // The control's motion mode after a macro is not assumed.
+        self.mode = Mode::None;
         Ok(())
     }
 

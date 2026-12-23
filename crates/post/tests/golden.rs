@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use cndt_cam_core::{
-    ArcDirection, Coolant, Cycle, CycleKind, Event, Move, Operation, Program, SpindleDirection,
-    Step,
+    ArcDirection, CompSide, Coolant, Cycle, CycleKind, Event, Move, Operation, ProbeAction,
+    ProbeFeature, Program, SpindleDirection, Step,
 };
 use cndt_geom::Point3;
 use cndt_post::{Post, PostError, UNKNOWN_HEIGHT, check_clear, read_back};
@@ -385,7 +385,22 @@ fn every_shipped_post_loads() {
             .is_some_and(|extension| extension == "toml")
         {
             let text = std::fs::read_to_string(&path).unwrap();
-            Post::from_toml(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let lathe = path
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().ends_with("-lathe"));
+            if path
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().ends_with("-wire"))
+            {
+                cndt_post::WirePost::from_toml(&text)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            } else if lathe {
+                cndt_post::LathePost::from_toml(&text)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            } else {
+                Post::from_toml(&text)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            }
             count += 1;
         }
     }
@@ -647,6 +662,14 @@ fn every_golden_program_goes_home_clear_of_the_part() {
     for entry in std::fs::read_dir(root().join("crates/post/tests/golden")).unwrap() {
         let path = entry.unwrap().path();
         let gcode = std::fs::read_to_string(&path).unwrap();
+        // A lathe's way home has its own rule, checked in tests/lathe.rs:
+        // its U and W words are incremental of themselves.
+        if path.file_name().is_some_and(|n| {
+            let n = n.to_string_lossy();
+            n.contains("-lathe") || n.contains("-wire")
+        }) {
+            continue;
+        }
         assert_eq!(check_clear(&gcode), None, "{}", path.display());
         checked += 1;
     }
@@ -824,5 +847,216 @@ fn a_program_that_is_not_safe_is_not_posted() {
         let error = load(id).run(&unsafe_program, APP_VERSION).unwrap_err();
         assert!(matches!(error, PostError::Toolpath(_)), "{id}: {error}");
         assert!(error.to_string().contains("work offset"), "{id}: {error}");
+    }
+}
+
+/// Cuts round a 30 x 20 mm boss with wear compensation: on over the
+/// lead-in, round a corner arc, off over the lead-out (decision 0058).
+fn compensated() -> Program {
+    let arc = Step::Move(Move::Arc {
+        to: p(30.0, 17.0, -4.0),
+        center: p(27.0, 17.0, -4.0),
+        direction: ArcDirection::Clockwise,
+        feed: 500.0,
+    });
+    Program {
+        name: String::from("Boss"),
+        number: 1003,
+        work_offset: 1,
+        operations: vec![Operation {
+            name: String::from("Contour"),
+            steps: vec![
+                Step::Event(Event::ToolChange {
+                    number: 4,
+                    description: String::from("8 mm flat end mill"),
+                }),
+                Step::Event(Event::SpindleOn {
+                    rpm: 8000.0,
+                    direction: SpindleDirection::Clockwise,
+                }),
+                rapid(15.0, 30.0, 5.0),
+                cut(15.0, 30.0, -4.0, 150.0),
+                Step::Event(Event::CompensationOn {
+                    side: CompSide::Left,
+                    register: 4,
+                }),
+                cut(15.0, 20.0, -4.0, 500.0),
+                cut(27.0, 20.0, -4.0, 500.0),
+                arc,
+                cut(30.0, 0.0, -4.0, 500.0),
+                cut(0.0, 0.0, -4.0, 500.0),
+                cut(0.0, 20.0, -4.0, 500.0),
+                cut(15.0, 20.0, -4.0, 500.0),
+                Step::Event(Event::CompensationOff),
+                cut(15.0, 30.0, -4.0, 500.0),
+                rapid(15.0, 30.0, 5.0),
+                Step::Event(Event::SpindleOff),
+            ],
+        }],
+    }
+}
+
+#[test]
+fn cutter_compensation_matches_golden_and_reads_back() {
+    for id in [
+        "fanuc-mill",
+        "haas-mill",
+        "linuxcnc-mill",
+        "mazak-smoothg",
+        "siemens-mill",
+    ] {
+        let program = compensated();
+        compare(id, &format!("{id}-comp"), &program);
+        let post = load(id);
+        let output = post.run(&program, APP_VERSION).unwrap();
+        assert!(output.to_lowercase().contains("wear only"), "{id}");
+        let back = post.read_back(&output).unwrap();
+        back.validate().unwrap();
+        let on: Vec<(CompSide, u32)> = back.operations[0]
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Event(Event::CompensationOn { side, register }) => Some((*side, *register)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(on, [(CompSide::Left, 4)], "{id}");
+        let offs = back.operations[0]
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::Event(Event::CompensationOff)))
+            .count();
+        assert_eq!(offs, 1, "{id}");
+        assert_eq!(check_clear(&output), None, "{id}");
+    }
+}
+
+#[test]
+fn a_post_without_compensation_codes_refuses_it() {
+    let error = load("grbl").run(&compensated(), APP_VERSION).unwrap_err();
+    assert!(
+        error.to_string().contains("no cutter compensation codes"),
+        "{error}"
+    );
+}
+
+/// Probes a face in Z to set G54 and a bore as a check (decision 0071).
+fn probing() -> Program {
+    let measure = |feature, action| {
+        Step::Event(Event::Probe {
+            feature,
+            action,
+            touch: vec![p(10.0, 10.0, 0.0)],
+        })
+    };
+    let travel = |x: f64, y: f64, z: f64| cut(x, y, z, 2000.0);
+    Program {
+        name: String::from("Probe"),
+        number: 1004,
+        work_offset: 1,
+        operations: vec![Operation {
+            name: String::from("Probe"),
+            steps: vec![
+                Step::Event(Event::ToolChange {
+                    number: 25,
+                    description: String::from("6 mm probe"),
+                }),
+                rapid(10.0, 10.0, 20.0),
+                Step::Event(Event::ProbeOn),
+                travel(10.0, 10.0, 5.0),
+                measure(
+                    ProbeFeature::SurfaceZ { at: 0.0 },
+                    ProbeAction::SetOffset { offset: 1 },
+                ),
+                travel(10.0, 10.0, 20.0),
+                travel(30.0, 10.0, -4.0),
+                measure(
+                    ProbeFeature::Bore { diameter: 12.0 },
+                    ProbeAction::Check { tolerance: 0.05 },
+                ),
+                travel(30.0, 10.0, 20.0),
+                Step::Event(Event::ProbeOff),
+            ],
+        }],
+    }
+}
+
+#[test]
+fn probing_matches_golden_and_reads_back() {
+    for id in ["fanuc-mill", "haas-mill"] {
+        let program = probing();
+        compare(id, &format!("{id}-probe"), &program);
+        let post = load(id);
+        let output = post.run(&program, APP_VERSION).unwrap();
+        let back = post.read_back(&output).unwrap();
+        back.validate().unwrap();
+        let measured: Vec<(ProbeFeature, ProbeAction)> = back.operations[0]
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Event(Event::Probe {
+                    feature, action, ..
+                }) => Some((*feature, *action)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            measured,
+            [
+                (
+                    ProbeFeature::SurfaceZ { at: 0.0 },
+                    ProbeAction::SetOffset { offset: 1 }
+                ),
+                (
+                    ProbeFeature::Bore { diameter: 12.0 },
+                    ProbeAction::Check { tolerance: 0.05 }
+                ),
+            ],
+            "{id}"
+        );
+        assert_eq!(check_clear(&output), None, "{id}");
+    }
+}
+
+#[test]
+fn a_post_without_probing_refuses_it_and_it_is_never_proved_out() {
+    let error = load("linuxcnc-mill")
+        .run(&probing(), APP_VERSION)
+        .unwrap_err();
+    assert!(error.to_string().contains("no probing cycles"), "{error}");
+    assert!(probing().lifted(50.0).unwrap_err().contains("probes"));
+    let mut spinning = probing();
+    spinning.operations[0].steps.insert(
+        3,
+        Step::Event(Event::SpindleOn {
+            rpm: 100.0,
+            direction: SpindleDirection::Clockwise,
+        }),
+    );
+    let error = load("haas-mill").run(&spinning, APP_VERSION).unwrap_err();
+    assert!(error.to_string().contains("probe off first"), "{error}");
+}
+
+#[test]
+fn mach_posts_match_golden_read_back_and_refuse_tapping() {
+    for id in ["mach3-mill", "mach4-mill"] {
+        check_golden(id);
+        compare(id, &format!("{id}-cycles"), &cycles(false));
+        let post = load(id);
+        for program in [sample(), cycles(false)] {
+            let output = post.run(&program, APP_VERSION).unwrap();
+            post.read_back(&output).unwrap().validate().unwrap();
+            assert_eq!(check_clear(&output), None, "{id}");
+        }
+        let error = post.run(&cycles(true), APP_VERSION).unwrap_err();
+        assert!(
+            error.to_string().contains("no rigid tapping"),
+            "{id}: {error}"
+        );
+        let error = post.run(&compensated(), APP_VERSION).unwrap_err();
+        assert!(
+            error.to_string().contains("no cutter compensation"),
+            "{id}: {error}"
+        );
     }
 }

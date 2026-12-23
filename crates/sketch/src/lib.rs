@@ -23,12 +23,15 @@
 //! Lengths are millimetres and angles are degrees at this interface.
 
 mod equations;
+mod hershey;
 mod profiles;
 mod solver;
 mod spline;
+mod text;
+pub use text::{MAX_TEXT, text_strokes, undrawable};
 mod system;
 
-pub use profiles::{Loop, LoopCurve, Profile, ProfileKey, Profiles};
+pub use profiles::{Loop, LoopCurve, Profile, ProfileKey, Profiles, ellipse_samples};
 pub use spline::spline_samples;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,6 +85,30 @@ pub enum Geometry {
         /// Radius in millimetres.
         radius: f64,
     },
+    /// A full ellipse (decision 0063). One semi-axis runs from the centre to
+    /// the `major` point, so that point sets its length and direction; the
+    /// other, square to it, is `minor`. Either may be the longer.
+    Ellipse {
+        /// The centre point.
+        center: EntityId,
+        /// The end of the first semi-axis.
+        major: EntityId,
+        /// The other semi-axis in millimetres.
+        minor: f64,
+    },
+    /// Text in a single-line font (decision 0064): drawn and engraved, never
+    /// part of a profile.
+    Text {
+        /// Where the first line's baseline starts.
+        at: EntityId,
+        /// What it says.
+        text: String,
+        /// The height of a capital, in millimetres.
+        height: f64,
+        /// Degrees anticlockwise from the sketch's X axis.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        angle: f64,
+    },
     /// A circular arc, counter-clockwise from `start` to `end`. Its radius is
     /// the distance from the centre to the start point, and the solver keeps
     /// the end point at the same distance.
@@ -114,6 +141,8 @@ impl Geometry {
             Geometry::Point { .. } => "point",
             Geometry::Line { .. } => "line",
             Geometry::Circle { .. } => "circle",
+            Geometry::Ellipse { .. } => "ellipse",
+            Geometry::Text { .. } => "text",
             Geometry::Arc { .. } => "arc",
             Geometry::Spline { .. } => "spline",
         }
@@ -129,10 +158,17 @@ impl Geometry {
             Geometry::Point { .. } => Vec::new(),
             Geometry::Line { start, end } => vec![start, end],
             Geometry::Circle { center, .. } => vec![center],
+            Geometry::Ellipse { center, major, .. } => vec![center, major],
+            Geometry::Text { at, .. } => vec![at],
             Geometry::Arc { center, start, end } => vec![center, start, end],
             Geometry::Spline { .. } => Vec::new(),
         }
     }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &f64) -> bool {
+    value.abs() < f64::EPSILON
 }
 
 /// One entity of a sketch.
@@ -482,6 +518,8 @@ pub enum SketchError {
     },
     /// A spline end tangent that cannot be made, and why.
     SplineTangent(&'static str),
+    /// Text that cannot be drawn; says why.
+    BadText(String),
     /// The constraint system is too large to solve interactively.
     TooLarge,
     /// A loaded sketch breaks the rules the editing methods keep.
@@ -535,6 +573,7 @@ impl fmt::Display for SketchError {
                 write!(f, "{id} is fixed; remove its fix constraint to move it")
             }
             SketchError::SplineTangent(why) => write!(f, "{why}"),
+            SketchError::BadText(why) => write!(f, "{why}"),
             SketchError::NotADimension(id) => write!(f, "{id} has no value to change"),
             SketchError::Conflict { constraints } => write!(
                 f,
@@ -658,7 +697,9 @@ impl Sketch {
     #[must_use]
     pub fn radius(&self, id: EntityId) -> Option<f64> {
         match self.entities.get(&id)?.geometry {
-            Geometry::Circle { radius, .. } => Some(radius),
+            Geometry::Circle { radius, .. } | Geometry::Ellipse { minor: radius, .. } => {
+                Some(radius)
+            }
             Geometry::Arc { center, start, .. } => {
                 Some(self.point(center)?.distance(self.point(start)?))
             }
@@ -679,6 +720,24 @@ impl Sketch {
     /// Adds a circle around an existing point.
     pub fn add_circle(&mut self, center: EntityId, radius: f64) -> Result<EntityId, SketchError> {
         self.add(Geometry::Circle { center, radius }, false)
+    }
+
+    /// Adds an ellipse with its first semi-axis from `center` to `major`
+    /// and the other `minor` long.
+    pub fn add_ellipse(
+        &mut self,
+        center: EntityId,
+        major: EntityId,
+        minor: f64,
+    ) -> Result<EntityId, SketchError> {
+        self.add(
+            Geometry::Ellipse {
+                center,
+                major,
+                minor,
+            },
+            false,
+        )
     }
 
     /// Adds an arc, counter-clockwise from `start` to `end` around `center`.
@@ -730,6 +789,37 @@ impl Sketch {
                     value: radius,
                     expected: "more than zero",
                 });
+            }
+            Geometry::Ellipse { minor, .. } if !(minor.is_finite() && minor > 0.0) => {
+                return Err(SketchError::BadValue {
+                    kind: "semi-axis",
+                    value: minor,
+                    expected: "more than zero",
+                });
+            }
+            Geometry::Text {
+                ref text,
+                height,
+                angle,
+                ..
+            } => {
+                if text.trim().is_empty() || text.len() > MAX_TEXT {
+                    return Err(SketchError::BadText(format!(
+                        "text must be 1 to {MAX_TEXT} characters"
+                    )));
+                }
+                if let Some(c) = undrawable(text) {
+                    return Err(SketchError::BadText(format!(
+                        "the single-line font has no {c:?}"
+                    )));
+                }
+                if !(height.is_finite() && height > 0.0 && angle.is_finite()) {
+                    return Err(SketchError::BadValue {
+                        kind: "text height",
+                        value: height,
+                        expected: "more than zero",
+                    });
+                }
             }
             Geometry::Spline { ref through, .. } if through.len() < 3 => {
                 return Err(SketchError::BadValue {
@@ -1068,7 +1158,18 @@ impl Sketch {
                 self.expect_point(b)?;
                 self.expect_line(axis)?;
             }
-            C::Radius { curve, .. } | C::Diameter { curve, .. } => self.expect_curve(curve)?,
+            // On an ellipse a radius is its second semi-axis.
+            C::Radius { curve, .. } => {
+                if self
+                    .expect(curve, "an ellipse", |g| {
+                        matches!(g, Geometry::Ellipse { .. })
+                    })
+                    .is_err()
+                {
+                    self.expect_curve(curve)?;
+                }
+            }
+            C::Diameter { curve, .. } => self.expect_curve(curve)?,
         }
         let bad = |expected| SketchError::BadValue {
             kind: constraint.kind(),

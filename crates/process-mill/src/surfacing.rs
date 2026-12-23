@@ -382,6 +382,7 @@ pub(super) fn surface_op(
     stepover: Option<f64>,
     raw_top: Option<f64>,
     rough: Option<Rough>,
+    shape: Option<Shape<'_>>,
 ) -> Result<Operation, CamError> {
     let bad = |reason: String| CamError::Contour(reason);
     let (kind, wanted) = if rough.is_some() {
@@ -455,6 +456,44 @@ pub(super) fn surface_op(
     let (nx, ny) = (field.nx, field.ny);
     let at_x = |i: usize| x0 + step[0] * i as f64;
     let at_y = |j: usize| y0 + step[1] * j as f64;
+    if let Some(shape) = shape {
+        let spacing = step[0].min(step[1]);
+        let paths = match shape {
+            Shape::Spiral => patterns::spiral(&field, stepover),
+            Shape::Radial => patterns::radial(&field, stepover),
+            Shape::Scallop => patterns::scallop(&field, stepover, r),
+            Shape::Morph { sketch, document } => {
+                let [a, b] = morph_curves(document, rebuilt, setup, sketch, spacing)?;
+                let from_origin = |p: Vec<[f64; 2]>| {
+                    p.into_iter()
+                        .map(|p| [p[0] - x0, p[1] - y0])
+                        .collect::<Vec<_>>()
+                };
+                patterns::morph(&field, &from_origin(a), &from_origin(b), stepover)
+            }
+        }
+        .map_err(bad)?;
+        let name = match shape {
+            Shape::Spiral => "Spiral",
+            Shape::Radial => "Radial",
+            Shape::Scallop => "Scallop",
+            Shape::Morph { .. } => "Morph",
+        };
+        return surface_paths(
+            number,
+            cutter,
+            setup,
+            &field,
+            [x0, y0],
+            &paths,
+            raw_top.unwrap_or(0.0).max(high).max(0.0),
+            stepdown,
+        )
+        .map(|steps| Operation {
+            name: format!("{name} {} mm stepover", round3(stepover)),
+            steps,
+        });
+    }
     // A flat end rests on whatever is highest under it; roughing keeps it
     // the allowance away, to the side and below.
     let footprint = if rough.is_some() {
@@ -596,4 +635,167 @@ pub(super) fn surface_op(
         },
         steps,
     })
+}
+
+/// A finishing pattern other than parallel passes.
+#[derive(Clone, Copy)]
+pub(super) enum Shape<'a> {
+    Spiral,
+    Radial,
+    Scallop,
+    Morph {
+        sketch: Option<u32>,
+        document: &'a Document,
+    },
+}
+
+impl<'a> Shape<'a> {
+    pub(super) fn of(
+        pattern: SurfacePattern,
+        curves: Option<u32>,
+        document: &'a Document,
+    ) -> Option<Self> {
+        match pattern {
+            SurfacePattern::Parallel => None,
+            SurfacePattern::Spiral => Some(Self::Spiral),
+            SurfacePattern::Radial => Some(Self::Radial),
+            SurfacePattern::Scallop => Some(Self::Scallop),
+            SurfacePattern::Morph => Some(Self::Morph {
+                sketch: curves,
+                document,
+            }),
+        }
+    }
+}
+
+/// Cuts along `paths` in levels, the ball dropped onto the part at every
+/// point (decision 0070). `origin` is the grid's first point.
+#[allow(clippy::too_many_arguments)]
+fn surface_paths(
+    number: u32,
+    cutter: &Tool,
+    setup: &Setup,
+    field: &surface::Field,
+    [x0, y0]: [f64; 2],
+    paths: &[patterns::Path],
+    top: f64,
+    stepdown: f64,
+) -> Result<Vec<Step>, CamError> {
+    let r = cutter.diameter / 2.0;
+    let too_many = || {
+        CamError::Contour(String::from(
+            "surfacing this would take over 200000 moves: use a larger stepover or cutter",
+        ))
+    };
+    if paths.iter().map(Vec::len).sum::<usize>() > 2_000_000 {
+        return Err(too_many());
+    }
+    // Rounded up, never down into the part.
+    let up = |v: f64| (v * 1000.0 - 1e-6).ceil() / 1000.0;
+    let dropped: Vec<Vec<[f64; 3]>> = paths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .map(|&p| [x0 + p[0], y0 + p[1], up(field.drop_at(p, r))])
+                .collect()
+        })
+        .collect();
+    let lowest = dropped
+        .iter()
+        .flatten()
+        .map(|p| p[2])
+        .fold(f64::MAX, f64::min);
+    if lowest > top + 1e-6 && lowest < f64::MAX {
+        return Err(CamError::Contour(String::from(
+            "there is nothing under these passes to cut",
+        )));
+    }
+    let passes = ((top - lowest) / stepdown).ceil().max(1.0) as usize;
+    let safe = round3(setup.safe_z.max(top + setup.clearance));
+    let mut steps = vec![
+        Step::Event(Event::ToolChange {
+            number,
+            description: if cutter.description.is_empty() {
+                format!("tool {number}")
+            } else {
+                cutter.description.clone()
+            },
+        }),
+        Step::Event(Event::SpindleOn {
+            rpm: cutter.rpm,
+            direction: SpindleDirection::Clockwise,
+        }),
+        Step::Event(Event::Coolant {
+            mode: Coolant::Flood,
+        }),
+    ];
+    let mut above = top;
+    let mut moves = 0_usize;
+    for k in 1..=passes {
+        let level = top - (top - lowest) * k as f64 / passes as f64;
+        for path in &dropped {
+            // The stretches with something left after the level above.
+            let mut runs: Vec<Vec<[f64; 3]>> = Vec::new();
+            let mut open = false;
+            for &[x, y, d] in path {
+                if d < above - 1e-6 {
+                    let p = [round3(x), round3(y), d.max(up(level))];
+                    match runs.last_mut() {
+                        Some(run) if open => run.push(p),
+                        _ => runs.push(vec![p]),
+                    }
+                    open = true;
+                } else {
+                    open = false;
+                }
+            }
+            for run in runs {
+                let kept = surface::straightened(&run);
+                let Some(&[x, y, z]) = kept.first() else {
+                    continue;
+                };
+                let at = |x: f64, y: f64, z: f64| Point3::new(round3(x), round3(y), z);
+                steps.push(Step::Move(Move::Rapid { to: at(x, y, safe) }));
+                steps.push(Step::Move(Move::Rapid {
+                    to: at(x, y, round3(top + 0.5)),
+                }));
+                steps.push(Step::Move(Move::Linear {
+                    to: at(x, y, up(z)),
+                    feed: cutter.feed / 2.0,
+                }));
+                for &[x, y, z] in kept.iter().skip(1) {
+                    steps.push(Step::Move(Move::Linear {
+                        to: at(x, y, up(z)),
+                        feed: cutter.feed,
+                    }));
+                }
+                moves += kept.len();
+                if let Some(&[x, y, _]) = kept.last() {
+                    steps.push(Step::Move(Move::Rapid { to: at(x, y, safe) }));
+                }
+            }
+            if moves > 200_000 {
+                return Err(too_many());
+            }
+        }
+        above = level;
+    }
+    steps.push(Step::Event(Event::Coolant { mode: Coolant::Off }));
+    Ok(steps)
+}
+
+/// The two curves a morph runs between, as points in program X and Y.
+fn morph_curves(
+    document: &Document,
+    rebuilt: &Rebuilt,
+    setup: &Setup,
+    sketch: Option<u32>,
+    spacing: f64,
+) -> Result<[Vec<[f64; 2]>; 2], CamError> {
+    let bad = |reason: &str| CamError::Contour(reason.to_owned());
+    let sketch = sketch.ok_or_else(|| bad("morph passes need a sketch holding two curves"))?;
+    let chains = engrave::curves_in_program(document, rebuilt, setup, sketch, spacing)?;
+    let [a, b] = <[_; 2]>::try_from(chains)
+        .map_err(|_| bad("the morph sketch must hold exactly two curves or chains, apart"))?;
+    Ok([a, b])
 }

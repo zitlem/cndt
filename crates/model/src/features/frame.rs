@@ -202,6 +202,15 @@ pub(super) fn loop_curves(
                 center: point(*center)?,
                 radius: *radius,
             },
+            Some(Geometry::Ellipse {
+                center,
+                major,
+                minor,
+            }) => Curve::Ellipse {
+                center: point(*center)?,
+                major: point(*major)?,
+                minor: *minor,
+            },
             Some(Geometry::Spline { through, closed }) => {
                 let mut points = through
                     .iter()

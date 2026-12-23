@@ -203,6 +203,27 @@ pub struct ReferenceMesh {
 pub(super) static MESHES: std::sync::Mutex<Vec<(std::sync::Arc<Vec<u8>>, ReferenceMesh)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// A mesh with the box round it.
+pub(super) fn shown(mesh: TriangleMesh) -> Option<ReferenceMesh> {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in mesh.positions.chunks(3) {
+        for (axis, v) in p.iter().enumerate() {
+            if let (Some(low), Some(high)) = (min.get_mut(axis), max.get_mut(axis)) {
+                *low = low.min(f64::from(*v));
+                *high = high.max(f64::from(*v));
+            }
+        }
+    }
+    min[0].is_finite().then(|| ReferenceMesh {
+        mesh: std::sync::Arc::new(mesh),
+        bounds: BoundingBox {
+            min: Point3::new(min[0], min[1], min[2]),
+            max: Point3::new(max[0], max[1], max[2]),
+        },
+    })
+}
+
 /// Reads a reference mesh, or takes it from [`MESHES`].
 pub(super) fn reference_mesh(data: &ImportData) -> Result<ReferenceMesh, String> {
     if let Ok(cache) = MESHES.lock()

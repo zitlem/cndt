@@ -63,6 +63,11 @@ tool_change = [
 ]
 # Applied with the first Z move after every tool change, and after going home.
 tool_length_compensation = "G43 H{tool}"
+# Cutter compensation with a wear value (decision 0058): the control's
+# compensation value for the tool must hold wear only.
+comp_left = "G41 D{tool}"
+comp_right = "G42 D{tool}"
+comp_off = "G40"
 # Clear of the part, before the operator turns it over.
 home = [
     "G91 G28 Z0.",
@@ -81,3 +86,15 @@ tap = "G84 X{x} Y{y} Z{z} R{r} F{feed}"
 ream = "G85 X{x} Y{y} Z{z} R{r} F{feed}"
 repeat = "X{x} Y{y}"
 cancel = "G80"
+
+# Touch probing with Renishaw Inspection Plus style macros (decision 0071).
+[probe]
+on = ["G65 P9832"]
+off = ["G65 P9833"]
+travel = "G65 P9810 X{x} Y{y} Z{z} F{feed}"
+surface_x = "G65 P9811 X{at} {action}"
+surface_y = "G65 P9811 Y{at} {action}"
+surface_z = "G65 P9811 Z{at} {action}"
+bore = "G65 P9814 D{diameter} {action}"
+set = "S{offset}"
+check = "H{tolerance}"

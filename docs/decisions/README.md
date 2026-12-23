@@ -82,6 +82,30 @@ The owner can overturn any agent-accepted record in review; the record is then s
 | [0046](0046-loft.md) | Loft through sketch outlines | Accepted |
 | [0045](0045-thread-milling.md) | Thread milling with a single-point cutter | Accepted |
 | [0044](0044-design-system-in-ui.md) | Design system lives in the frontend | Accepted |
+| [0058](0058-cutter-compensation.md) | Cutter compensation with a wear offset | Accepted |
+| [0059](0059-leads-and-entries.md) | Lead-in, lead-out and entry styles | Accepted |
+| [0060](0060-holding-tabs.md) | Holding tabs on contours | Accepted |
+| [0061](0061-materials-and-cutting-data.md) | Stock materials and cutting data | Accepted |
+| [0062](0062-repeating-a-setup.md) | Repeating a setup at several work offsets | Accepted |
+| [0063](0063-polygon-and-ellipse.md) | Sketch polygon and ellipse | Accepted |
+| [0064](0064-sketch-text.md) | Sketch text in a single-line font | Accepted |
+| [0065](0065-engraving.md) | Engraving operation | Accepted |
+| [0066](0066-draft.md) | Draft | Accepted |
+| [0067](0067-rib.md) | Rib | Accepted |
+| [0068](0068-drawings.md) | Drawing sheets | Accepted |
+| [0069](0069-drawing-annotations.md) | Dimensions, notes, hole callouts and section views | Accepted |
+| [0070](0070-finishing-patterns.md) | Spiral, radial, scallop and morph finishing | Accepted |
+| [0071](0071-probing.md) | Probing cycles | Accepted |
+| [0072](0072-assemblies.md) | Components, joints and interference | Accepted |
+| [0073](0073-turning.md) | Turning | Accepted |
+| [0074](0074-wire-edm.md) | Wire EDM | Accepted |
+| [0075](0075-tilted-setups.md) | Indexed setups at any angle (3+2) | Accepted |
+| [0076](0076-fourth-axis-wrapping.md) | Wrapping round a fourth axis | Accepted |
+| [0077](0077-leaning-tool.md) | Leaning tool: simulation, swarf and tilted surfacing | Accepted |
+| [0078](0078-surface-bodies.md) | Surface bodies | Accepted |
+| [0079](0079-sheet-metal.md) | Sheet metal | Accepted |
+| [0080](0080-rendered-view.md) | Rendered view | Accepted |
+| [0081](0081-static-stress.md) | Linear static stress analysis | Accepted |
 
 ## Open decisions
 

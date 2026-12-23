@@ -97,6 +97,20 @@ fn copy(
             }
             Geometry::Line { start, end } => sketch.add_line(at(start)?, at(end)?)?,
             Geometry::Circle { center, radius } => sketch.add_circle(at(center)?, radius)?,
+            // Mirrored letters would read backwards and turned ones need a
+            // new angle: text is placed again instead.
+            Geometry::Text { .. } => {
+                return Err(error(
+                    "text is not mirrored or patterned; add it again where it is wanted",
+                ));
+            }
+            // Symmetric about both its axes, so a mirrored copy needs
+            // nothing more than its two points mirrored.
+            Geometry::Ellipse {
+                center,
+                major,
+                minor,
+            } => sketch.add_ellipse(at(center)?, at(major)?, minor)?,
             Geometry::Arc { center, start, end } => {
                 let (center, start, end) = (at(center)?, at(start)?, at(end)?);
                 if flip {

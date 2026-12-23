@@ -249,7 +249,10 @@ fn plan(
             Geometry::Line { start, end } | Geometry::Arc { start, end, .. } => {
                 segments.push((id, start, end));
             }
-            Geometry::Point { .. } | Geometry::Spline { .. } => {
+            Geometry::Point { .. }
+            | Geometry::Spline { .. }
+            | Geometry::Ellipse { .. }
+            | Geometry::Text { .. } => {
                 return Err(SketchError::WrongGeometry {
                     entity: id,
                     found: entity.geometry.kind(),

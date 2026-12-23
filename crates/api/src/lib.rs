@@ -17,15 +17,22 @@
 //! {"ok": true, "result": {"document": {...}, "dirty": true, ...}}
 //! ```
 
+mod drawing;
 mod dxf;
 mod dxf_import;
 mod export;
+mod lathe;
 mod motion_check;
 mod setup_sheet;
+mod sheet;
+mod stress;
+pub use stress::FaceLoad;
 mod simulate;
 mod stale;
 mod thumbnail;
 mod verify;
+mod wire;
+mod wrap;
 
 /// Cancel and progress of the running simulation or verification (decision
 /// 0035); see [`Api::job_control`].
@@ -127,7 +134,7 @@ pub enum Request {
     /// post. Replies `{gcode, notes}`; with `path`, also writes the G-code
     /// there.
     Post {
-        /// `fanuc-mill`, `haas-mill`, `linuxcnc-mill`, `siemens-mill`, `mazak-smoothg` or
+        /// `fanuc-mill`, `haas-mill`, `mach3-mill`, `mach4-mill`, `linuxcnc-mill`, `siemens-mill`, `mazak-smoothg` or
         /// `grbl`. Not needed with `definition`.
         #[serde(default)]
         post: String,
@@ -256,6 +263,49 @@ pub enum Request {
     /// (`.step`, `.stp`) or binary STL (`.stl`) by the extension. Replies
     /// `{format}`, and for STL `triangles`.
     Export {
+        /// The file to write.
+        path: PathBuf,
+    },
+    /// The A and C that turn flat face `face` to the spindle. Replies
+    /// `{a, c}`.
+    FaceAngles {
+        /// The face, by name.
+        face: String,
+    },
+    /// The pairs of components that share material (decision 0072).
+    /// Replies `{clashes}`.
+    Interference,
+    /// The drawing sheet's lines (decision 0068). Replies `{width, height,
+    /// scale, items, notes}`.
+    Drawing,
+    /// Linear static stress of the part (decision 0081). Replies
+    /// `{material, von_mises, at, displacement, yield, factor, elements,
+    /// cell, notes}`.
+    Stress {
+        /// Faces held still, by name.
+        fixed: Vec<String>,
+        /// Forces on faces.
+        loads: Vec<FaceLoad>,
+        /// `aluminium`, `mild_steel`, `stainless`, `brass`, `titanium` or
+        /// `acetal`; by default the stock material.
+        #[serde(default)]
+        material: Option<String>,
+        /// Element size, mm.
+        #[serde(default)]
+        cell: Option<f64>,
+    },
+    /// A sheet-metal blank laid flat, as DXF text (decision 0079), also
+    /// written to `path` if given. Replies `{dxf}`.
+    FlatPattern {
+        /// The feature that made the blank.
+        feature: u32,
+        /// The file to write.
+        #[serde(default)]
+        path: Option<PathBuf>,
+    },
+    /// Writes the drawing as PDF, SVG or DXF, by the file's ending. Replies
+    /// `{format, notes}`.
+    ExportDrawing {
         /// The file to write.
         path: PathBuf,
     },
@@ -463,6 +513,9 @@ impl From<FormatError> for ApiError {
 /// The state a front end displays after every change.
 #[derive(Debug, Serialize)]
 struct StateView<'a> {
+    /// The pen strokes of each sketch's text entities, for drawing them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    text_strokes: BTreeMap<SketchId, TextStrokes>,
     document: &'a Document,
     path: Option<String>,
     dirty: bool,
@@ -477,6 +530,9 @@ struct StateView<'a> {
     sketch_frames: &'a BTreeMap<SketchId, FrameStatus>,
     /// The rebuilt part, if any feature made one.
     body: Option<BodyView>,
+    /// The feature that made the first body, which names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_body: Option<FeatureId>,
     /// Every body, first first, when there are several (decision 0036).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<BodyEntry>,
@@ -590,6 +646,13 @@ const SHIPPED_POSTS: &[(&str, &str)] = &[
     ("grbl", include_str!("../../../posts/grbl.toml")),
     ("haas-mill", include_str!("../../../posts/haas-mill.toml")),
     (
+        "fanuc-5axis",
+        include_str!("../../../posts/fanuc-5axis.toml"),
+    ),
+    ("haas-5axis", include_str!("../../../posts/haas-5axis.toml")),
+    ("mach3-mill", include_str!("../../../posts/mach3-mill.toml")),
+    ("mach4-mill", include_str!("../../../posts/mach4-mill.toml")),
+    (
         "linuxcnc-mill",
         include_str!("../../../posts/linuxcnc-mill.toml"),
     ),
@@ -604,10 +667,20 @@ const SHIPPED_POSTS: &[(&str, &str)] = &[
 ];
 
 /// The machine definitions that ship with CNDT (`machines/`, decision 0015).
-const SHIPPED_MACHINES: &[(&str, &str)] = &[(
-    "mazak-hcn-5000",
-    include_str!("../../../machines/mazak-hcn-5000.toml"),
-)];
+const SHIPPED_MACHINES: &[(&str, &str)] = &[
+    (
+        "mazak-hcn-5000",
+        include_str!("../../../machines/mazak-hcn-5000.toml"),
+    ),
+    (
+        "generic-trunnion",
+        include_str!("../../../machines/generic-trunnion.toml"),
+    ),
+    (
+        "generic-lathe",
+        include_str!("../../../machines/generic-lathe.toml"),
+    ),
+];
 
 /// Reads a shipped machine definition by id.
 fn shipped_machine(id: &str) -> Result<cndt_cam_core::Machine, ApiError> {
@@ -961,6 +1034,40 @@ impl Api {
         output: Output<'_>,
         override_problems: bool,
     ) -> Result<Value, ApiError> {
+        let asked: Vec<u32> = match (setup, setups) {
+            (_, Some(ids)) => ids.to_vec(),
+            (Some(setup), None) => vec![setup],
+            (None, None) => self
+                .session
+                .document()
+                .cam()
+                .setups
+                .first()
+                .map(|s| s.id)
+                .into_iter()
+                .collect(),
+        };
+        if let Some(wrap) = self.wrap_among(&asked)? {
+            if machine.is_some() {
+                return Err(ApiError::new(
+                    "bad_request",
+                    "machine limits are not checked for wrapped setups yet",
+                ));
+            }
+            return self.post_wrap(id, wrap, output);
+        }
+        if let Some(wire) = self.wire_among(&asked)? {
+            if machine.is_some() {
+                return Err(ApiError::new(
+                    "bad_request",
+                    "there are no wire machine limits to check against yet",
+                ));
+            }
+            return self.post_wire(id, wire, output);
+        }
+        if let Some(lathe) = self.lathe_among(&asked)? {
+            return self.post_lathe(id, machine, lathe, output, override_problems);
+        }
         // Its own errors first, with their own kinds.
         let check = Output {
             path: None,
@@ -1220,8 +1327,46 @@ impl Api {
         }
         .map_err(crate::simulate::cam_error)?;
         let mut notes = planned.notes;
+        // A setup that repeats at further work offsets (decision 0062).
+        let cam = self.session.document().cam();
+        let posted: Vec<u32> = match (setup, setups) {
+            (_, Some(ids)) => ids.to_vec(),
+            (Some(id), None) => vec![id],
+            (None, None) => cam.setups.first().map(|e| e.id).into_iter().collect(),
+        };
+        let repeating = cam
+            .setups
+            .iter()
+            .filter(|e| posted.contains(&e.id))
+            .find(|e| !e.setup.repeat.is_empty());
+        let program = match repeating {
+            Some(entry) if posted.len() > 1 => {
+                return Err(ApiError::new(
+                    "cam",
+                    format!(
+                        "{} repeats at several work offsets; post it on its own",
+                        entry.setup.name
+                    ),
+                ));
+            }
+            Some(entry) => {
+                notes.push(format!(
+                    "{} runs at {}: set each work offset on the machine for its own part. The \
+                     simulation checks one part; it does not see the others or whether they \
+                     are clear of each other.",
+                    entry.setup.name,
+                    std::iter::once(&entry.setup.work_offset)
+                        .chain(&entry.setup.repeat)
+                        .map(|o| format!("G{}", 53 + u32::from(*o)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                cndt_process_mill::repeated(planned.program, &entry.setup)
+            }
+            None => planned.program,
+        };
         let lifted = prove_out
-            .map(|lift| planned.program.lifted(lift))
+            .map(|lift| program.lifted(lift))
             .transpose()
             .map_err(|e| ApiError::new("bad_request", e))?;
         // A lift smaller than the program's depth would still reach the
@@ -1261,7 +1406,7 @@ impl Api {
                 ));
             }
             machine
-                .check(&planned.program)
+                .check(&program)
                 .map_err(|e| ApiError::new("machine", e.to_string()))?;
             // The lifted program must fit the machine's travel too.
             if let Some(lifted) = &lifted {
@@ -1276,7 +1421,7 @@ impl Api {
                 ));
             }
         }
-        let program = lifted.as_ref().unwrap_or(&planned.program);
+        let program = lifted.as_ref().unwrap_or(&program);
         let inch = self.session.document().length_units() == cndt_model::LengthUnits::Inch;
         let gcode = if inch {
             // The control's own offsets are read in its units.
@@ -1309,6 +1454,14 @@ impl Api {
     ///
     /// `cam` when the setup cannot be planned.
     pub fn toolpath_preview(&self, setup: Option<u32>) -> Result<Vec<u8>, ApiError> {
+        if let Some(wire) = self.is_wire(setup) {
+            self.note_planned(setup);
+            return self.wire_preview(wire);
+        }
+        if let Some(lathe) = self.is_lathe(setup) {
+            self.note_planned(setup);
+            return self.lathe_preview(lathe);
+        }
         let planned = cndt_process_mill::plan_setup(
             self.session.document(),
             &self.rebuilt,
@@ -1409,6 +1562,32 @@ impl Api {
             .collect();
         encode_toolpath(&segments, &starts)
     }
+}
+
+/// The pen strokes of each text entity of a sketch, by entity id.
+type TextStrokes = BTreeMap<u32, Vec<Vec<[f64; 2]>>>;
+
+/// The strokes of each text entity of a sketch, by entity id.
+fn strokes_of(sketch: &cndt_model::Sketch) -> TextStrokes {
+    sketch
+        .entities()
+        .filter_map(|(id, entity)| match &entity.geometry {
+            cndt_model::sketch::Geometry::Text {
+                at,
+                text,
+                height,
+                angle,
+            } => {
+                let from = sketch.point(*at)?;
+                let strokes = cndt_model::sketch::text_strokes(text, from, *height, *angle)
+                    .into_iter()
+                    .map(|s| s.into_iter().map(|p| [p.x, p.y]).collect())
+                    .collect();
+                Some((id.0, strokes))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The largest program file a backplot reads.
@@ -1620,6 +1799,60 @@ impl Api {
             .ok_or_else(|| ApiError::new("unknown_feature", "there is no such body"))?;
         let mesh = self.kernel.mesh(&other.body, self.deflection())?;
         encode_mesh(&mesh)
+    }
+
+    fn face_angles(&self, name: &str) -> Result<(f64, f64), ApiError> {
+        let bad = |why: &str| ApiError::new("cam", why);
+        let body = self
+            .rebuilt
+            .body
+            .as_ref()
+            .ok_or_else(|| bad("there is no part"))?;
+        let index = self
+            .rebuilt
+            .faces
+            .iter()
+            .position(|names| names.iter().any(|n| n.to_string() == name))
+            .and_then(|i| u32::try_from(i).ok())
+            .ok_or_else(|| bad("that face no longer exists"))?;
+        let (_, normal) = self
+            .kernel
+            .face_plane(body, index)
+            .map_err(|_| bad("pick a flat face"))?;
+        Ok(cndt_process_mill::tilt_to(normal))
+    }
+
+    /// The assembly's components where they are, as one mesh in the layout
+    /// of [`Api::body_mesh`].
+    ///
+    /// # Errors
+    ///
+    /// `assembly` when a component cannot be placed.
+    pub fn assembly_mesh(&self) -> Result<Vec<u8>, ApiError> {
+        let bodies = cndt_model::assembly::placed_bodies(
+            self.session.document().assembly(),
+            &self.rebuilt,
+            self.kernel.as_ref(),
+        )
+        .map_err(|e| ApiError::new("assembly", e))?;
+        let mut whole = TriangleMesh {
+            positions: Vec::new(),
+            indices: Vec::new(),
+            triangle_faces: Vec::new(),
+            face_count: 0,
+        };
+        for (_, body) in bodies {
+            let mesh = self.kernel.mesh(&body, self.deflection())?;
+            let base = u32::try_from(whole.positions.len() / 3)
+                .map_err(|_| ApiError::new("kernel", "the mesh is too large to send"))?;
+            whole.positions.extend_from_slice(&mesh.positions);
+            whole.indices.extend(mesh.indices.iter().map(|i| i + base));
+            whole
+                .triangle_faces
+                .extend(mesh.triangle_faces.iter().map(|f| f + whole.face_count));
+            whole.face_count += mesh.face_count;
+        }
+        encode_mesh(&whole)
     }
 
     fn body_list(&self) -> Vec<BodyEntry> {
@@ -1842,6 +2075,12 @@ impl Api {
                 };
             }
             Request::Simulate { setup, cell, after } => {
+                if let Some(lathe) = self.is_lathe(setup) {
+                    return match self.simulate_lathe_report(lathe) {
+                        Ok(value) => success(value),
+                        Err(error) => failure(error),
+                    };
+                }
                 return match self.simulate_setup(setup, cell, after.as_deref()) {
                     Ok(sim) => {
                         let report = self.keep_simulation(sim);
@@ -1945,6 +2184,54 @@ impl Api {
             }
             Request::Export { path } => {
                 return match self.export(&path) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::FaceAngles { face } => {
+                return match self.face_angles(&face) {
+                    Ok((a, c)) => success(serde_json::json!({ "a": a, "c": c })),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::Interference => {
+                return match cndt_model::assembly::interference(
+                    self.session.document().assembly(),
+                    &self.rebuilt,
+                    self.kernel.as_ref(),
+                ) {
+                    Ok(clashes) => success(serde_json::json!({ "clashes": clashes })),
+                    Err(error) => failure(ApiError::new("assembly", error)),
+                };
+            }
+            Request::Drawing => {
+                return match self.drawing_sheet().and_then(|sheet| {
+                    serde_json::to_value(sheet)
+                        .map_err(|e| ApiError::new("internal", e.to_string()))
+                }) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::Stress {
+                fixed,
+                loads,
+                material,
+                cell,
+            } => {
+                return match self.stress(&fixed, &loads, material.as_deref(), cell) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::FlatPattern { feature, path } => {
+                return match self.save_flat_pattern(feature, path.as_deref()) {
+                    Ok(value) => success(value),
+                    Err(error) => failure(error),
+                };
+            }
+            Request::ExportDrawing { path } => {
+                return match self.export_drawing(&path) {
                     Ok(value) => success(value),
                     Err(error) => failure(error),
                 };
@@ -2086,6 +2373,16 @@ impl Api {
             dirty: self.session.is_dirty(),
             undo: self.session.undo_label(),
             redo: self.session.redo_label(),
+            text_strokes: self
+                .session
+                .document()
+                .sketches()
+                .iter()
+                .filter_map(|(id, record)| {
+                    let strokes = strokes_of(&record.sketch);
+                    (!strokes.is_empty()).then_some((*id, strokes))
+                })
+                .collect(),
             freedom: self
                 .session
                 .document()
@@ -2095,6 +2392,7 @@ impl Api {
                 .collect(),
             feature_status: &self.rebuilt.status,
             sketch_frames: &self.rebuilt.frames,
+            first_body: self.rebuilt.first,
             body: self.rebuilt.properties.map(|p| BodyView {
                 volume: p.volume,
                 bounds: p.bounds,
@@ -2313,6 +2611,12 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("import_dxf", &["path", "plane", "name"]),
     ("import_step", &["path", "operation", "name"]),
     ("import_mesh", &["path", "name"]),
+    ("drawing", &[]),
+    ("interference", &[]),
+    ("face_angles", &["face"]),
+    ("export_drawing", &["path"]),
+    ("flat_pattern", &["feature", "path"]),
+    ("stress", &["fixed", "loads", "material", "cell"]),
     ("export_dxf", &["path", "sketch", "section"]),
     ("backplot", &["path", "inch", "macros"]),
     ("backplot_line", &["segment"]),
@@ -3212,7 +3516,7 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 69, "{names:?}");
+        assert_eq!(names.len(), 96, "{names:?}");
         for expected in [
             "document.rename",
             "parameter.set",

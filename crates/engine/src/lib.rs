@@ -7,7 +7,11 @@
 //! through the [`Registry`], which is how the UI, the CLI and scripts reach
 //! them.
 
+mod assembly_commands;
 mod commands;
+pub use assembly_commands::{AssemblyChange, EditAssembly};
+mod drawing_commands;
+pub use drawing_commands::{EditAnnotation, SetDrawing};
 mod feature_commands;
 mod registry;
 mod session;
@@ -24,10 +28,10 @@ use cndt_model::{Document, ModelError};
 
 pub use commands::{RemoveParameter, RenameDocument, SetParameter, SetUnits};
 pub use feature_commands::{
-    AddBlend, AddCombine, AddDeleteFaces, AddExtrude, AddHole, AddImport, AddLoft, AddPressPull,
-    AddReference, AddRevolve, AddShell, AddSweep, BlendKind, DeleteFeature, EditBlend, EditCam,
-    EditExtrude, EditHole, EditPressPull, EditRevolve, EditShell, Grid, MoveFeature,
-    SetCircularPattern, SetMirror, SetPattern, SuppressFeature,
+    AddBlend, AddCombine, AddDeleteFaces, AddDraft, AddExtrude, AddHole, AddImport, AddLoft,
+    AddPressPull, AddReference, AddRevolve, AddRib, AddShell, AddSweep, BlendKind, DeleteFeature,
+    EditBlend, EditCam, EditDraft, EditExtrude, EditHole, EditPressPull, EditRevolve, EditRib,
+    EditShell, Grid, MoveFeature, SetCircularPattern, SetMirror, SetPattern, SuppressFeature,
 };
 pub use registry::{ArgKind, ArgSpec, CommandSpec, Registry};
 pub use session::Session;

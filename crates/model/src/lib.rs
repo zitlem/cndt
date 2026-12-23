@@ -12,11 +12,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub mod assembly;
 pub mod cam;
+pub mod drawing;
 pub mod expr;
 mod features;
+pub mod materials;
 mod projection;
 mod reference;
+pub mod sheet;
 pub mod threads;
 
 pub use cndt_sketch::{self as sketch, Sketch, SketchError};
@@ -24,8 +28,8 @@ pub use features::{
     BodyChoice, CombineOperation, Counterbore, EdgeTarget, FaceName, FaceOrigin, Feature,
     FeatureEntry, FeatureId, FeatureStatus, Frame, FrameStatus, HoleDepth, HoleSpec, HoleSurface,
     ImportData, ImportFormat, MAX_IMPORT_BYTES, MirrorPlane, Operation, OtherBody, Rebuilt,
-    ReferenceMesh, RevolveAxis, Thread, default_profiles, project_edge, rebuild, rebuild_to,
-    rebuild_to_with,
+    ReferenceMesh, RevolveAxis, SurfaceOp, Thread, default_profiles, project_edge, rebuild,
+    rebuild_to, rebuild_to_with,
 };
 pub use projection::{ProjectedShape, Projection};
 pub use reference::{OriginPlane, Reference, ReferenceId};
@@ -308,6 +312,12 @@ pub struct Document {
     /// The units shown, typed and posted.
     #[serde(default, skip_serializing_if = "LengthUnits::is_millimetre")]
     length_units: LengthUnits,
+    /// The drawing sheet's settings (decision 0068).
+    #[serde(default, skip_serializing_if = "drawing::Drawing::is_default")]
+    drawing: drawing::Drawing,
+    /// Components and joints (decision 0072).
+    #[serde(default, skip_serializing_if = "assembly::Assembly::is_empty")]
+    assembly: assembly::Assembly,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes fields by reference
@@ -322,6 +332,41 @@ impl Default for Document {
 }
 
 impl Document {
+    /// The components and joints.
+    #[must_use]
+    pub const fn assembly(&self) -> &assembly::Assembly {
+        &self.assembly
+    }
+
+    /// Replaces the components and joints, returning what they were.
+    ///
+    /// # Errors
+    ///
+    /// The first rule the new ones break, in words.
+    pub fn set_assembly(
+        &mut self,
+        assembly: assembly::Assembly,
+    ) -> Result<assembly::Assembly, String> {
+        assembly.check()?;
+        Ok(std::mem::replace(&mut self.assembly, assembly))
+    }
+
+    /// The drawing sheet's settings.
+    #[must_use]
+    pub const fn drawing(&self) -> &drawing::Drawing {
+        &self.drawing
+    }
+
+    /// Replaces the drawing sheet's settings, returning what they were.
+    ///
+    /// # Errors
+    ///
+    /// The first rule the new settings break, in words.
+    pub fn set_drawing(&mut self, drawing: drawing::Drawing) -> Result<drawing::Drawing, String> {
+        drawing.check()?;
+        Ok(std::mem::replace(&mut self.drawing, drawing))
+    }
+
     /// Creates an empty document. An invalid name falls back to `Untitled`.
     #[must_use]
     pub fn new(name: &str) -> Self {
@@ -341,6 +386,8 @@ impl Document {
             next_reference: 0,
             cam: cam::Cam::default(),
             length_units: LengthUnits::default(),
+            drawing: drawing::Drawing::default(),
+            assembly: assembly::Assembly::default(),
         }
     }
 

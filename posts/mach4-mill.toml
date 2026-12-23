@@ -1,0 +1,80 @@
+# Mach4 milling post for CNDT.
+#
+# UNVERIFIED: this post has not been run on a real controller. Do not set
+# `verified = true` until its output has cut a test part on the named
+# controller, and record that run as docs/safety.md describes.
+#
+# Written from the G-code and M-code lists in Mach4's public manual, and
+# deliberately plain: no rigid tapping and no cutter compensation, which
+# depend on how the machine and its plugins are set up.
+# Check before the first run: that G53 G0 Z0 is clear of the part on your
+# machine, that tool length offsets are set up (G43 H), and, if a program
+# dwells, the units Mach4 is configured to read P in.
+
+[post]
+id = "mach4-mill"
+name = "Mach4 milling"
+version = "0.1.0"
+verified = false
+
+[format]
+decimals = 3
+feed_decimals = 1
+trim_zeros = true
+keep_decimal_point = true
+line_numbers = { start = 10, step = 10 }
+comment = { open = "(", close = ")", uppercase = false }
+percent_wrapped = false
+program_number_digits = 0
+
+# The words that select the units (decision 0055).
+[units]
+metric = "G21"
+inch = "G20"
+
+[program]
+first_line = "({program_name})"
+start = [
+    "{header}",
+    "{units} G17 G40 G49 G80 G90 G94",
+    # Arc centres are relative to the start, whatever the configuration.
+    "G91.1",
+    "{work_offset}",
+]
+end = [
+    "M9",
+    "M5",
+    "G53 G0 Z0.",
+    "M30",
+]
+
+[codes]
+rapid = "G0"
+linear = "G1"
+arc_cw = "G2"
+arc_ccw = "G3"
+spindle_cw = "M3 S{rpm}"
+spindle_ccw = "M4 S{rpm}"
+spindle_off = "M5"
+coolant_flood = "M8"
+coolant_mist = "M7"
+coolant_off = "M9"
+stop = "M0"
+optional_stop = "M1"
+dwell = "G4 P{milliseconds}"
+tool_change = [
+    "M5",
+    "G53 G0 Z0.",
+    "T{tool} M6",
+]
+tool_length_compensation = "G43 H{tool}"
+# Clear of the part, before the operator turns it over.
+home = ["G53 G0 Z0."]
+
+[cycles]
+retract = "G98"
+drill = "G81 X{x} Y{y} Z{z} R{r} F{feed}"
+peck = "G83 X{x} Y{y} Z{z} R{r} Q{peck} F{feed}"
+ream = "G85 X{x} Y{y} Z{z} R{r} F{feed}"
+repeat = "X{x} Y{y}"
+cancel = "G80"

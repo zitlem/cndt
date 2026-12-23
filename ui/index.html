@@ -22,6 +22,8 @@
             <button id="save-as" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3h11l3 3v6M3 3v14h8M6 3v5h7V3M14 14h5M16.5 11.5v5" /></svg>[[save-as]]</button>
             <hr />
             <button id="export" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 13V4M6.5 7.5L10 4l3.5 3.5M4 16h12" /></svg>[[export]]</button>
+            <button id="drawing" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM6 7h5v4H6zM11 16v-3h6" /></svg>[[drawing]]</button>
+            <button id="assembly" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3h8v8H3zM9 9h8v8H9z" /></svg>[[assembly]]</button>
             <button id="export-dxf" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 15h14M5 15V7l5-3 5 3v8M8 11h4" /></svg>[[export-dxf]]</button>
             <button id="import-dxf" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 4v9M6.5 9.5L10 13l3.5-3.5M4 16h12" /></svg>[[import-dxf]]</button>
             <button id="import-step" type="button" role="menuitem"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v9M6.5 8.5L10 12l3.5-3.5M4 16h12" /></svg>[[import-step]]</button>
@@ -115,6 +117,21 @@
                   <button id="delete-faces" type="button" class="tool" title="[[delete-faces.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3h14v14H3zM7 7l6 6M13 7l-6 6" /></svg><span>[[delete-faces.label]]</span>
               </button>
+                  <button id="draft" type="button" class="tool" title="[[draft.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 17h14M6 17L8 4h4l2 13" /></svg><span>[[draft.label]]</span>
+              </button>
+                  <button id="surface" type="button" class="tool" title="[[surface.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 14c4-8 10 2 14-8v8c-4 10-10 0-14 8z" /></svg><span>[[surface.label]]</span>
+              </button>
+                  <button id="stress" type="button" class="tool" title="[[stress.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4v12M3 10h9M14 5v9M11 11l3 3 3-3" /></svg><span>[[stress.label]]</span>
+              </button>
+                  <button id="sheet" type="button" class="tool" title="[[sheet.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 15h10V5M5 17h10V7" /></svg><span>[[sheet.label]]</span>
+              </button>
+                  <button id="rib" type="button" class="tool" title="[[rib.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 3v14h14M3 7l10 10" /></svg><span>[[rib.label]]</span>
+              </button>
                   <button id="shell" type="button" class="tool" title="[[shell.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14v12H3zM6 8v6h8V8z" fill-rule="evenodd" /></svg><span>[[shell.label]]</span>
               </button>
@@ -167,6 +184,24 @@
               <button id="tool-slot" type="button" class="tool" data-tool="slot" title="[[tool.slot.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M7 6h6a4 4 0 0 1 0 8H7a4 4 0 0 1 0-8z" /></svg>[[tool.slot]]
               </button>
+              <button type="button" class="tool" data-tool="polygon" title="[[tool.polygon.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3l6 3.5v7L10 17l-6-3.5v-7z" /></svg>[[tool.polygon]]
+              </button>
+              <button type="button" class="tool" data-tool="ellipse" title="[[tool.ellipse.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5" /></svg>[[tool.ellipse]]
+              </button>
+              <button type="button" class="tool" data-tool="text" title="[[tool.text.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 6V4h12v2M10 4v12M7 16h6" /></svg>[[tool.text]]
+              </button>
+              <label class="ribbon-field">[[text-content]]
+                <input id="sketch-text-content" type="text" size="10" spellcheck="false" value="TEXT">
+              </label>
+              <label class="ribbon-field">[[text-height]]
+                <input id="sketch-text-height" type="text" inputmode="decimal" size="4" value="5">
+              </label>
+              <label class="ribbon-field">[[polygon-sides]]
+                <input id="sketch-polygon-sides" type="number" min="3" max="64" step="1" value="6">
+              </label>
               <label class="ribbon-field">[[slot-width]]
                 <input id="sketch-slot-width" type="text" inputmode="decimal" size="4" value="10">
               </label>
@@ -273,6 +308,15 @@
                   </label>
                   <button id="cam-add-top" type="button" class="tool" title="[[cam-add-top.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 15h14M5 15V9h10v6M8 9V5h4v4" /></svg><span>[[cam-add-top.label]]</span>
+              </button>
+                  <button id="cam-add-lathe" type="button" class="tool" title="[[cam-add-lathe.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 6v8M3 8h5V6h6v3h3v2h-3v3H8v-2H3" /></svg><span>[[cam-add-lathe.label]]</span>
+              </button>
+                  <button id="cam-add-wire" type="button" class="tool" title="[[cam-add-wire.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v16M4 8h12v4H4z" /></svg><span>[[cam-add-wire.label]]</span>
+              </button>
+                  <button id="cam-add-wrap" type="button" class="tool" title="[[cam-add-wrap.title]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><ellipse cx="6" cy="10" rx="3" ry="6" /><path d="M6 4h9M6 16h9M15 4c3 0 3 12 0 12" /></svg><span>[[cam-add-wrap.label]]</span>
               </button>
                   <button id="cam-add-bottom" type="button" class="tool" title="[[cam-add-bottom.title]]">
                 <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 12h14M5 12V7h10v5M10 3v2M7 17l3-2 3 2" /></svg><span>[[cam-add-bottom.label]]</span>
@@ -446,6 +490,11 @@
                 <summary>[[browser.tool-library]]</summary>
                 <ul id="tool-list" class="tool-list"></ul>
                 <button id="tool-add" type="button" class="secondary small-button">[[tool-add]]</button>
+                <div class="row">
+                  <select id="material" aria-label="[[material.label]]"></select>
+                  <select id="tooling" aria-label="[[tooling.label]]"></select>
+                  <button id="material-apply" type="button" class="secondary small-button" title="[[material-apply.title]]">[[material-apply]]</button>
+                </div>
               </details>
             </details>
           </div>
@@ -535,6 +584,14 @@
               <button type="submit" class="primary">[[pattern-dialog.ok]]</button>
             </div>
           </form>
+          <form id="op-dialog" class="dialog" hidden>
+            <h3 id="op-title">[[op-title]]</h3>
+            <div id="op-fields"></div>
+            <div class="dialog-buttons">
+              <button id="op-cancel" type="button" class="secondary">[[pattern-cancel]]</button>
+              <button type="submit" class="primary">[[pattern-dialog.ok]]</button>
+            </div>
+          </form>
           <form id="circular-dialog" class="dialog" hidden>
             <h3 id="circular-title">[[circular-title]]</h3>
             <label>[[pattern-dialog.repeat]]<select id="circular-source"></select></label>
@@ -611,6 +668,10 @@
                   <option value="ball_mill">[[tool-kind.ball-mill]]</option>
                   <option value="face_mill">[[tool-kind.face-mill]]</option>
                   <option value="chamfer_mill">[[tool-kind.chamfer-mill]]</option>
+                  <option value="probe">[[tool-kind.probe]]</option>
+                  <option value="turning">[[tool-kind.turning]]</option>
+                  <option value="grooving">[[tool-kind.grooving]]</option>
+                  <option value="threading">[[tool-kind.threading]]</option>
                 </select>
               </label>
             </div>
@@ -625,6 +686,7 @@
               <label>[[tool-dialog.diameter]]<input id="tool-diameter" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
               <label>[[tool-dialog.rpm]]<input id="tool-rpm" type="number" step="any" min="0" required /></label>
               <label>[[tool-dialog.feed]]<input id="tool-feed" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required /></label>
+              <label>[[tool-dialog.flutes]]<input id="tool-flutes" type="number" min="1" max="64" step="1" /></label>
             </div>
             <label>[[tool-dialog.description]]<input id="tool-description" type="text" spellcheck="false" /></label>
             <label class="check"><input id="tool-measured" type="checkbox" /> [[tool-dialog.measured]]</label>
@@ -650,6 +712,8 @@
               <h3>[[post-editor.title]]</h3>
               <label class="editor-base">[[post-editor.start-from]]
                 <select id="post-editor-base">
+                  <option value="mach3-mill">Mach3</option>
+                  <option value="mach4-mill">Mach4</option>
                   <option value="mazak-smoothg">[[post-editor-base.mazak-smoothg]]</option>
                   <option value="fanuc-mill">[[post-editor-base.fanuc-mill]]</option>
                   <option value="haas-mill">[[post-editor-base.haas-mill]]</option>
@@ -670,6 +734,62 @@
               <div id="post-editor-preview" class="editor-preview" aria-label="[[post-editor-preview.aria]]"></div>
             </div>
             <p id="post-editor-status" class="editor-status muted small"></p>
+          </section>
+          <section id="drawing-dialog" class="dialog drawing-dialog" hidden aria-label="[[drawing.aria]]">
+            <div class="report-head">
+              <h3>[[drawing.heading]]</h3>
+              <button id="drawing-close" type="button" class="icon-button small" aria-label="[[report-close.aria]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>
+              </button>
+            </div>
+            <svg id="drawing-sheet" class="drawing-sheet" role="img" aria-label="[[drawing.aria]]"></svg>
+            <p id="drawing-notes" class="muted small"></p>
+            <form id="drawing-form" class="drawing-form">
+              <label>[[drawing.sheet]]<select id="drawing-sheet-size"><option value="a4">A4</option><option value="a3">A3</option><option value="letter">Letter</option><option value="tabloid">Tabloid</option></select></label>
+              <label>[[drawing.title]]<input id="drawing-title" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.number]]<input id="drawing-number" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.revision]]<input id="drawing-revision" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.drawn_by]]<input id="drawing-drawn_by" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.date]]<input id="drawing-date" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.material]]<input id="drawing-material" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label>[[drawing.scale]]<input id="drawing-scale" type="text" spellcheck="false" autocomplete="off" /></label>
+              <label class="check"><input id="drawing-hidden" type="checkbox" /> [[drawing.hidden]]</label>
+              <label>[[drawing.section]]<select id="drawing-section"><option value="none">[[drawing.no-section]]</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+              <label>[[drawing.section_at]]<input id="drawing-section_at" type="text" inputmode="decimal" autocomplete="off" /></label>
+              <label>[[drawing.note]]<input id="drawing-note" type="text" maxlength="200" autocomplete="off" /></label>
+              <div class="dialog-buttons">
+                <button id="drawing-dimension" type="button" class="secondary">[[drawing.dimension]]</button>
+                <button id="drawing-export" type="button" class="secondary">[[drawing.export]]</button>
+                <button type="submit" class="primary">[[drawing.update]]</button>
+              </div>
+            </form>
+            <ul id="drawing-annotations" class="drawing-annotations"></ul>
+          </section>
+          <section id="assembly-dialog" class="dialog report-dialog assembly-dialog" hidden aria-label="[[assembly.heading]]">
+            <div class="report-head">
+              <h3>[[assembly.heading]]</h3>
+              <button id="assembly-close" type="button" class="icon-button small" aria-label="[[report-close.aria]]">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></svg>
+              </button>
+            </div>
+            <label class="check"><input id="assembly-show" type="checkbox" /> [[assembly.show]]</label>
+            <ul id="assembly-components" class="assembly-list"></ul>
+            <div class="row">
+              <select id="assembly-body" aria-label="[[assembly.body]]"></select>
+              <button id="assembly-add" type="button" class="secondary">[[assembly.add]]</button>
+            </div>
+            <ul id="assembly-joints" class="assembly-list"></ul>
+            <div class="row">
+              <select id="joint-type" aria-label="[[assembly.type]]"><option value="rigid">[[assembly.rigid]]</option><option value="revolute">[[assembly.revolute]]</option><option value="slider">[[assembly.slider]]</option></select>
+              <select id="joint-parent" aria-label="[[assembly.parent]]"></select>
+              <select id="joint-child" aria-label="[[assembly.child]]"></select>
+              <select id="joint-face" aria-label="[[assembly.face]]"></select>
+              <button id="joint-add" type="button" class="secondary">[[assembly.joint]]</button>
+            </div>
+            <div class="row">
+              <button id="assembly-check" type="button" class="secondary">[[assembly.check]]</button>
+              <span id="assembly-result" class="muted small"></span>
+            </div>
           </section>
           <section id="report-dialog" class="dialog report-dialog" hidden aria-label="[[report-dialog.aria]]">
             <div class="report-head">
@@ -702,6 +822,7 @@
             <button id="nav-wire" type="button" class="icon-button" title="[[nav-wire.title]]" aria-pressed="false">
               <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 14l6 3 6-3-6-3zM4 14V7l6-3 6 3v7M10 11V4M4 7l6 4 6-4" /></svg>
             </button>
+            <select id="nav-look" title="[[nav-look.title]]" aria-label="[[nav-look.title]]"></select>
             <button type="button" class="icon-button eye-grid" data-layer="origin" aria-pressed="true" title="[[layer.origin.title]]">
               <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 14V3M6 14h11M6 14l-3 3M4 5l2-2 2 2M15 12l2 2-2 2" /></svg>
             </button>

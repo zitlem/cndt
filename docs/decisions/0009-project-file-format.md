@@ -319,3 +319,157 @@ unchanged. An expression may hold `in(…)`, a length written in inches.
 
 A tapped hole or a tap tool may name a Unified thread such as `1/4-20`
 (decision 0057).
+
+## Version 49
+
+A contour or pocket operation may hold `"compensation": true` (decision 0058).
+
+- **Why a version bump:** a version 48 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 50
+
+A contour or pocket operation may hold `"lead": "arc"`, `"lead_size"` and `"entry": "plunge" | "ramp" | "helix"` (decision 0059).
+
+- **Why a version bump:** a version 49 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed; left out, operations are planned as before.
+
+## Version 51
+
+A contour operation may hold `"tabs": {"count", "width", "height"}` (decision 0060).
+
+- **Why a version bump:** a version 50 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 52
+
+A tool may hold `"flutes"`, and the CAM data `"material"` (decision 0061).
+
+- **Why a version bump:** a version 51 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 53
+
+A setup may hold `"repeat": [2, 3]` and `"repeat_by_tool"` (decision 0062).
+
+- **Why a version bump:** a version 52 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 54
+
+A sketch entity may be `{"type": "ellipse", "center", "major", "minor"}` (decision 0063).
+
+- **Why a version bump:** a version 53 build refuses the unknown entity as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 55
+
+A sketch entity may be `{"type": "text", "at", "text", "height", "angle"}` (decision 0064).
+
+- **Why a version bump:** a version 54 build refuses the unknown entity as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 56
+
+An operation may be `{"type": "engrave", "sketch", "depth", "tool"}` (decision 0065).
+
+- **Why a version bump:** a version 55 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 57
+
+A feature may be `{"type": "draft", "name", "faces", "neutral", "angle"}` (decision 0066).
+
+- **Why a version bump:** a version 56 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 58
+
+A feature may be `{"type": "rib", "name", "sketch", "thickness", "flip"}` (decision 0067).
+
+- **Why a version bump:** a version 57 build refuses it as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 59
+
+The document may hold `"drawing"`: the sheet size, scale, whether hidden lines are left out, and the title block's entries (decision 0068).
+
+- **Why a version bump:** a version 58 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 60
+
+The drawing may hold `"section"`, `"annotations"` and `"next_annotation"` (decision 0069).
+
+- **Why a version bump:** a version 59 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 61
+
+A surface operation may hold `"pattern"` and `"curves"` (decision 0070).
+
+- **Why a version bump:** a version 60 build refuses the unknown fields as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 62
+
+A tool's kind may be `{"type": "probe"}`, and an operation `{"type": "probe", "face", "set_offset", "tolerance", "tool"}` (decision 0071).
+
+- **Why a version bump:** a version 61 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 63
+
+The document may hold `"assembly"`: components, joints and the next number (decision 0072).
+
+- **Why a version bump:** a version 62 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 64
+
+A setup may hold `"lathe": {"axis", "stock_diameter", "face_stock", "behind"}`, an operation may be `{"type": "turn", "kind", ...}`, and a tool may be a `turning_insert`, `grooving_insert` or `threading_insert` (decision 0073).
+
+- **Why a version bump:** a version 63 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 65
+
+A setup may hold `"wire": {"diameter", "gap"}`, and an operation may be `{"type": "wire", "face", "hole", "lead", "taper", "top"}` (decision 0074).
+
+- **Why a version bump:** a version 64 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 66
+
+A setup may hold `"tilt": {"a", "c", "table"}` (decision 0075).
+
+- **Why a version bump:** a version 65 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 67
+
+A setup may hold `"wrap": {"radius"}` (decision 0076).
+
+- **Why a version bump:** a version 66 build refuses the unknown field as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 68
+
+A surface operation may hold `"tilt"`, and an operation may be `{"type": "swarf", "face", "tool"}` (decision 0077).
+
+- **Why a version bump:** a version 67 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 69
+
+A feature may be `{"type": "surface", "name", "surface": {…}}` (decision 0078).
+
+- **Why a version bump:** a version 68 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.
+
+## Version 70
+
+A feature may be `{"type": "sheet_metal", "name", "sketch", "sheet": {"thickness", "radius", "k_factor", "folds"}}` (decision 0079).
+
+- **Why a version bump:** a version 69 build refuses the unknown feature as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

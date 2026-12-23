@@ -87,12 +87,7 @@ pub fn detect(
         .ok_or(CamError::UnknownSetup(setup_id))?;
     let rebuilt = setup_body(rebuilt, entry.setup.body)?;
     let rebuilt = rebuilt.as_ref();
-    let world = world(
-        document,
-        rebuilt,
-        kernel,
-        turn_of(entry.setup.side, entry.setup.angle),
-    )?;
+    let world = world(document, rebuilt, kernel, turn_for(&entry.setup))?;
     let (document, rebuilt) = (world.document.as_ref(), world.rebuilt.as_ref());
     let cam = document.cam();
     let setup = Setup::from_def(&entry.setup, rebuilt).ok_or(CamError::NoPart)?;
@@ -155,9 +150,24 @@ pub fn detect(
             .and_then(|(index, _, _)| unique(*index));
         if let Some(face) = far {
             match contour(
-                document, rebuilt, kernel, &setup, &library, &face, None, None,
+                document,
+                rebuilt,
+                kernel,
+                &setup,
+                &library,
+                &face,
+                None,
+                None,
+                false,
+                Approach::default(),
+                None,
             ) {
                 Ok(_) => operations.push(OperationDef::Contour {
+                    tabs: None,
+                    lead: Default::default(),
+                    lead_size: None,
+                    entry: Default::default(),
+                    compensation: false,
                     face,
                     tool: None,
                     depth: None,
@@ -191,6 +201,10 @@ pub fn detect(
             PocketOptions::default(),
         ) {
             Ok(_) => operations.push(OperationDef::Pocket {
+                lead: Default::default(),
+                lead_size: None,
+                entry: Default::default(),
+                compensation: false,
                 floor,
                 tool: None,
                 finish: None,
@@ -263,6 +277,10 @@ pub fn detect(
         | (OperationDef::Rough { .. }, OperationDef::Rough { .. })
         | (OperationDef::Waterline { .. }, OperationDef::Waterline { .. })
         | (OperationDef::Pencil { .. }, OperationDef::Pencil { .. }) => true,
+        (OperationDef::Engrave { sketch: x, .. }, OperationDef::Engrave { sketch: y, .. }) => {
+            x == y
+        }
+        (OperationDef::Probe { face: x, .. }, OperationDef::Probe { face: y, .. }) => x == y,
         (OperationDef::Contour { face: x, .. }, OperationDef::Contour { face: y, .. })
         | (OperationDef::Chamfer { face: x, .. }, OperationDef::Chamfer { face: y, .. })
         | (OperationDef::Pocket { floor: x, .. }, OperationDef::Pocket { floor: y, .. }) => x == y,

@@ -36,6 +36,15 @@ pub enum ToolKind {
     FaceMill,
     /// A 90° chamfer mill.
     ChamferMill,
+    /// A touch probe; its diameter is the stylus ball's (decision 0071).
+    Probe,
+    /// A lathe turning and facing tool; its diameter is twice the nose
+    /// radius (decision 0073).
+    TurningInsert,
+    /// A lathe grooving and parting tool; its diameter is its width.
+    GroovingInsert,
+    /// A lathe threading tool; its diameter is twice the nose radius.
+    ThreadingInsert,
 }
 
 /// A tool in the library, with its cutting data.
@@ -52,6 +61,9 @@ pub struct Tool {
     pub feed: f64,
     /// Shown in the program, such as `5.0 mm drill`.
     pub description: String,
+    /// Cutting teeth; `None` means the usual number for its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flutes: Option<u32>,
     /// The tool as it sits in its holder, measured. `None` means typical
     /// sizes are assumed ([`Tool::assembly`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +136,13 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
         // One tooth on a neck.
         ToolKind::ThreadMill { pitch } => (*pitch, 3.0 * d + 15.0, 0.7 * d, holder(d)),
         ToolKind::ChamferMill => (d / 2.0 + 2.0, 30.0, d, holder(d)),
+        // A stylus on a probe body; nothing of it cuts, so nothing of it
+        // counts as rubbing.
+        ToolKind::Probe => (50.0, 50.0, d, (40.0, 80.0)),
+        // A lathe tool's holder is not measured this way.
+        ToolKind::TurningInsert | ToolKind::GroovingInsert | ToolKind::ThreadingInsert => {
+            (10.0, 30.0, 20.0, (25.0, 100.0))
+        }
     };
     Assembly {
         flute_length: flute,
@@ -139,6 +158,7 @@ pub fn typical_assembly(kind: &ToolKind, diameter: f64) -> Assembly {
 #[must_use]
 pub fn default_tools() -> BTreeMap<u32, Tool> {
     let tool = |kind, diameter, rpm, feed, description: &str| Tool {
+        flutes: None,
         kind,
         diameter,
         rpm,
@@ -230,6 +250,7 @@ pub fn default_tools() -> BTreeMap<u32, Tool> {
 #[must_use]
 pub fn inch_tools() -> BTreeMap<u32, Tool> {
     let tool = |kind, inches: f64, rpm, feed, description: &str| Tool {
+        flutes: None,
         kind,
         diameter: inches * 25.4,
         rpm,
@@ -316,6 +337,63 @@ pub fn inch_tools() -> BTreeMap<u32, Tool> {
     ])
 }
 
+/// The tools a first lathe setup brings, numbered from 31 so they do not
+/// take the mill tools' places. Cautious figures for free-machining steel.
+#[must_use]
+pub fn default_lathe_tools() -> BTreeMap<u32, Tool> {
+    let tool = |kind, diameter, rpm, feed, description: &str| Tool {
+        kind,
+        diameter,
+        rpm,
+        feed,
+        description: description.to_owned(),
+        flutes: None,
+        assembly: None,
+    };
+    BTreeMap::from([
+        (
+            31,
+            tool(
+                ToolKind::TurningInsert,
+                1.6,
+                1200.0,
+                240.0,
+                "roughing tool, 0.8 nose",
+            ),
+        ),
+        (
+            32,
+            tool(
+                ToolKind::TurningInsert,
+                0.8,
+                1500.0,
+                150.0,
+                "finishing tool, 0.4 nose",
+            ),
+        ),
+        (
+            33,
+            tool(
+                ToolKind::GroovingInsert,
+                3.0,
+                800.0,
+                40.0,
+                "3 mm grooving and parting tool",
+            ),
+        ),
+        (
+            34,
+            tool(
+                ToolKind::ThreadingInsert,
+                0.2,
+                500.0,
+                500.0,
+                "60 degree threading tool",
+            ),
+        ),
+    ])
+}
+
 /// The raw stock: the part's bounding box grown by these allowances, in
 /// millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -397,6 +475,185 @@ impl FlipAxis {
     }
 }
 
+/// How a finishing cut reaches and leaves the wall (decision 0059).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadStyle {
+    /// A straight line square to the wall.
+    #[default]
+    Line,
+    /// A quarter circle meeting the wall along the direction of travel.
+    Arc,
+}
+
+impl LeadStyle {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_line(&self) -> bool {
+        *self == Self::Line
+    }
+}
+
+/// How the tool gets down to a level (decision 0059).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryStyle {
+    /// The operation's own: a contour plunges in the air outside the
+    /// stock, a pocket ramps.
+    #[default]
+    Auto,
+    /// Straight down.
+    Plunge,
+    /// Down along the path, at a shallow angle.
+    Ramp,
+    /// Down a helix.
+    Helix,
+}
+
+impl EntryStyle {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
+/// Whether a setup at `own` can repeat at `offsets`.
+fn repeat_check(own: u8, offsets: &[u8]) -> Result<(), String> {
+    for (i, offset) in offsets.iter().enumerate() {
+        if !(1..=6).contains(offset) {
+            return Err(format!("work offsets are 1 (G54) to 6 (G59), not {offset}"));
+        }
+        if *offset == own || offsets.iter().take(i).any(|o| o == offset) {
+            return Err(format!(
+                "G{} is listed twice; each part needs its own work offset",
+                53 + u32::from(*offset)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Holding tabs left on a contour (decision 0060).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tabs {
+    /// How many, spread evenly round the outline.
+    pub count: u32,
+    /// Each tab's width at its top, in millimetres.
+    #[serde(default = "Tabs::usual_width")]
+    pub width: f64,
+    /// How high they stand above the bottom of the cut, in millimetres.
+    #[serde(default = "Tabs::usual_height")]
+    pub height: f64,
+}
+
+impl Tabs {
+    fn usual_width() -> f64 {
+        5.0
+    }
+
+    fn usual_height() -> f64 {
+        1.5
+    }
+}
+
+/// The shape of a surfacing operation's passes (decision 0070).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfacePattern {
+    /// Straight passes along X.
+    #[default]
+    Parallel,
+    /// One spiral out from the middle.
+    Spiral,
+    /// Spokes from the middle.
+    Radial,
+    /// A constant distance apart over the surface.
+    Scallop,
+    /// Changing gradually between two curves of a sketch.
+    Morph,
+}
+
+impl SurfacePattern {
+    /// Whether it is the default.
+    #[must_use]
+    pub fn is_parallel(&self) -> bool {
+        *self == Self::Parallel
+    }
+}
+
+/// What a lathe operation does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnKind {
+    /// Faces the front end.
+    Face,
+    /// Takes the bulk off the outside in straight cuts.
+    Rough,
+    /// Follows the outline once.
+    Finish,
+    /// Cuts the grooves the other operations leave.
+    Groove,
+    /// Cuts the part off the bar.
+    Part,
+    /// Drills on the axis.
+    Drill,
+    /// Cuts an outside thread on a round face.
+    Thread,
+    /// Drills a hole off the axis with a live tool (mill-turn).
+    LiveDrill,
+}
+
+/// A lathe setup: the part turns about a model axis through the origin,
+/// held behind its far end (decision 0073).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatheSetup {
+    /// The model axis the spindle turns about; the front end is the one
+    /// furthest along it.
+    pub axis: crate::drawing::Axis,
+    /// The bar's diameter.
+    pub stock_diameter: f64,
+    /// Stock ahead of the front end, to face off.
+    pub face_stock: f64,
+    /// Bar between the part's far end and the chuck's jaws.
+    pub behind: f64,
+}
+
+/// The wire of a wire EDM setup (decision 0074).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSetup {
+    /// The wire's diameter.
+    pub diameter: f64,
+    /// The spark gap on one side, which the cutting condition gives.
+    pub gap: f64,
+}
+
+/// A setup turned by a tilting and a rotating table (decision 0075): the
+/// part turns `c` degrees about Z, then tilts `a` degrees about X.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tilt {
+    /// The A axis.
+    pub a: f64,
+    /// The C axis.
+    pub c: f64,
+    /// The machine's table turns there itself, rather than the operator
+    /// holding the part that way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
+}
+
+/// A cylinder turned by the A axis, engraved round (decision 0076).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WrapSetup {
+    /// The cylinder's radius at its surface.
+    pub radius: f64,
+}
+
 /// An operation in a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -414,6 +671,21 @@ pub enum OperationDef {
         /// Millimetres below Z0; by default the face's own depth.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<f64>,
+        /// Cutter compensation with a wear value (decision 0058).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compensation: bool,
+        /// Tabs that keep the part joined to the stock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tabs: Option<Tabs>,
+        /// How the cut reaches and leaves the wall.
+        #[serde(default, skip_serializing_if = "LeadStyle::is_line")]
+        lead: LeadStyle,
+        /// The arc's radius, or the line's length, in millimetres.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead_size: Option<f64>,
+        /// How the tool gets down.
+        #[serde(default, skip_serializing_if = "EntryStyle::is_auto")]
+        entry: EntryStyle,
     },
     /// Clears a pocket, slot or keyway down to its floor: a flat face
     /// facing the spindle whose outer boundary is the pocket's wall.
@@ -444,6 +716,19 @@ pub enum OperationDef {
         /// 0.15 of it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<f64>,
+        /// Cutter compensation with a wear value on the finishing lap
+        /// (decision 0058); needs `finish`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compensation: bool,
+        /// How the finishing lap reaches and leaves the wall; needs `finish`.
+        #[serde(default, skip_serializing_if = "LeadStyle::is_line")]
+        lead: LeadStyle,
+        /// The arc's radius, or the line's length, in millimetres.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead_size: Option<f64>,
+        /// How the tool gets down.
+        #[serde(default, skip_serializing_if = "EntryStyle::is_auto")]
+        entry: EntryStyle,
     },
     /// Mills the 45° chamfers round every edge of a flat face (its outline
     /// and every hole and opening in it) with a 90° chamfer mill.
@@ -466,6 +751,16 @@ pub enum OperationDef {
         /// Millimetres between passes; by default a tenth of the cutter.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stepover: Option<f64>,
+        /// The shape of the passes.
+        #[serde(default, skip_serializing_if = "SurfacePattern::is_parallel")]
+        pattern: SurfacePattern,
+        /// For morph: the sketch holding the two curves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curves: Option<u32>,
+        /// Degrees the ball end mill leans towards +Y, for five-axis
+        /// machines (decision 0077).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tilt: Option<f64>,
     },
     /// Clears the stock above the part, from the spindle's side, with a flat
     /// end mill in parallel passes by levels, leaving material for
@@ -501,12 +796,98 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+    /// Engraves the lines, curves and text of a sketch along their centres
+    /// (decision 0065).
+    Engrave {
+        /// The sketch, by its id. It must lie flat to the spindle.
+        sketch: u32,
+        /// Millimetres below the sketch's plane; by default 0.2.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth: Option<f64>,
+        /// The tool; by default the library's first chamfer mill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
+    /// Mills a sloped flat wall with the side of a flat end mill, the tool
+    /// leaning with the wall (decision 0077). Five axis.
+    Swarf {
+        /// The wall, by name.
+        face: String,
+        /// The tool; by default the library's longest-fluted end mill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
+    /// A wire EDM cut round one outline of a flat face (decision 0074).
+    /// Only in a wire setup.
+    Wire {
+        /// The face, square to the wire, by name.
+        face: String,
+        /// Which outline: 0 the outside, 1 onwards its openings.
+        #[serde(default)]
+        hole: u32,
+        /// The lead-in's length in millimetres; 5 by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lead: Option<f64>,
+        /// Degrees the wire leans: positive makes the top larger.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taper: Option<f64>,
+        /// Four-axis: the face whose outline the upper guide follows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top: Option<String>,
+    },
+    /// A lathe operation (decision 0073). Only in a lathe setup.
+    Turn {
+        /// What it does.
+        kind: TurnKind,
+        /// The tool; by default the library's first that suits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+        /// Roughing: the depth of a cut on the radius. Drilling: how deep.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut_depth: Option<f64>,
+        /// Roughing: what is left for finishing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowance: Option<f64>,
+        /// Threading: the pitch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+        /// Threading and live drilling: the round face, by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
+    },
+    /// Measures one face with a touch probe (decision 0071): a flat face
+    /// square to X, Y or Z, or the wall of a round hole.
+    Probe {
+        /// The face, by its persistent name.
+        face: String,
+        /// Write the measurement into the setup's work offset instead of
+        /// checking it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        set_offset: bool,
+        /// For a check: the most it may be out, in millimetres; 0.05.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
+        /// The probe; by default the library's first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
     /// Faces the stock down to the part's face on the side machined.
     Face {
         /// The tool; by default the library's first face mill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+}
+
+impl OperationDef {
+    /// Whether it leans the tool, which needs five-axis posting and checks.
+    #[must_use]
+    pub fn leans(&self) -> bool {
+        matches!(
+            self,
+            Self::Swarf { .. } | Self::Surface { tilt: Some(_), .. }
+        )
+    }
 }
 
 /// An operation with its id.
@@ -529,6 +910,14 @@ pub struct SetupDef {
     pub side: Side,
     /// 1 (G54) to 6 (G59).
     pub work_offset: u8,
+    /// Further work offsets the same program runs at, for identical parts
+    /// held side by side (decision 0062).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeat: Vec<u8>,
+    /// Whether each tool does all its work on every part before the next
+    /// tool, rather than finishing one part before the next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_by_tool: bool,
     /// For the bottom side: the model axis the part is turned about.
     #[serde(default, skip_serializing_if = "FlipAxis::is_x")]
     pub flip_about: FlipAxis,
@@ -552,6 +941,18 @@ pub struct SetupDef {
     /// Clamps and plates beside the vise (decision 0038).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixtures: Vec<Fixture>,
+    /// A lathe setup rather than a milling one (decision 0073).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lathe: Option<LatheSetup>,
+    /// A wire EDM setup (decision 0074).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire: Option<WireSetup>,
+    /// Any orientation, for a side set up as `turned` (decision 0075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<Tilt>,
+    /// A wrapped fourth-axis setup (decision 0076).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<WrapSetup>,
     /// In machining order.
     pub operations: Vec<OperationEntry>,
 }
@@ -733,6 +1134,10 @@ pub struct Cam {
     /// The tool library, by tool number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<u32, Tool>,
+    /// The stock material the speeds and feeds were last set for
+    /// (decision 0061).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
     /// Setups in machining order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setups: Vec<SetupEntry>,
@@ -762,8 +1167,51 @@ pub enum CamEdit {
         /// For a turned setup: the angle about model Y (decision 0032).
         angle: Option<f64>,
     },
+    /// Adds a lathe setup at the end (decision 0073).
+    AddLatheSetup {
+        /// Its name; empty gives `Setup N (lathe)`.
+        name: String,
+        /// How the part is held.
+        lathe: LatheSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
+    /// Adds a wire EDM setup at the end (decision 0074).
+    AddWireSetup {
+        /// Its name; empty gives `Setup N (wire)`.
+        name: String,
+        /// The wire.
+        wire: WireSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
+    /// Adds a wrapped fourth-axis setup at the end (decision 0076).
+    AddWrapSetup {
+        /// Its name; empty gives `Setup N (wrap)`.
+        name: String,
+        /// The cylinder.
+        wrap: WrapSetup,
+        /// 1 (G54) to 6 (G59).
+        work_offset: u8,
+    },
+    /// Sets a setup's table orientation (decision 0075), or takes it away.
+    SetTilt {
+        /// The setup.
+        setup: u32,
+        /// The orientation.
+        tilt: Option<Tilt>,
+    },
     /// Removes a setup and its operations.
     RemoveSetup(u32),
+    /// Sets the further work offsets a setup repeats at (decision 0062).
+    SetRepeat {
+        /// The setup.
+        setup: u32,
+        /// The offsets beside its own, 1 to 6, in the order machined.
+        offsets: Vec<u8>,
+        /// Tool by tool instead of part by part.
+        by_tool: bool,
+    },
     /// Adds an operation at the end of a setup.
     AddOperation {
         /// The setup.
@@ -778,6 +1226,15 @@ pub enum CamEdit {
         setup: u32,
         /// The operations.
         operations: Vec<OperationDef>,
+    },
+    /// Replaces an operation's definition; it keeps its id and place.
+    SetOperation {
+        /// The setup.
+        setup: u32,
+        /// The operation's id.
+        operation: u32,
+        /// Its new definition.
+        definition: OperationDef,
     },
     /// Removes an operation.
     RemoveOperation {
@@ -795,6 +1252,17 @@ pub enum CamEdit {
     },
     /// Removes a tool.
     RemoveTool(u32),
+    /// Sets speeds and feeds for a stock material (decision 0061).
+    ApplyMaterial {
+        /// The material's id in [`crate::materials::MATERIALS`].
+        material: String,
+        /// What the tools are made of.
+        tooling: crate::materials::Tooling,
+        /// One tool, or every tool.
+        tool: Option<u32>,
+        /// The fastest the spindle turns.
+        max_rpm: f64,
+    },
     /// Chooses the body a setup machines, or `None` for the only one.
     SetBody {
         /// The setup.
@@ -881,6 +1349,12 @@ impl Cam {
                         flip_about,
                         index,
                         angle,
+                        wrap: None,
+                        tilt: None,
+                        wire: None,
+                        lathe: None,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
                         vise: None,
                         body: None,
                         fixtures: Vec::new(),
@@ -896,6 +1370,192 @@ impl Cam {
                     .ok_or_else(|| format!("there is no setup {setup}"))?
                     .setup
                     .body = body;
+            }
+            CamEdit::AddLatheSetup {
+                name,
+                lathe,
+                work_offset,
+            } => {
+                let finite = [lathe.stock_diameter, lathe.face_stock, lathe.behind]
+                    .iter()
+                    .all(|v| v.is_finite());
+                if !(finite
+                    && lathe.stock_diameter > 0.0
+                    && lathe.stock_diameter <= 1000.0
+                    && (0.0..=20.0).contains(&lathe.face_stock)
+                    && (0.0..=500.0).contains(&lathe.behind))
+                {
+                    return Err(String::from(
+                        "a lathe setup needs a bar up to 1000 mm, up to 20 mm of facing stock \
+                         and up to 500 mm behind the part",
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                for (number, tool) in default_lathe_tools() {
+                    let has = self
+                        .tools
+                        .values()
+                        .any(|t| t.kind == tool.kind && (t.diameter - tool.diameter).abs() < 1e-9);
+                    if !has && !self.tools.contains_key(&number) {
+                        self.tools.insert(number, tool);
+                    }
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (lathe)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        wrap: None,
+                        tilt: None,
+                        wire: None,
+                        lathe: Some(lathe),
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
+            }
+            CamEdit::AddWireSetup {
+                name,
+                wire,
+                work_offset,
+            } => {
+                if !(wire.diameter.is_finite()
+                    && (0.02..=0.5).contains(&wire.diameter)
+                    && wire.gap.is_finite()
+                    && (0.0..=0.2).contains(&wire.gap))
+                {
+                    return Err(String::from(
+                        "a wire is 0.02 to 0.5 mm across, with a spark gap of 0 to 0.2 mm",
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (wire)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        lathe: None,
+                        wrap: None,
+                        tilt: None,
+                        wire: Some(wire),
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
+            }
+            CamEdit::AddWrapSetup {
+                name,
+                wrap,
+                work_offset,
+            } => {
+                if !(wrap.radius.is_finite() && (1.0..=500.0).contains(&wrap.radius)) {
+                    return Err(format!(
+                        "a cylinder's radius is from 1 to 500 mm, not {}",
+                        wrap.radius
+                    ));
+                }
+                if !(1..=6).contains(&work_offset) {
+                    return Err(format!(
+                        "the work offset is 1 (G54) to 6 (G59), not {work_offset}"
+                    ));
+                }
+                if self.tools.is_empty() {
+                    self.tools = default_tools();
+                }
+                let id = self.next_setup;
+                self.next_setup = id.saturating_add(1);
+                let name = if name.is_empty() {
+                    format!("Setup {} (wrap)", self.setups.len() + 1)
+                } else {
+                    name
+                };
+                self.setups.push(SetupEntry {
+                    id,
+                    setup: SetupDef {
+                        name,
+                        side: Side::Top,
+                        work_offset,
+                        repeat: Vec::new(),
+                        repeat_by_tool: false,
+                        flip_about: FlipAxis::X,
+                        index: None,
+                        angle: None,
+                        body: None,
+                        vise: None,
+                        fixtures: Vec::new(),
+                        wrap: Some(wrap),
+                        tilt: None,
+                        wire: None,
+                        lathe: None,
+                        operations: Vec::new(),
+                    },
+                });
+                return Ok(Some(id));
+            }
+            CamEdit::SetTilt { setup, tilt } => {
+                let entry = self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?;
+                if let Some(t) = tilt {
+                    if !(t.a.is_finite()
+                        && t.c.is_finite()
+                        && (-120.0..=120.0).contains(&t.a)
+                        && (0.0..360.0).contains(&t.c))
+                    {
+                        return Err(String::from(
+                            "A is from -120 to 120 degrees and C from 0 up to 360",
+                        ));
+                    }
+                    if entry.setup.lathe.is_some() || entry.setup.wire.is_some() {
+                        return Err(String::from("only a milling setup is tilted"));
+                    }
+                    entry.setup.side = Side::Turned;
+                    entry.setup.angle = None;
+                    entry.setup.index = None;
+                }
+                entry.setup.tilt = tilt;
             }
             CamEdit::RemoveSetup(id) => {
                 let before = self.setups.len();
@@ -936,6 +1596,22 @@ impl Cam {
                         .push(OperationEntry { id, operation });
                 }
             }
+            CamEdit::SetOperation {
+                setup,
+                operation,
+                definition,
+            } => {
+                self.setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?
+                    .setup
+                    .operations
+                    .iter_mut()
+                    .find(|o| o.id == operation)
+                    .ok_or_else(|| format!("setup {setup} has no operation {operation}"))?
+                    .operation = definition;
+            }
             CamEdit::RemoveOperation { setup, operation } => {
                 let entry = self
                     .setups
@@ -950,6 +1626,42 @@ impl Cam {
             }
             CamEdit::SetTool { number, tool } => {
                 self.tools.insert(number, tool);
+            }
+            CamEdit::ApplyMaterial {
+                material,
+                tooling,
+                tool,
+                max_rpm,
+            } => {
+                let data = crate::materials::find(&material)
+                    .ok_or_else(|| format!("there is no material {material:?}"))?;
+                if !(max_rpm.is_finite() && max_rpm >= 100.0) {
+                    return Err(format!(
+                        "the spindle's top speed must be at least 100 rpm, not {max_rpm}"
+                    ));
+                }
+                if let Some(number) = tool
+                    && !self.tools.contains_key(&number)
+                {
+                    return Err(format!("there is no tool {number}"));
+                }
+                if self.tools.is_empty() {
+                    return Err(String::from(
+                        "there are no tools yet; add a setup or a tool",
+                    ));
+                }
+                for (number, entry) in &mut self.tools {
+                    if tool.is_some_and(|t| t != *number) {
+                        continue;
+                    }
+                    if let Some((rpm, feed)) =
+                        crate::materials::cutting_data(data, tooling, entry, max_rpm)
+                    {
+                        entry.rpm = rpm;
+                        entry.feed = feed;
+                    }
+                }
+                self.material = Some(material);
             }
             CamEdit::RemoveTool(number) => {
                 if self.tools.remove(&number).is_none() {
@@ -981,6 +1693,20 @@ impl Cam {
                 if def.fixtures.len() == before {
                     return Err(format!("there is no fixture {name:?}"));
                 }
+            }
+            CamEdit::SetRepeat {
+                setup,
+                offsets,
+                by_tool,
+            } => {
+                let entry = self
+                    .setups
+                    .iter_mut()
+                    .find(|e| e.id == setup)
+                    .ok_or_else(|| format!("there is no setup {setup}"))?;
+                repeat_check(entry.setup.work_offset, &offsets)?;
+                entry.setup.repeat_by_tool = by_tool && !offsets.is_empty();
+                entry.setup.repeat = offsets;
             }
             CamEdit::SetVise { setup, vise } => {
                 if let Some(vise) = &vise {
@@ -1026,7 +1752,7 @@ impl Cam {
                         def.name
                     ));
                 }
-                (Side::Turned, None) => {
+                (Side::Turned, None) if def.tilt.is_none() => {
                     return Err(format!("{}: a turned setup needs its angle", def.name));
                 }
                 (_, Some(_)) => {
@@ -1062,7 +1788,9 @@ impl Cam {
                 ("spindle speed", tool.rpm),
                 ("feed", tool.feed),
             ] {
-                if !(value.is_finite() && value > 0.0) {
+                // A probe never turns, so its spindle speed may be zero.
+                let still = tool.kind == ToolKind::Probe && what == "spindle speed";
+                if !(value.is_finite() && (value > 0.0 || still && value >= 0.0)) {
                     return Err(format!(
                         "tool {number}'s {what} must be more than zero, not {value}"
                     ));
@@ -1212,6 +1940,7 @@ mod tests {
                 CamEdit::SetTool {
                     number: 20,
                     tool: Tool {
+                        flutes: None,
                         kind: ToolKind::EndMill,
                         diameter: 0.0,
                         rpm: 1.0,
