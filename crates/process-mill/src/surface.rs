@@ -138,6 +138,42 @@ impl Field {
         best
     }
 
+    /// Whether [`Field::drop_at`] at `p` is no higher than `limit`: the same
+    /// answer, found without the height itself, so most samples cost one
+    /// comparison and the first that stands too high ends it.
+    fn drops_to(&self, p: [f64; 2], r: f64, limit: f64) -> bool {
+        let m = self.margin();
+        let span = |v: f64, s: f64, n: usize| {
+            let lo = ((v - r - m) / s).floor().max(0.0) as usize;
+            let hi = ((v + r + m) / s).ceil().max(0.0) as usize;
+            lo..=hi.min(n.saturating_sub(1))
+        };
+        // Clearly out of reach, by much more than rounding can move it.
+        let out_of_reach = (r + m) * (r + m) * (1.0 + 1e-9);
+        for j in span(p[1], self.step[1], self.ny) {
+            for i in span(p[0], self.step[0], self.nx) {
+                let Some(&h) = self.z.get(j * self.nx + i) else {
+                    continue;
+                };
+                if h <= limit {
+                    continue;
+                }
+                let (dx, dy) = (
+                    i as f64 * self.step[0] - p[0],
+                    j as f64 * self.step[1] - p[1],
+                );
+                if dx * dx + dy * dy > out_of_reach {
+                    continue;
+                }
+                let d = (dx.hypot(dy) - m).max(0.0);
+                if d <= r && h - (r - (r * r - d * d).sqrt()) > limit {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Whether the straight move from `a` to `b` at height `level` stays on
     /// or above the part.
     fn chord_clears(&self, a: [f64; 2], b: [f64; 2], level: f64, r: f64) -> bool {
@@ -146,7 +182,7 @@ impl Field {
         (1..n).all(|k| {
             let t = k as f64 / n as f64;
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            self.drop_at(p, r) <= level + 0.002
+            self.drops_to(p, r, level + 0.002)
         })
     }
 
@@ -191,7 +227,7 @@ impl Field {
             for _ in 0..6 {
                 let t = f64::midpoint(lo, hi);
                 let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                if self.drop_at(p, r) <= level {
+                if self.drops_to(p, r, level) {
                     lo = t;
                 } else {
                     hi = t;
@@ -456,6 +492,29 @@ pub fn simplify(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn drops_to_agrees_with_drop_at() {
+        let (nx, ny, step) = (60, 45, [0.15, 0.17]);
+        let z = (0..nx * ny)
+            .map(|k| ((k * 7919) % 101) as f64 / 40.0 - 1.0)
+            .collect();
+        let field = Field { nx, ny, step, z };
+        for k in 0..400_u32 {
+            let p = [
+                f64::from(k % 41) * 0.23 - 0.4,
+                f64::from(k % 37) * 0.21 - 0.3,
+            ];
+            let height = field.drop_at(p, 1.5);
+            for limit in [height, height - 1e-9, height + 1e-9, -0.3, 0.0, 0.8, 2.0] {
+                assert_eq!(
+                    field.drops_to(p, 1.5, limit),
+                    height <= limit,
+                    "{p:?} {limit}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_ball_rests_on_a_step_without_entering_it() {

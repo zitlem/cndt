@@ -5,6 +5,12 @@
 // core, not from here.
 
 import "./boot"; // first: fills the page's [[id]] markers before anything else runs
+import { element } from "./dom";
+import { initTheme } from "./theme";
+import { chooseRecent, previewProject, recentProjects, rememberProject } from "./openproject";
+import { activeTab, initLayout, popup, showTab, workspace } from "./layout";
+import { closeTool, initToolEditor, openTool, toolDialog } from "./tooleditor";
+import { initCommandPalette } from "./commandpalette";
 import { iconButton } from "./widgets/iconButton";
 import { timelineOrder } from "./timelineorder";
 import { combineArgs, extrudeBodyChoices } from "./bodies";
@@ -28,7 +34,6 @@ import {
   otherBodyMesh,
   request,
   state,
-  type ProjectThumbnail,
   type StepInfo,
   stepPreview,
   simulationMesh,
@@ -37,24 +42,17 @@ import {
 } from "./api";
 import { progressFraction, progressPercent } from "./job";
 import { mirrorPlanes } from "./mirrorplanes";
-import { addRecent, parseRecent } from "./recent";
 import { type WorkKind, workCommand } from "./workform";
 import { parseBody } from "./vise";
 import { Preview } from "./preview";
 import { convertField, fieldMm, inInches, inShownUnits, parseLength, relabel, shown, textToMm, toMm, typedExpression, typedLength, unit, useInches } from "./units";
-import { firstSentence, matchEntries, type PaletteEntry } from "./palette";
 import { operationRange, type Toolpath, visibleMoves } from "./scrub";
 import { edgePairName } from "./edgepick";
 import { sideFromNormal } from "./sidepick";
 import { SketchEditor, type Tool } from "./sketch";
 import { page, ui as text } from "./strings";
-import { type Layer, type ViewName, Viewer } from "./viewer";
+import { Viewer } from "./viewer";
 
-function element<T extends HTMLElement>(id: string): T {
-  const found = document.getElementById(id);
-  if (!found) throw new Error(`missing #${id}`);
-  return found as T;
-}
 
 const ui = {
   docName: element<HTMLInputElement>("doc-name"),
@@ -155,44 +153,7 @@ const ui = {
 
 const viewer = new Viewer(element("viewport"));
 
-// Theme: follows the system until a choice is made in the app bar, which
-// this computer remembers.
-type ThemeChoice = "system" | "light" | "dark";
-const THEME_KEY = "cndt.theme";
-const systemLight = globalThis.matchMedia?.("(prefers-color-scheme: light)");
-function savedTheme(): ThemeChoice {
-  try {
-    const value = globalThis.localStorage?.getItem(THEME_KEY);
-    return value === "light" || value === "dark" ? value : "system";
-  } catch {
-    return "system";
-  }
-}
-let themeChoice: ThemeChoice = savedTheme();
-function applyTheme(): void {
-  const root = globalThis.document.documentElement;
-  if (themeChoice === "system") delete root.dataset.theme;
-  else root.dataset.theme = themeChoice;
-  const light = themeChoice === "light" || (themeChoice === "system" && systemLight?.matches === true);
-  viewer.setTheme(light ? "light" : "dark");
-  const next: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
-  const button = element("theme");
-  button.title = text.themeTitle(text.themeNames[themeChoice], text.themeNames[next[themeChoice]]);
-  button.setAttribute("aria-label", button.title);
-}
-element("theme").addEventListener("click", () => {
-  const next: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
-  themeChoice = next[themeChoice];
-  try {
-    if (themeChoice === "system") globalThis.localStorage?.removeItem(THEME_KEY);
-    else globalThis.localStorage?.setItem(THEME_KEY, themeChoice);
-  } catch {
-    // Not remembered; the choice still applies now.
-  }
-  applyTheme();
-});
-systemLight?.addEventListener("change", applyTheme);
-applyTheme();
+initTheme(viewer);
 const editor = new SketchEditor(element("viewport"), {
   async execute(command, args) {
     const next = await execute(command, args);
@@ -2338,113 +2299,6 @@ element("new").addEventListener(
   }),
 );
 
-const RECENT_KEY = "cndt.recent";
-
-function recentProjects(): string[] {
-  try {
-    return parseRecent(globalThis.localStorage?.getItem(RECENT_KEY));
-  } catch {
-    return [];
-  }
-}
-
-function rememberProject(path: string): void {
-  try {
-    globalThis.localStorage?.setItem(RECENT_KEY, JSON.stringify(addRecent(recentProjects(), path)));
-  } catch {
-    // No storage: the list is a convenience, and the project itself is safe.
-  }
-}
-
-/**
- * Offers the recent projects with their pictures. Resolves to the chosen path,
- * "browse" for the system's file picker, or null to open nothing.
- */
-async function chooseRecent(paths: string[]): Promise<{ path: string } | "browse" | null> {
-  const rows = await Promise.all(
-    paths.map(async (path) => {
-      try {
-        const { png_base64 } = await request<ProjectThumbnail>({ method: "project_thumbnail", path });
-        return { path, png: png_base64, problem: null };
-      } catch (error) {
-        return { path, png: null, problem: error instanceof Error ? error.message : String(error) };
-      }
-    }),
-  );
-  const panel = element("recent");
-  const browse = element<HTMLButtonElement>("recent-browse");
-  const cancel = element<HTMLButtonElement>("recent-cancel");
-  return new Promise((resolve) => {
-    const finish = (answer: { path: string } | "browse" | null): void => {
-      panel.hidden = true;
-      browse.onclick = null;
-      cancel.onclick = null;
-      window.removeEventListener("keydown", onKey);
-      resolve(answer);
-    };
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") finish(null);
-    };
-    element("recent-list").replaceChildren(
-      ...rows.map(({ path, png, problem }) => {
-        const item = globalThis.document.createElement("li");
-        const button = globalThis.document.createElement("button");
-        button.type = "button";
-        const picture = globalThis.document.createElement(png ? "img" : "span");
-        if (picture instanceof HTMLImageElement) {
-          picture.src = `data:image/png;base64,${png}`;
-          picture.alt = "";
-        } else picture.className = "no-picture";
-        const label = globalThis.document.createElement("span");
-        const name = path.split(/[\\/]/).pop() ?? path;
-        label.textContent = problem === null ? name : `${name} (${text.recentMissing})`;
-        button.title = problem === null ? path : `${path}\n${problem}`;
-        button.disabled = problem !== null;
-        button.onclick = () => finish({ path });
-        button.append(picture, label);
-        item.append(button);
-        return item;
-      }),
-    );
-    browse.onclick = () => finish("browse");
-    cancel.onclick = () => finish(null);
-    window.addEventListener("keydown", onKey);
-    panel.hidden = false;
-    browse.focus();
-  });
-}
-
-/** Shows the picture saved in a project file and asks to go ahead. True to open it. */
-async function previewProject(path: string): Promise<boolean> {
-  const { png_base64: png } = await request<ProjectThumbnail>({ method: "project_thumbnail", path });
-  const panel = element("open-preview");
-  const image = element<HTMLImageElement>("open-preview-image");
-  image.hidden = !png;
-  if (png) image.src = `data:image/png;base64,${png}`;
-  element("open-preview-note").textContent = png ? text.previewShown : text.previewNone;
-  element("open-preview-name").textContent = path.split(/[\\/]/).pop() ?? path;
-  panel.hidden = false;
-  const okButton = element("open-preview-ok");
-  okButton.focus();
-  return new Promise<boolean>((resolve) => {
-    const finish = (answer: boolean): void => {
-      panel.hidden = true;
-      okButton.removeEventListener("click", onOk);
-      element("open-preview-cancel").removeEventListener("click", onCancel);
-      window.removeEventListener("keydown", onKey);
-      resolve(answer);
-    };
-    const onOk = (): void => finish(true);
-    const onCancel = (): void => finish(false);
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") finish(false);
-    };
-    okButton.addEventListener("click", onOk);
-    element("open-preview-cancel").addEventListener("click", onCancel);
-    window.addEventListener("keydown", onKey);
-  });
-}
-
 element("open").addEventListener(
   "click",
   guarded(async () => {
@@ -3634,163 +3488,7 @@ state()
   .then(openRequested)
   .catch(showError);
 
-// ---------------------------------------------------------------- window layout
-
-/** Which workspace is showing: modelling, or programming the machine. */
-let workspace: "design" | "manufacture" = "design";
-/** Which ribbon tab is showing. */
-let activeTab = "solid";
-
-function showTab(tab: string): void {
-  activeTab = tab;
-  for (const button of globalThis.document.querySelectorAll<HTMLButtonElement>(".ribbon-tab")) {
-    button.classList.toggle("active", button.dataset["tab"] === tab);
-    button.setAttribute("aria-selected", String(button.dataset["tab"] === tab));
-  }
-  for (const pane of globalThis.document.querySelectorAll<HTMLElement>(".ribbon-pane")) {
-    pane.hidden = pane.dataset["pane"] !== tab;
-  }
-}
-
-function showWorkspace(next: "design" | "manufacture"): void {
-  workspace = next;
-  element<HTMLSelectElement>("workspace").value = next;
-  globalThis.document.body.dataset["workspace"] = next;
-  for (const tab of globalThis.document.querySelectorAll<HTMLButtonElement>(".ribbon-tab[data-workspace]")) {
-    tab.hidden = tab.dataset["workspace"] !== next;
-  }
-  for (const node of globalThis.document.querySelectorAll<HTMLElement>(".tree [data-workspace]")) {
-    node.hidden = node.dataset["workspace"] !== next;
-  }
-  if (activeTab !== "sketch") showTab(next === "design" ? "solid" : "milling");
-  // Programming wants the setups in view; modelling, the sketches.
-  const sketches = element("sketch-list").closest("details");
-  const setups = element("setup-list").closest("details");
-  if (sketches) sketches.open = next === "design";
-  if (setups) setups.open = next === "manufacture";
-}
-
-element<HTMLSelectElement>("workspace").addEventListener("change", (event) => {
-  const value = (event.target as HTMLSelectElement).value;
-  showWorkspace(value === "manufacture" ? "manufacture" : "design");
-});
-for (const tab of globalThis.document.querySelectorAll<HTMLButtonElement>(".ribbon-tab")) {
-  tab.addEventListener("click", () => showTab(tab.dataset["tab"] ?? "solid"));
-}
-showWorkspace("design");
-
-/** Opens a small menu under `anchor`; any click elsewhere closes it. */
-function popup(anchor: HTMLElement, items: { label: string; title: string; run: () => void; disabled: boolean }[]): void {
-  globalThis.document.querySelector(".popup-menu")?.remove();
-  const menu = globalThis.document.createElement("div");
-  menu.className = "menu popup-menu";
-  menu.setAttribute("role", "menu");
-  for (const item of items) {
-    const button = globalThis.document.createElement("button");
-    button.type = "button";
-    button.setAttribute("role", "menuitem");
-    button.textContent = item.label;
-    button.title = item.title;
-    button.disabled = item.disabled;
-    button.addEventListener("click", () => {
-      menu.remove();
-      item.run();
-    });
-    menu.append(button);
-  }
-  const rect = anchor.getBoundingClientRect();
-  menu.style.left = `${rect.left}px`;
-  menu.style.top = `${rect.bottom + 4}px`;
-  globalThis.document.body.append(menu);
-  const close = (event: PointerEvent) => {
-    if (!menu.contains(event.target as Node) && event.target !== anchor) {
-      menu.remove();
-      globalThis.document.removeEventListener("pointerdown", close);
-    }
-  };
-  globalThis.document.addEventListener("pointerdown", close);
-}
-
-// A group's label opens a menu of everything in the group, by name.
-for (const group of globalThis.document.querySelectorAll<HTMLElement>(".ribbon-group")) {
-  const label = group.querySelector<HTMLButtonElement>(".ribbon-label");
-  if (!label) continue;
-  label.addEventListener("click", () => {
-    const tools = [...group.querySelectorAll<HTMLButtonElement>(".ribbon-buttons > button, .ribbon-buttons .tool, .ribbon-buttons .chip")];
-    const unique = [...new Set(tools)];
-    popup(
-      label,
-      unique.map((tool) => ({
-        label: tool.querySelector("span")?.textContent?.trim() || tool.textContent?.trim() || "",
-        title: tool.title,
-        disabled: tool.disabled,
-        run: () => tool.click(),
-      })),
-    );
-  });
-}
-
-// The File menu.
-const fileButton = element<HTMLButtonElement>("file-menu-button");
-const fileMenu = element<HTMLDivElement>("file-menu");
-fileButton.addEventListener("click", () => {
-  fileMenu.hidden = !fileMenu.hidden;
-  fileButton.setAttribute("aria-expanded", String(!fileMenu.hidden));
-});
-fileMenu.addEventListener("click", () => {
-  fileMenu.hidden = true;
-  fileButton.setAttribute("aria-expanded", "false");
-});
-globalThis.document.addEventListener("pointerdown", (event) => {
-  const target = event.target as Node;
-  if (!fileMenu.hidden && !fileMenu.contains(target) && !fileButton.contains(target)) {
-    fileMenu.hidden = true;
-    fileButton.setAttribute("aria-expanded", "false");
-  }
-});
-element("quick-save").addEventListener("click", () => element("save").click());
-element("insert-step").addEventListener("click", () => element("import-step").click());
-
-// Views and display.
-for (const button of globalThis.document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-  button.addEventListener("click", () => viewer.look(button.dataset["view"] as ViewName));
-}
-element("nav-fit").addEventListener("click", () => element("fit").click());
-const wire = element<HTMLButtonElement>("nav-wire");
-wire.addEventListener("click", () => {
-  const on = wire.getAttribute("aria-pressed") !== "true";
-  wire.setAttribute("aria-pressed", String(on));
-  viewer.setWireframe(on);
-});
-
-// Layers: the eyes in the browser and the grid button.
-for (const eye of globalThis.document.querySelectorAll<HTMLButtonElement>("[data-layer]")) {
-  eye.addEventListener("click", (event) => {
-    // An eye inside a tree heading must not fold the heading.
-    event.preventDefault();
-    event.stopPropagation();
-    const layer = eye.dataset["layer"] as Layer;
-    const on = !viewer.isShown(layer);
-    viewer.setLayer(layer, on);
-    eye.setAttribute("aria-pressed", String(on));
-  });
-}
-
-// The browser: docked beside the view, floating over it, or hidden.
-const stage = element("stage");
-const dock = element<HTMLButtonElement>("browser-dock");
-dock.addEventListener("click", () => {
-  const floating = stage.classList.toggle("browser-floating");
-  dock.setAttribute("aria-pressed", String(!floating));
-});
-element("browser-hide").addEventListener("click", () => {
-  stage.classList.add("browser-hidden");
-  element("browser-show").hidden = false;
-});
-element("browser-show").addEventListener("click", () => {
-  stage.classList.remove("browser-hidden");
-  element("browser-show").hidden = true;
-});
+initLayout(viewer);
 
 // The timeline's playback buttons move the history marker.
 const built = () => current?.rollback ?? current?.document.features?.length ?? 0;
@@ -3861,114 +3559,7 @@ function renderTools(state: DocumentState): void {
   }
 }
 
-// ---------------------------------------------------------------- tool editor
-
-const toolDialog = element<HTMLFormElement>("tool-dialog");
-const toolField = (id: string) => element<HTMLInputElement>(id);
-const ASSEMBLY_FIELDS = [
-  ["tool-flute", "flute_length"],
-  ["tool-stickout", "stickout"],
-  ["tool-shank", "shank_diameter"],
-  ["tool-holder-diameter", "holder_diameter"],
-  ["tool-holder-length", "holder_length"],
-] as const;
-let editingTool: number | null = null;
-
-/** Shows the thread only for a tap, and the assembly only when measured. */
-function syncToolFields(): void {
-  const kind = element<HTMLSelectElement>("tool-kind").value;
-  for (const row of toolDialog.querySelectorAll<HTMLElement>("[data-tool-for]")) {
-    row.hidden = row.dataset["toolFor"] !== kind;
-  }
-  const measured = toolField("tool-measured").checked;
-  for (const row of toolDialog.querySelectorAll<HTMLElement>("[data-tool-measured]")) row.hidden = !measured;
-}
-
-/** Opens the tool editor on a library tool, or on a new one for `null`. */
-function openTool(number: number | null): void {
-  if (!current) return;
-  const tools = current.document.cam?.tools ?? {};
-  const tool = number === null ? undefined : (tools[String(number)] as Record<string, unknown> | undefined);
-  editingTool = number;
-  element("tool-dialog-title").textContent = text.toolDialogTitle(number);
-  const used = Object.keys(tools).map(Number);
-  toolField("tool-number").value = String(number ?? Math.max(0, ...used) + 1);
-  const kind = (tool?.["kind"] as { type: string; thread?: string } | undefined) ?? { type: "end_mill" };
-  element<HTMLSelectElement>("tool-kind").value = kind.type;
-  if (kind.thread) element<HTMLSelectElement>("tool-thread").value = kind.thread;
-  toolField("tool-diameter").value = tool ? String(shown(Number(tool["diameter"]))) : inInches() ? "0.375" : "10";
-  toolField("tool-rpm").value = String(tool?.["rpm"] ?? 8000);
-  toolField("tool-feed").value = tool ? String(shown(Number(tool["feed"]))) : inInches() ? "40" : "1000";
-  toolField("tool-description").value = String(tool?.["description"] ?? "");
-  // The assembly the checks use now: measured, or typical for the kind.
-  const assembly = number === null ? undefined : current.tool_assemblies?.[String(number)];
-  toolField("tool-measured").checked = assembly?.measured ?? false;
-  for (const [id, key] of ASSEMBLY_FIELDS) toolField(id).value = assembly ? String(shown(assembly[key])) : "";
-  element("tool-typical").textContent =
-    assembly && !assembly.measured
-      ? text.typicalSizes(
-          len(assembly.flute_length),
-          len(assembly.stickout),
-          len(assembly.shank_diameter),
-          len(assembly.holder_diameter),
-          len(assembly.holder_length),
-        )
-      : "";
-  element<HTMLButtonElement>("tool-delete").hidden = number === null;
-  syncToolFields();
-  toolDialog.hidden = false;
-  toolField("tool-diameter").focus();
-}
-
-function closeTool(): void {
-  toolDialog.hidden = true;
-  editingTool = null;
-}
-
-element("tool-add").addEventListener("click", () => openTool(null));
-element("tool-cancel").addEventListener("click", closeTool);
-element("tool-kind").addEventListener("change", syncToolFields);
-toolField("tool-measured").addEventListener("change", syncToolFields);
-toolDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeTool();
-});
-element("tool-delete").addEventListener(
-  "click",
-  guarded(async () => {
-    if (editingTool === null) return;
-    render(await execute("cam.remove_tool", { number: editingTool }));
-    closeTool();
-  }),
-);
-toolDialog.addEventListener("submit", (event) => {
-  event.preventDefault();
-  guarded(async () => {
-    const number = Number(toolField("tool-number").value);
-    const kind = element<HTMLSelectElement>("tool-kind").value;
-    const args: Record<string, unknown> = {
-      number,
-      kind,
-      diameter: fieldMm(toolField("tool-diameter").value),
-      rpm: Number(toolField("tool-rpm").value),
-      feed: fieldMm(toolField("tool-feed").value),
-      description: toolField("tool-description").value,
-    };
-    if (kind === "tap") args["thread"] = element<HTMLSelectElement>("tool-thread").value;
-    if (toolField("tool-measured").checked) {
-      for (const [id, key] of ASSEMBLY_FIELDS) args[key] = fieldMm(toolField(id).value);
-    }
-    // A new number that another tool already has replaces it, once asked.
-    const taken = number !== editingTool && current?.document.cam?.tools?.[String(number)] !== undefined;
-    if (taken && !(await ask(text.replaceTool(number), { kind: "warning" }))) return;
-    let next = await execute("cam.set_tool", args);
-    // Renumbered: the old number goes.
-    if (editingTool !== null && editingTool !== number) {
-      next = await execute("cam.remove_tool", { number: editingTool });
-    }
-    render(next);
-    closeTool();
-  })();
-});
+initToolEditor({ current: () => current, render, guarded, len });
 
 // ---------------------------------------------------------------- post editor
 
@@ -4173,198 +3764,7 @@ element("cam-setup-sheet").addEventListener(
   }),
 );
 
-// The command palette (Ctrl+K or Cmd+K): every engine command and every button
-// of the window, searched by name. A command that has a button runs that
-// button; one without says what it takes.
-interface PaletteItem extends PaletteEntry {
-  button: HTMLButtonElement | null;
-  note: string;
-}
-
-/** The button that stands for each engine command that has one. */
-const commandButtons: Record<string, string> = {
-  "feature.extrude": "extrude",
-  "feature.edit_extrude": "extrude",
-  "feature.revolve": "revolve",
-  "feature.edit_revolve": "revolve",
-  "feature.hole": "hole",
-  "feature.edit_hole": "hole",
-  "feature.mirror": "mirror",
-  "feature.edit_mirror": "mirror",
-  "feature.pattern": "pattern",
-  "feature.edit_pattern": "pattern",
-  "feature.chamfer": "chamfer",
-  "feature.fillet": "fillet",
-  "feature.edit_blend": "chamfer",
-  "feature.shell": "shell",
-  "feature.edit_shell": "shell",
-  "feature.press_pull": "press-pull",
-  "feature.edit_press_pull": "press-pull",
-  "feature.delete_faces": "delete-faces",
-  "feature.import": "insert-step",
-  "sketch.create": "new-sketch",
-  "sketch.add_slot": "tool-slot",
-  "sketch.trim": "tool-trim",
-  "sketch.offset": "tool-offset",
-  "sketch.mirror": "sketch-mirror",
-  "sketch.pattern_linear": "sketch-pattern-linear",
-  "sketch.pattern_circular": "sketch-pattern-circular",
-  "cam.add_setup": "cam-add-top",
-  "document.set_units": "status-units",
-};
-
-interface CommandSpec {
-  name: string;
-  description: string;
-  args: { name: string; required: boolean }[];
-}
-
-const palette = element<HTMLDivElement>("palette");
-const paletteInput = element<HTMLInputElement>("palette-input");
-const paletteList = element<HTMLUListElement>("palette-list");
-const paletteNote = element<HTMLParagraphElement>("palette-note");
-let paletteItems: PaletteItem[] = [];
-let paletteShown: PaletteItem[] = [];
-let paletteIndex = 0;
-
-function buttonLabel(button: HTMLButtonElement): string {
-  // Menu entries are an icon and words; ribbon tools put the words in a span.
-  const own = (button.querySelector("span")?.textContent ?? button.textContent ?? "").trim();
-  if (own) return own;
-  return (button.title || button.id).replace(/\s*\([^)]*\)\s*$/, "").trim();
-}
-
-/** `sketch.add_point` as "Sketch: add point". */
-function readableCommand(name: string): string {
-  const [area = "", action = ""] = name.split(".");
-  const words = action.replaceAll("_", " ");
-  return `${area.charAt(0).toUpperCase()}${area.slice(1)}: ${words}`;
-}
-
-async function buildPalette(): Promise<PaletteItem[]> {
-  const specs = await request<CommandSpec[]>({ method: "commands" });
-  const buttons = [
-    ...globalThis.document.querySelectorAll<HTMLButtonElement>(".ribbon button.tool[id], .menu button[id]"),
-  ];
-  const items: PaletteItem[] = buttons.map((button) => ({
-    label: buttonLabel(button),
-    detail: button.title,
-    keywords: specs.filter((spec) => commandButtons[spec.name] === button.id).map((spec) => spec.name),
-    button,
-    note: "",
-  }));
-  for (const spec of specs) {
-    if (commandButtons[spec.name]) continue;
-    const args = spec.args.map((arg) => (arg.required ? arg.name : `${arg.name}?`)).join(", ");
-    items.push({
-      label: readableCommand(spec.name),
-      detail: firstSentence(spec.description),
-      keywords: [spec.name],
-      button: null,
-      note: text.paletteNoForm(args || text.paletteNoArgs),
-    });
-  }
-  return items;
-}
-
-function paletteRender(): void {
-  paletteShown = matchEntries(paletteInput.value, paletteItems);
-  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteShown.length - 1));
-  paletteList.replaceChildren();
-  paletteShown.forEach((item, index) => {
-    const row = globalThis.document.createElement("li");
-    row.id = `palette-item-${index}`;
-    row.setAttribute("role", "option");
-    const name = globalThis.document.createElement("span");
-    name.textContent = item.label;
-    const detail = globalThis.document.createElement("span");
-    detail.className = "palette-detail";
-    detail.textContent = item.detail;
-    row.append(name, detail);
-    if (item.button?.disabled) row.setAttribute("aria-disabled", "true");
-    row.addEventListener("click", () => paletteRun(item));
-    paletteList.append(row);
-  });
-  paletteNote.textContent = "";
-  paletteSelect(paletteIndex);
-  if (paletteShown.length === 0) paletteNote.textContent = text.paletteNone;
-}
-
-function paletteSelect(index: number): void {
-  paletteIndex = index;
-  for (const [position, row] of [...paletteList.children].entries()) {
-    row.setAttribute("aria-selected", String(position === index));
-  }
-  const item = paletteShown[index];
-  paletteList.children[index]?.scrollIntoView({ block: "nearest" });
-  paletteInput.setAttribute("aria-activedescendant", item ? `palette-item-${index}` : "");
-  if (!item) return;
-  paletteNote.textContent = item.button?.disabled ? text.paletteDisabled : item.note;
-}
-
-function paletteClose(): void {
-  palette.hidden = true;
-  paletteInput.value = "";
-}
-
-function paletteRun(item: PaletteItem): void {
-  if (!item.button) {
-    paletteNote.textContent = item.note; // stays open: there is nothing to run
-    return;
-  }
-  if (item.button.disabled) {
-    paletteNote.textContent = text.paletteDisabled;
-    return;
-  }
-  paletteClose();
-  item.button.click();
-}
-
-async function paletteOpen(): Promise<void> {
-  if (!palette.hidden) {
-    paletteInput.focus();
-    return;
-  }
-  palette.hidden = false;
-  paletteIndex = 0;
-  paletteInput.focus();
-  try {
-    paletteItems = await buildPalette();
-  } catch (error) {
-    paletteClose();
-    showError(error);
-    return;
-  }
-  paletteRender();
-}
-
-element("palette-open").addEventListener("click", () => void paletteOpen());
-paletteInput.addEventListener("input", () => {
-  paletteIndex = 0;
-  paletteRender();
-});
-paletteInput.addEventListener("keydown", (event) => {
-  const last = paletteShown.length - 1;
-  if (event.key === "ArrowDown") paletteSelect(Math.min(paletteIndex + 1, last));
-  else if (event.key === "ArrowUp") paletteSelect(Math.max(paletteIndex - 1, 0));
-  else if (event.key === "Enter") {
-    const item = paletteShown[paletteIndex];
-    if (item) paletteRun(item);
-  } else if (event.key === "Escape") paletteClose();
-  else return;
-  event.preventDefault();
-});
-globalThis.document.addEventListener("pointerdown", (event) => {
-  const target = event.target as Node;
-  if (!palette.hidden && !palette.contains(target) && !element("palette-open").contains(target)) paletteClose();
-});
-window.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    if (palette.hidden) void paletteOpen();
-    else paletteClose();
-  }
-});
+initCommandPalette(showError);
 
 // ------------------------------------------------------------ one at a time
 
