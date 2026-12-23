@@ -105,8 +105,8 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - [x] I4 Linear static stress analysis, checked against textbook cases.
 
 ### J. Finish
-- [ ] J1 Bring `README.md`, `TODO.md` and `docs/safety.md` up to date with what is really there.
-- [ ] J2 Write `docs/parity-report.md`: done, blocked and why, what was only tested by code, and
+- [x] J1 Bring `README.md`, `TODO.md` and `docs/safety.md` up to date with what is really there.
+- [x] J2 Write `docs/parity-report.md`: done, blocked and why, what was only tested by code, and
       what a person must check before trusting it. Then end the loop.
 
 ## Log
@@ -138,3 +138,5 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - I2: done (decision 0079, schema 70): a sheet blank with flanges on its edges and bends along construction lines, folded solid checked against hand sums, flat pattern saved as DXF. Tried through `cndt api`; the Sheet button was not clicked. No flange on a flange, no corner reliefs, no holes in folded walls; the K-factor needs a test bend.
 - I3: done (decision 0080): a rendered view with material looks, environment lighting and a shadow. Tried by drawing the viewer on a test box in headless Chrome; not tried in the desktop app. No per-face materials or image export.
 - I4: done (decision 0081): linear static stress on a grid of bricks; checked against an axial bar and a cantilever in tests, and a plate with a hole through `cndt api` (86 MPa; the handbook figure is about 90). The Stress button was not clicked. No colour plot, gravity, pressure or contact.
+- J1: done: README status, TODO, safety.md (what each new kind of program is and is not checked for) and the decision index now list what is there. Documents only.
+- J2: done: docs/parity-report.md. The loop ends here.

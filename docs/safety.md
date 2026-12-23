@@ -40,6 +40,21 @@ What is checked today (decisions 0015 and 0016): rapid moves through material, s
 - A lift too small to clear the stock (the lowest point within 5 mm of the stock top) is refused, saying how far is enough.
 - It shows the motion, the order and the tool changes. It does not check the work offset or the tool lengths: if those are wrong by more than the lift, the air cut hits the part too. Check them first.
 
+## Other kinds of program
+
+The stock simulation above is for milling with an upright tool. Other work is checked more narrowly, and each check has limits to know before trusting it. None of it has run on a machine. Posting is refused on any problem, and these cannot be overridden where the program says so.
+
+| Work | What is checked | Not checked |
+| --- | --- | --- |
+| Lathe (decision 0073) | The bar as a radius along its length: rapids into it, moves into the chuck, cuts below the part's outline; every move, feed, tool, speed and event read back | The holder's sides, the turret, the tailstock |
+| Live tooling on a lathe | Read back with the lathe program | Cutting by the live tool beyond its position |
+| Wire (0074) | Every lower-path point stays off the outline by the offset, on the waste side; read back | The upper path against the part; slugs; flushing |
+| Wrapped, fourth axis (0076) | The flat path against a plain cylinder; read back | What the part itself does to the cylinder; the chuck and tailstock |
+| Leaning tool (0077) | Tool, shank and holder on a stock of 0.75 mm cubes (coarser on large parts): gouges, rapids; read back | Gouges smaller than the cubes; the table, head and vise; the rotary centre and tool lengths |
+| Probing (0071) | Approaches against stock; calls read back | The macros' own motion, and the probe's calibration |
+
+A rendered view and the stress analysis (0081) are design aids, not checks. The stress figures are rough and are not for anything that can hurt someone.
+
 ## Posted G-code is read back
 
 Simulating the internal toolpath alone would let a post bug through: the plan is right, the G-code is not. So `verify` (and therefore `post`) posts each setup, reads the G-code back into a toolpath (`cndt_post::read_back`), simulates it on exactly the same stock, and compares the stock both leave, cell by cell. A difference over 0.01 mm is a **problem**: the G-code does not cut what was planned. The report says "Posted G-code read back and simulated: it cuts what was planned" for each setup that passed.

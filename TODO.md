@@ -8,6 +8,9 @@ or marked done by an automated run (CLAUDE.md, safety rules).
 Status marks: `[ ]` to do · `[~]` PR open, waiting for merge · `[x]` merged · `[!]` needs the owner (a
 decision, a dependency or the machine); never started by the loop.
 
+**The `local/parity` branch** holds the work of [docs/parity-plan.md](docs/parity-plan.md), committed but not
+pushed or merged. What it built and what a person must check is in [docs/parity-report.md](docs/parity-report.md).
+
 Source of the list: the specification's v1.0 columns (CAD, milling, post-processor, UI, file format)
 compared with `cndt commands`, the code, and `docs/`. Re-check a line against the code before starting it.
 Finished tasks are in [docs/todo-done.md](docs/todo-done.md); do not read it unless a task refers to one.
@@ -166,8 +169,8 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [x] **L7 Loft** (decision 0046).
 - [x] **L6 Sweep** (decision 0047).
 - [x] **L8 direct edit** (Phase 4, decision 0051: press/pull and delete faces).
-- [!] **L9 Turning and mill-turn** (decision 0041, developed together with milling): lathe setups, core operations,
-      posts, simulation.
+- [x] **L9 Turning and mill-turn** (decisions 0041, 0073): on `local/parity`, not merged. Lathe setups, core
+      operations, posts, simulation, live drilling. Unverified; see `docs/parity-report.md`.
 - [~] **M1 Backplot outside G-code** (decision 0042). Done: Mazak milling (PR #118), XZ and YZ arcs, a shared
       macro folder, the program line shown as the drawing is scrubbed; G31 is listed as not drawn, which is
       right. Left: rotary moves, lathe, Integrex.
@@ -175,8 +178,9 @@ Asked for by the owner on 2026-11-30. One decision record per item before code. 
 - [!] **M3 G-code to Mazatrol, all units** (decisions 0041, 0043): needs a fresh clean-room session and files saved at
       the owner's controls.
 - [x] **L10 3D milling** (Phase 6, decision 0052: parallel surfacing with a ball end mill only; no roughing, waterline or pencil passes).
-- [ ] **L11 Wire EDM** (Phase 7).
-- [ ] **L12 Expansion** (Phase 8): multi-axis and angled stock, web version, assemblies, plugin API.
+- [x] **L11 Wire EDM** (Phase 7, decision 0074): rough cuts only; on `local/parity`, not merged.
+- [ ] **L12 Expansion** (Phase 8). On `local/parity`: 3+2 and limited five-axis (0075-0077) and assemblies (0072).
+      Left: web version, plugin API, full simultaneous five-axis.
 
 ## F. Never by the loop (need the machine or the owner)
 
