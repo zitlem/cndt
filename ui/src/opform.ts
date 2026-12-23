@@ -49,6 +49,7 @@ function specs(op: OpDefinition): Spec[] {
         { key: "stepover", kind: "number", length: true },
         { key: "pattern", kind: "choice", choices: ["parallel", "spiral", "radial", "scallop", "morph"] },
         { key: "curves", kind: "number", length: false },
+        { key: "tilt", kind: "number", length: false },
       ];
     case "turn":
       if (op["kind"] === "rough")

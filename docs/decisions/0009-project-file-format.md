@@ -452,3 +452,10 @@ A setup may hold `"wrap": {"radius"}` (decision 0076).
 
 - **Why a version bump:** a version 66 build refuses the unknown field as damaged; with the bump it says to update instead.
 - **Migration:** none needed.
+
+## Version 68
+
+A surface operation may hold `"tilt"`, and an operation may be `{"type": "swarf", "face", "tool"}` (decision 0077).
+
+- **Why a version bump:** a version 67 build refuses them as damaged; with the bump it says to update instead.
+- **Migration:** none needed.

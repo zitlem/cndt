@@ -95,8 +95,8 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 ### H. Four and five axis
 - [x] H1 Machine kinematics and indexed (3+2) setups at any angle.
 - [x] H2 Continuous fourth-axis wrapping.
-- [ ] H3 Simulation that handles tilted tools. Nothing from H4 posts without it.
-- [ ] H4 Basic five-axis surfacing (swarf and constant tilt).
+- [x] H3 Simulation that handles tilted tools. Nothing from H4 posts without it.
+- [x] H4 Basic five-axis surfacing (swarf and constant tilt).
 
 ### I. Surfaces, sheet metal, analysis
 - [ ] I1 Surface bodies: extrude, revolve, loft, patch, trim, stitch, thicken.
@@ -132,3 +132,5 @@ never stops the run. Never mark a task done that is partly done; split it and sa
 - G1, G2: done (decision 0074, schema 65): wire setups, outline and opening cuts with lead, offset, bridge stop and distance check; taper to 30° and four-axis between two face outlines; generic wire post with read-back and golden file. Tried through `cndt api`. One rough pass only; the post is a generic starting point, not any machine's. Found on the way, not caused by this work and not fixed: a slot drawn inside an outline fails to extrude (same on `main`).
 - H1: done (decision 0075, schema 66): A/C trunnion machine, tilted setups by angle or from a face, table turns in new `haas-5axis` and `fanuc-5axis` posts (three-axis posts still refuse them, as an existing test insisted). Also fixed an existing bug: `face_plane` gave chamfer faces an inward normal. Only the table-on-table A/C arrangement; no tilted-work-plane or tool-centre-point codes.
 - H2: done (decision 0076, schema 67): wrap setups engrave sketches round a cylinder on the A axis, posted by the 5-axis posts with `G93`, checked against a plain cylinder and read back. Tried through `cndt api`. Engraving only; the part itself is not simulated; preview and simulation refuse a wrap setup rather than draw it flat.
+- H3: done (decision 0077): a leaning tool is checked on a stock of 0.75 mm cubes (tool, shank, holder; gouges, rapids), and posting is refused on any problem. The table, head and vise are not checked; shallow gouges below cube size are not seen. Committed with H4.
+- H4: done (0077, schema 68): swarf along a flat sloped wall, and surfacing with a fixed lean towards +Y, posted with G43.4/G234 by the 5-axis posts and read back. Tried through `cndt api`; the UI choices were not clicked. Ruled and twisted walls are not supported.

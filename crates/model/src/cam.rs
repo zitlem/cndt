@@ -757,6 +757,10 @@ pub enum OperationDef {
         /// For morph: the sketch holding the two curves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curves: Option<u32>,
+        /// Degrees the ball end mill leans towards +Y, for five-axis
+        /// machines (decision 0077).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tilt: Option<f64>,
     },
     /// Clears the stock above the part, from the spindle's side, with a flat
     /// end mill in parallel passes by levels, leaving material for
@@ -801,6 +805,15 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<f64>,
         /// The tool; by default the library's first chamfer mill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<u32>,
+    },
+    /// Mills a sloped flat wall with the side of a flat end mill, the tool
+    /// leaning with the wall (decision 0077). Five axis.
+    Swarf {
+        /// The wall, by name.
+        face: String,
+        /// The tool; by default the library's longest-fluted end mill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
@@ -864,6 +877,17 @@ pub enum OperationDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<u32>,
     },
+}
+
+impl OperationDef {
+    /// Whether it leans the tool, which needs five-axis posting and checks.
+    #[must_use]
+    pub fn leans(&self) -> bool {
+        matches!(
+            self,
+            Self::Swarf { .. } | Self::Surface { tilt: Some(_), .. }
+        )
+    }
 }
 
 /// An operation with its id.

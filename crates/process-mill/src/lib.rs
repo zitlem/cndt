@@ -14,6 +14,7 @@
 mod adaptive;
 mod engrave;
 mod lead;
+mod lean;
 mod patterns;
 mod probe;
 mod repeat;
@@ -171,22 +172,7 @@ pub fn turn_for(def: &SetupDef) -> Option<Rows> {
     ])
 }
 
-/// The A and C that bring a face with this outward `normal` to the spindle,
-/// rounded to a millionth of a degree so the stored figures plan the same
-/// everywhere.
-#[must_use]
-pub fn tilt_to(normal: [f64; 3]) -> (f64, f64) {
-    let [x, y, z] = normal;
-    let round = |v: f64| (v * 1e6).round() / 1e6;
-    let across = x.hypot(y);
-    if across < 1e-9 {
-        return (if z >= 0.0 { 0.0 } else { 180.0 }, 0.0);
-    }
-    // C brings the normal over the −Y axis, A tilts it up.
-    let c = (-90.0 - y.atan2(x).to_degrees()).rem_euclid(360.0);
-    let a = -across.atan2(z).to_degrees();
-    (round(a), round(c).rem_euclid(360.0))
-}
+pub use cndt_geom::trig::table_angles as tilt_to;
 
 /// The table turns that put a tilted setup to the spindle.
 fn tilt_steps(tilt: cndt_model::cam::Tilt) -> [Step; 2] {
@@ -4710,13 +4696,19 @@ fn plan_entry(
                     held,
                 )?);
             }
+            OperationDef::Swarf { ref face, tool } => {
+                program
+                    .operations
+                    .push(lean::swarf(rebuilt, kernel, &setup, &library, face, tool)?);
+            }
             OperationDef::Surface {
                 tool,
                 stepover,
                 pattern,
                 curves,
+                tilt,
             } => {
-                program.operations.push(surface_op(
+                let upright = surface_op(
                     rebuilt,
                     kernel,
                     &setup,
@@ -4726,7 +4718,11 @@ fn plan_entry(
                     raw_top(document, &setup, faced),
                     None,
                     Shape::of(pattern, curves, document),
-                )?);
+                )?;
+                program.operations.push(match tilt {
+                    Some(degrees) => lean::tilted(upright, &library, degrees)?,
+                    None => upright,
+                });
             }
             OperationDef::Rough {
                 tool,

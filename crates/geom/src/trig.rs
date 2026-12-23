@@ -73,6 +73,33 @@ fn factorial(n: u32) -> f64 {
     (1..=n).fold(1.0, |acc, k| acc * f64::from(k))
 }
 
+/// The A (about X) and C (about Z) table angles that bring the direction
+/// `n` to +Z, for a table that turns C first (decision 0075), rounded to a
+/// millionth of a degree so stored figures behave the same everywhere. A is
+/// zero or negative.
+#[must_use]
+pub fn table_angles(n: [f64; 3]) -> (f64, f64) {
+    let [x, y, z] = n;
+    let round = |v: f64| (v * 1e6).round() / 1e6;
+    let across = x.hypot(y);
+    if across < 1e-9 {
+        return (if z >= 0.0 { 0.0 } else { 180.0 }, 0.0);
+    }
+    // C brings the direction over the −Y axis, A tilts it up.
+    let c = (-90.0 - y.atan2(x).to_degrees()).rem_euclid(360.0);
+    let a = -across.atan2(z).to_degrees();
+    (round(a), round(c).rem_euclid(360.0))
+}
+
+/// The direction in the part's coordinates that [`table_angles`] `(a, c)`
+/// brings to +Z.
+#[must_use]
+pub fn table_direction(a: f64, c: f64) -> [f64; 3] {
+    let (sa, ca) = sin_cos_degrees(a);
+    let (sc, cc) = sin_cos_degrees(c);
+    [sa * sc, sa * cc, ca]
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)]

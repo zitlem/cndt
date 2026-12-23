@@ -131,7 +131,9 @@ fn context(command: &str, argument: &str) -> Value {
         ("cam.add_operation", "hole" | "taper" | "top") => json!({"type": "wire", "face": "x"}),
         ("cam.add_wire_setup", _) => json!({"diameter": 0.25}),
         ("cam.add_wrap_setup", _) => json!({"radius": 25}),
-        ("cam.add_operation", "stepover" | "pattern" | "curves") => json!({"type": "surface"}),
+        ("cam.add_operation", "stepover" | "pattern" | "curves" | "tilt") => {
+            json!({"type": "surface"})
+        }
         ("cam.add_operation", "stepdown" | "allowance") => json!({"type": "rough"}),
         ("cam.add_operation", "tab_width" | "tab_height") => {
             json!({"type": "contour", "face": "x", "tabs": 2})

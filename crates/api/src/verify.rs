@@ -220,7 +220,7 @@ impl Api {
             .filter(|id| {
                 cam.setups
                     .iter()
-                    .any(|s| s.id == *id && s.setup.wrap.is_some())
+                    .any(|s| s.id == *id && crate::wrap::alone(&s.setup))
             })
             .collect();
         if let Some(&wrap) = wraps.first() {
@@ -230,12 +230,12 @@ impl Api {
             if setups.is_some() {
                 return Err(ApiError::new(
                     "cam",
-                    "a wrapped setup is posted and verified on its own",
+                    "a wrapped or five-axis setup is posted and verified on its own",
                 ));
             }
             ids.retain(|id| !wraps.contains(id));
             review.push(String::from(
-                "Wrapped setups are not in this report: verify each on its own.",
+                "Wrapped and five-axis setups are not in this report: verify each on its own.",
             ));
         }
         let wires: Vec<u32> = ids

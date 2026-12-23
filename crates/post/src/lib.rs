@@ -280,6 +280,14 @@ pub struct Codes {
     /// programs that need it are refused.
     #[serde(default)]
     pub home: Vec<String>,
+    /// Tool centre point control on, such as `G43.4 H{tool}`: moves are
+    /// then of the tool's tip in part coordinates with A and C. A post
+    /// without it refuses leaning programs.
+    #[serde(default)]
+    pub tcp_on: Option<String>,
+    /// Off again, such as `G49`.
+    #[serde(default)]
+    pub tcp_off: Option<String>,
     /// Starts inverse-time feed for wrapping round the A axis, such as
     /// `G93`. A post without it refuses wrapped programs.
     #[serde(default)]
@@ -827,6 +835,12 @@ fn check_definition(def: &PostDefinition) -> Result<(), PostError> {
                 .map(|line| ("codes.comp_off", line.as_str(), &[][..])),
         )
         .chain(
+            def.codes
+                .tcp_on
+                .iter()
+                .map(|line| ("codes.tcp_on", line.as_str(), &["tool"][..])),
+        )
+        .chain(
             def.program
                 .end
                 .iter()
@@ -1091,6 +1105,9 @@ struct Output<'a> {
     pending_length_compensation: Option<u32>,
     /// The spindle speed last set, for rigid tapping.
     rpm: f64,
+    /// The table angles while the tool leans, and whether the next move
+    /// must say them.
+    lean: Option<(f64, f64, bool)>,
     /// Whether Y is being written as the A axis.
     wrapped: bool,
     /// Whether the probe is on: moves are then written as protected ones.
@@ -1118,6 +1135,7 @@ impl<'a> Output<'a> {
             feed: None,
             pending_length_compensation: None,
             rpm: 0.0,
+            lean: None,
             wrapped: false,
             probing: false,
             pending_comp: None,
@@ -1342,7 +1360,8 @@ impl<'a> Output<'a> {
     }
 
     fn linear_block(&mut self, code: &str, to: Point3, feed: Option<f64>) {
-        if self.axes_unchanged(to) {
+        let turning = self.lean.is_some_and(|l| l.2);
+        if self.axes_unchanged(to) && !turning {
             // A move to where the tool already is. Output nothing, and leave
             // the modal state alone, so the next move still prints any code
             // that changed.
@@ -1350,6 +1369,13 @@ impl<'a> Output<'a> {
             return;
         }
         let mut words = self.motion_words(code, to, false);
+        if let Some((a, c, say)) = &mut self.lean
+            && std::mem::take(say)
+        {
+            let (a, c) = (*a, *c);
+            words.push(format!("A{}", number(a, 3, true, true)));
+            words.push(format!("C{}", number(c, 3, true, true)));
+        }
         if let Some(word) = self.pending_comp.take() {
             // After the motion code, which a modal control already holds.
             let at = usize::from(words.first().is_some_and(|w| w == code));
@@ -1612,6 +1638,46 @@ impl<'a> Output<'a> {
                 &codes.stop
             }),
             Event::Comment { text } => self.comment(text),
+            Event::ToolAxis { direction } => {
+                let (Some(on), Some(_)) = (&codes.tcp_on, &codes.tcp_off) else {
+                    return Err(String::from(
+                        "it cannot lean the tool; use a five-axis post with tool centre point \
+                         control",
+                    ));
+                };
+                let upright = direction[2] > 1.0 - 1e-9;
+                let (a, mut c) = if upright {
+                    (0.0, 0.0)
+                } else {
+                    cndt_geom::trig::table_angles(*direction)
+                };
+                if let Some((_, before, _)) = self.lean {
+                    // The short way round from where C is.
+                    if !upright {
+                        c += ((before - c) / 360.0).round() * 360.0;
+                    }
+                } else {
+                    let tool = self.tool.ok_or("the tool leans before any tool")?;
+                    if self.pending_length_compensation.is_some() {
+                        return Err(String::from(
+                            "the tool must be brought over the part upright before it leans",
+                        ));
+                    }
+                    self.block(&fill(on, &[("tool", &tool.to_string())]));
+                }
+                self.lean = Some((a, c, true));
+            }
+            Event::ToolAxisOff => {
+                if let Some(off) = &codes.tcp_off {
+                    self.block(off);
+                }
+                self.lean = None;
+                self.reset_modal();
+                // Cancelling the control cancels the length offset too.
+                if codes.tool_length_compensation.is_some() {
+                    self.pending_length_compensation = self.tool;
+                }
+            }
             Event::WrapOn { .. } => {
                 let Some(line) = &codes.wrap_on else {
                     return Err(String::from(

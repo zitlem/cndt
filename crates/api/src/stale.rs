@@ -92,6 +92,7 @@ fn tool_of(operation: &OperationDef) -> Option<u32> {
         | OperationDef::Engrave { tool, .. }
         | OperationDef::Probe { tool, .. }
         | OperationDef::Turn { tool, .. }
+        | OperationDef::Swarf { tool, .. }
         | OperationDef::Face { tool } => *tool,
     }
 }

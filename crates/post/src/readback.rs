@@ -64,6 +64,8 @@ struct Reader {
     tool_number: u32,
     /// Whether cutter compensation is on.
     compensated: bool,
+    /// The table angles while tool centre point control is on.
+    lean: Option<(f64, f64)>,
     /// Whether feed is in inverse time, so A is a coordinate (wrapping).
     wrapped: bool,
     /// Whether the program end (M2 or M30) has been read.
@@ -103,6 +105,7 @@ pub(crate) fn read(gcode: &str, prompt: Option<(String, String)>) -> Result<Prog
         tool: false,
         tool_number: 0,
         compensated: false,
+        lean: None,
         wrapped: false,
         ended: false,
         prompt,
@@ -151,6 +154,8 @@ pub fn check_clear(gcode: &str) -> Option<String> {
     // Under inverse-time feed (G93) A is a coordinate of the cut, wrapped
     // round a cylinder, not a table turning (decision 0076).
     let mut wrapping = false;
+    // Under tool centre point control A and C move with the cut (0077).
+    let mut leaning = false;
     // Whether Z has gone home and nothing has moved it since.
     let mut clear = false;
     for (number, raw) in gcode.lines().enumerate() {
@@ -203,7 +208,17 @@ pub fn check_clear(gcode: &str) -> Option<String> {
         if g("94") {
             wrapping = false;
         }
-        if has(&['A', 'B', 'C']) && !clear && !(wrapping && !has(&['B', 'C'])) {
+        if g("43.4") || g("234") {
+            leaning = true;
+        }
+        if g("49") {
+            leaning = false;
+        }
+        if has(&['A', 'B', 'C'])
+            && !clear
+            && !(wrapping && !has(&['B', 'C']))
+            && !(leaning && !has(&['B']))
+        {
             return wrong("turns the table before Z has gone home");
         }
         if m(2.0) || m(30.0) {
@@ -309,6 +324,39 @@ impl Reader {
                 description: String::new(),
             }));
             return Ok(());
+        }
+        let tcp_on = words
+            .iter()
+            .any(|(l, v)| *l == 'G' && matches!(trim_code(v), "43.4" | "234"));
+        if tcp_on {
+            self.finish_cycle();
+            self.lean = Some((0.0, 0.0));
+            return Ok(());
+        }
+        if self.lean.is_some() && words.iter().any(|(l, v)| *l == 'G' && trim_code(v) == "49") {
+            self.lean = None;
+            self.steps.push(Step::Event(Event::ToolAxisOff));
+            self.at = [None; 3];
+            self.mode = Mode::None;
+            return Ok(());
+        }
+        // Under tool centre point control A and C are coordinates.
+        let mut words = words;
+        if let Some((mut a, mut c)) = self.lean
+            && words.iter().any(|(l, _)| matches!(l, 'A' | 'C'))
+        {
+            for (letter, value) in &words {
+                match letter {
+                    'A' => a = number(value)?,
+                    'C' => c = number(value)?,
+                    _ => {}
+                }
+            }
+            words.retain(|(l, _)| !matches!(l, 'A' | 'C'));
+            self.lean = Some((a, c));
+            self.steps.push(Step::Event(Event::ToolAxis {
+                direction: cndt_geom::trig::table_direction(a, c),
+            }));
         }
         if words
             .iter()

@@ -1874,7 +1874,7 @@ impl Registry {
                         name: "type",
                         kind: ArgKind::Text,
                         required: true,
-                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe, turn or wire",
+                        description: "face, contour, pocket, holes, chamfer, surface, rough, waterline, pencil, engrave, probe, turn, wire or swarf",
                     },
                     ArgSpec {
                         name: "width",
@@ -2003,6 +2003,12 @@ impl Registry {
                         description: "For wire: the face whose outline the upper guide follows.",
                     },
                     ArgSpec {
+                        name: "tilt",
+                        kind: ArgKind::Number,
+                        required: false,
+                        description: "For surface: degrees the ball mill leans towards +Y (five axis).",
+                    },
+                    ArgSpec {
                         name: "rest",
                         kind: ArgKind::Boolean,
                         required: false,
@@ -2068,6 +2074,7 @@ impl Registry {
                         "holes" => cndt_model::cam::OperationDef::Holes,
                         "surface" => cndt_model::cam::OperationDef::Surface {
                             pattern: choice(args, "pattern")?,
+                            tilt: optional_number(args, "tilt")?,
                             curves: if args.contains_key("curves") {
                                 Some(id(args, "curves")?)
                             } else {
@@ -2176,6 +2183,14 @@ impl Registry {
                             pitch: optional_number(args, "pitch")?,
                             face: if args.contains_key("face") {
                                 Some(text(args, "face")?)
+                            } else {
+                                None
+                            },
+                        },
+                        "swarf" => cndt_model::cam::OperationDef::Swarf {
+                            face: text(args, "face")?,
+                            tool: if args.contains_key("tool") {
+                                Some(id(args, "tool")?)
                             } else {
                                 None
                             },

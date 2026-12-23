@@ -244,6 +244,14 @@ pub enum Event {
         /// Revolutions per minute.
         rpm: f64,
     },
+    /// Lean the tool: the moves that follow are of its tip, with its axis
+    /// along this unit vector from the tip towards the spindle.
+    ToolAxis {
+        /// In program coordinates.
+        direction: [f64; 3],
+    },
+    /// The tool stands along Z again.
+    ToolAxisOff,
     /// The moves that follow wrap round a cylinder of this radius about the
     /// A axis: their Y is the distance round its surface.
     WrapOn {
@@ -623,6 +631,13 @@ impl Program {
                         rpm_now = *rpm;
                     }
                     Step::Event(Event::SpindleOff) => spindle_on = false,
+                    Step::Event(Event::ToolAxis { direction }) => {
+                        let [x, y, z] = *direction;
+                        let length = (x * x + y * y + z * z).sqrt();
+                        if !((length - 1.0).abs() < 1e-6 && z > 0.0) {
+                            return Err(ToolpathError::NotFinite(at()));
+                        }
+                    }
                     // A wire cuts with no tool and no spindle.
                     Step::Event(Event::WireThread) => wire = true,
                     Step::Event(Event::WireCut) => wire = false,

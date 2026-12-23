@@ -17,6 +17,8 @@
 //! setup can reach. It knows nothing of tool holders or of what other
 //! setups removed; those come later.
 
+mod tilted;
+pub use tilted::{Cubes, LeanReport, LeanTool, simulate_leaning};
 mod turn;
 pub use turn::{TurnReport, TurnStock, TurnTool, simulate_turning};
 mod dexel;
@@ -374,6 +376,8 @@ pub enum SimError {
     /// The program turns the table or changes the offset after cutting:
     /// simulate one side at a time.
     SeveralSides,
+    /// The program leans the tool, which a height map cannot follow.
+    LeaningTool,
     /// The run was cancelled through its [`Control`] (decision 0035).
     Cancelled,
 }
@@ -384,6 +388,9 @@ impl fmt::Display for SimError {
             Self::Cancelled => f.write_str("the simulation was cancelled"),
             Self::MissingTool(number) => write!(f, "tool {number} has no shape to simulate"),
             Self::BadInput(what) => write!(f, "cannot simulate: {what}"),
+            Self::LeaningTool => f.write_str(
+                "the program leans the tool: verify it, which checks it with a solid model",
+            ),
             Self::SeveralSides => f.write_str(
                 "the program machines more than one side; simulate each setup on its own",
             ),
@@ -642,6 +649,7 @@ impl Sim<'_> {
                 self.highest = self.heights.iter().copied().fold(f64::MIN, f64::max);
             }
             Step::Event(Event::Home) => self.position = None,
+            Step::Event(Event::ToolAxis { .. }) => return Err(SimError::LeaningTool),
             Step::Event(Event::ProbeOn) => self.probing = true,
             Step::Event(Event::ProbeOff) => self.probing = false,
             // The approach of each touch, short of contact, and back.

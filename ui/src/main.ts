@@ -1012,6 +1012,8 @@ function operationText(op: CamOperation): string {
       return text.opEngrave(current?.document.sketches?.[String(op.sketch)]?.name ?? String(op.sketch));
     case "surface":
       return text.opSurface;
+    case "swarf":
+      return text.opSwarf;
     case "rough":
       return text.opRough;
     case "waterline":
@@ -1247,6 +1249,7 @@ const pickPrompts: Record<string, string> = {
   chamfer: text.pickChamfer,
   probe: text.pickProbe,
   wire: text.pickWire,
+  swarf: text.pickSwarf,
 };
 
 /** A CAM operation waiting for its face to be picked. */
@@ -1578,6 +1581,7 @@ function renderSetups(state: DocumentState): void {
       ["chamfer", text.addChamfer],
       ["engrave", text.addEngrave],
       ["probe", text.addProbe],
+      ["swarf", text.addSwarf],
     ];
     const turning: [string, string][] = Object.entries(text.turns).map(([turn, label]) => [`turn:${turn}`, label]);
     const cuts: [string, string][] = [["wire", text.wireOutline]];

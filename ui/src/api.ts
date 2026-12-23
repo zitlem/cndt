@@ -168,7 +168,8 @@ export type CamOperation =
   | { type: "face"; tool?: number }
   | { type: "waterline"; tool?: number; stepdown?: number }
   | { type: "pencil"; tool?: number }
-  | { type: "surface"; tool?: number; stepover?: number }
+  | { type: "surface"; tool?: number; stepover?: number; tilt?: number }
+  | { type: "swarf"; face: string; tool?: number }
   | { type: "rough"; tool?: number; stepover?: number; stepdown?: number; allowance?: number }
   | { type: "contour"; face: string; tool?: number; depth?: number }
   | { type: "pocket"; floor: string; tool?: number; rest?: boolean; trochoidal?: boolean; adaptive?: boolean }
